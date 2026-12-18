@@ -1,0 +1,816 @@
+{
+"category": "javascript",
+"title_fa": "زبان برنامه‌نویسی JavaScript",
+"levels": {
+"novice": [
+{
+"id": "js_nov_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "تعریف متغیرها با let و const",
+"question": "تفاوت اصلی میان تعریف یک متغیر با const و let در جاوااسکریپت مدرن چیست؟",
+"code": null,
+"options": [
+"متغیر const فقط برای ذخیره اعداد کاربرد دارد و رشته نمی‌پذیرد.",
+"متغیری که با const تعریف شود قابل انتساب مجدد (Reassign) نیست و تغییر مستقیم آن خطای TypeError می‌دهد، اما let اجازه انتساب مجدد می‌دهد.",
+"متغیرهای let در تمام فایل‌های پروژه سراسری هستند اما const محلی است.",
+"استفاده از const باعث می‌شود کد بدون نیاز به موتور جاوااسکریپت اجرا شود."
+],
+"correct_answer": "متغیری که با const تعریف شود قابل انتساب مجدد (Reassign) نیست و تغییر مستقیم آن خطای TypeError می‌دهد، اما let اجازه انتساب مجدد می‌دهد.",
+"ai_rubric": "سنجش درک پایه کاربر تازه‌کار از تفاوت قابلیت انتساب مجدد در let و const."
+},
+{
+"id": "js_nov_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "عملگر typeof و انواع داده اولیه",
+"question": "خروجی اجرای typeof 42، typeof \"hello\" و typeof true در جاوااسکریپت به ترتیب کدام است؟",
+"code": null,
+"options": [
+"\"int\"، \"str\" و \"bool\"",
+"\"Number\"، \"Text\" و \"Boolean\"",
+"\"number\"، \"string\" و \"boolean\"",
+"\"float\"، \"char\" و \"bit\""
+],
+"correct_answer": "\"number\"، \"string\" و \"boolean\"",
+"ai_rubric": "بررسی شناخت نام دقیق انواع داده اولیه (Primitives) در خروجی عملگر typeof."
+},
+{
+"id": "js_nov_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "عملگرهای مقایسه (== در برابر ===)",
+"question": "نتیجه دو عبارت 5 == \"5\" و 5 === \"5\" در جاوااسکریپت به ترتیب کدام است؟",
+"code": null,
+"options": [
+"true و false؛ زیرا === علاوه بر مقدار، نوع داده (Type) را نیز بدون تبدیل ضمنی مقایسه می‌کند.",
+"هر دو true برمی‌گردانند.",
+"هر دو false برمی‌گردانند.",
+"false و true."
+],
+"correct_answer": "true و false؛ زیرا === علاوه بر مقدار، نوع داده (Type) را نیز بدون تبدیل ضمنی مقایسه می‌کند.",
+"ai_rubric": "بررسی شناخت تفاوت مقایسه سست (Loose Equality) و مقایسه سخت‌گیرانه (Strict Equality)."
+},
+{
+"id": "js_nov_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "رشته‌های قالبی (Template Literals)",
+"question": "اگر const name = \"Sara\"; باشد، کدام روش استاندارد ES6 برای درج مستقیم متغیر درون رشته و تولید \"Hello, Sara!\" است؟",
+"code": null,
+"options": [
+""Hello, ${name}!" (با جفت‌کوتیشن)",
+"Hello, ${name}! (با کاراکتر بک‌تیک)",
+"'Hello, {name}!' (با تک‌کوتیشن)",
+"f"Hello, {name}!""
+],
+"correct_answer": "Hello, ${name}! (با کاراکتر بک‌تیک)",
+"ai_rubric": "سنجش آشنایی با سینتکس Template Literals و String Interpolation در ES6."
+},
+{
+"id": "js_nov_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "مقادیر Truthy و Falsy",
+"question": "در شرط if (...) در جاوااسکریپت، کدام‌یک از مقادیر زیر جزو مقادیر Truthy (درست ارزیابی شونده) است؟",
+"code": null,
+"options": [
+"عدد 0",
+"رشته خالی \"\"",
+"مقدار null",
+"رشته \"false\" (رشته غیرخالی)"
+],
+"correct_answer": "رشته \"false\" (رشته غیرخالی)",
+"ai_rubric": "ارزیابی درک دقیق مقادیر Falsy جاوااسکریپت و تمایز رشته غیرخالی از مقدار بولی false."
+},
+{
+"id": "js_nov_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "عملگر شرطی سه‌تایی (Ternary Operator)",
+"question": "اگر const age = 16; باشد، خروجی عبارت const status = age >= 18 ? \"Adult\" : \"Minor\"; چیست؟",
+"code": null,
+"options": [
+"\"Minor\"",
+"\"Adult\"",
+"false",
+"خطای SyntaxError رخ می‌دهد."
+],
+"correct_answer": "\"Minor\"",
+"ai_rubric": "سنجش تسلط مقدماتی بر ساختار و ارزیابی عملگر شرطی سه‌تایی (?:)."
+},
+{
+"id": "js_nov_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "الحاق رشته به جای جمع ریاضی با عملگر +",
+"question": "برنامه‌نویسی قصد جمع زدن دو مقدار دریافت‌شده از فرم را دارد؛ خروجی کد زیر چیست و علت این باگ کدام است؟",
+"code": "let price = "15";\nlet tax = 5;\nconsole.log(price + tax);",
+"options": [
+"عدد 20 چاپ می‌شود زیرا جاوااسکریپت رشته‌های عددی را خودکار جمع می‌زند.",
+"\"155\" چاپ می‌شود؛ زیرا وقتی یکی از عملوندهای + رشته باشد، عمل الحاق رشته (Concatenation) انجام می‌شود و باید ابتدا Number(price) صدا زده شود.",
+"مقدار NaN چاپ می‌شود.",
+"خطای TypeError پرتاب می‌شود."
+],
+"correct_answer": "\"155\" چاپ می‌شود؛ زیرا وقتی یکی از عملوندهای + رشته باشد، عمل الحاق رشته (Concatenation) انجام می‌شود و باید ابتدا Number(price) صدا زده شود.",
+"ai_rubric": "تشخیص تله رایج تازه‌کاران در رفتار دوگانه عملگر + هنگام ترکیب رشته و عدد."
+},
+{
+"id": "js_nov_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تلاش برای انتساب مجدد متغیر const در حلقه",
+"question": "اجرای قطعه کد زیر چه نتیجه‌ای در پی دارد و چگونه باید اصلاح شود؟",
+"code": "const total = 0;\nfor (let i = 1; i <= 3; i++) {\n  total = total + i;\n}\nconsole.log(total);",
+"options": [
+"عدد 6 بدون خطا چاپ می‌شود.",
+"عدد 0 چاپ می‌شود و خط داخل حلقه نادیده گرفته می‌شود.",
+"در اولین تکرار حلقه خطای TypeError رخ می‌دهد زیرا total با const تعریف شده و قابل تغییر مجدد نیست؛ باید با let total = 0; تعریف شود.",
+"خطای SyntaxError در شرط حلقه for رخ می‌دهد."
+],
+"correct_answer": "در اولین تکرار حلقه خطای TypeError رخ می‌دهد زیرا total با const تعریف شده و قابل تغییر مجدد نیست؛ باید با let total = 0; تعریف شود.",
+"ai_rubric": "تشخیص انتخاب صحیح بین let و const برای متغیرهای تجمیعی و شمارنده‌ها."
+},
+{
+"id": "js_nov_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تفاوت مفهومی undefined و null",
+"question": "تفاوت بین undefined و null در جاوااسکریپت چیست و هر کدام معمولاً در چه موقعیتی ایجاد می‌شوند؟",
+"code": null,
+"options": null,
+"correct_answer": "مقدار undefined به صورت پیش‌فرض توسط موتور جاوااسکریپت به متغیرهای تعریف‌شده اما مقداردهی‌نشده (یا خروجی توابع بدون return) اختصاص می‌یابد؛ اما null مقداری است که برنامه‌نویس به صورت عمدی و صریح برای نشان دادن «خالی بودن یا نبود عمدی مقدار» به متغیر منتسب می‌کند.",
+"ai_rubric": "ارزیابی درک تمایز معنایی و کاربردی میان undefined و null در جاوااسکریپت."
+},
+{
+"id": "js_nov_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "ماهیت NaN و روش استاندارد تشخیص آن",
+"question": "مقدار NaN در جاوااسکریپت نشان‌دهنده چیست، نتیجه مقایسه NaN === NaN چه می‌شود و روش استاندارد برای تشخیص NaN بودن یک متغیر کدام است؟",
+"code": null,
+"options": null,
+"correct_answer": "NaN مخفف Not-a-Number و نتیجه یک عملیات ریاضی نامعتبر (مانند ضرب یک رشته غیرعددی در عدد) است. طبق استاندارد IEEE 754 مقدار NaN حتی با خودش برابر نیست و NaN === NaN نتیجه false می‌دهد؛ روش استاندارد و دقیق بررسی آن استفاده از تابع Number.isNaN(value) است.",
+"ai_rubric": "سنجش آگاهی از رفتار ویژه NaN در مقایسه‌ها و کاربرد دقیق Number.isNaN."
+}
+],
+"beginner": [
+{
+"id": "js_beg_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "متدهای پایه درج و حذف در آرایه‌ها",
+"question": "کدام دو متد آرایه در جاوااسکریپت به ترتیب عنصری را به «ابتدای آرایه» اضافه کرده و از «انتهای آرایه» حذف می‌کنند؟",
+"code": null,
+"options": [
+"push() و shift()",
+"unshift() و pop()",
+"append() و remove()",
+"shift() و push()"
+],
+"correct_answer": "unshift() و pop()",
+"ai_rubric": "سنجش تسلط مبتدی بر چهار متد پایه push، pop، shift و unshift در آرایه‌ها."
+},
+{
+"id": "js_beg_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "دسترسی به ویژگی‌های آبجکت (Dot vs Bracket Notation)",
+"question": "اگر const key = \"age\"; و const user = { name: \"Ali\", age: 25 }; باشد، کدام عبارت مقدار 25 را به درستی برمی‌گرداند؟",
+"code": null,
+"options": [
+"user.key",
+"user[\"key\"]",
+"user[key]؛ زیرا نماد کروشه مقدار متغیر key را ارزیابی می‌کند اما user.key به دنبال کلیدی با نام دقیق \"key\" می‌گردد.",
+"user->key"
+],
+"correct_answer": "user[key]؛ زیرا نماد کروشه مقدار متغیر key را ارزیابی می‌کند اما user.key به دنبال کلیدی با نام دقیق \"key\" می‌گردد.",
+"ai_rubric": "بررسی درک تفاوت دسترسی ایستا با نقطه و دسترسی پویا با کروشه در آبجکت‌ها."
+},
+{
+"id": "js_beg_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "پارامترهای پیش‌فرض در توابع",
+"question": "در تعریف function greet(name = \"Guest\") { return \"Hi \" + name; }، اگر greet(undefined) و greet(null) صدا زده شوند، خروجی به ترتیب چیست؟",
+"code": null,
+"options": [
+"\"Hi Guest\" و \"Hi null\"؛ زیرا مقدار پیش‌فرض فقط زمانی اعمال می‌شود که آرگومان ارسال نشود یا undefined باشد.",
+"هر دو \"Hi Guest\" برمی‌گردانند.",
+"هر دو خطای TypeError پرتاب می‌کنند.",
+"\"Hi undefined\" و \"Hi Guest\"."
+],
+"correct_answer": "\"Hi Guest\" و \"Hi null\"؛ زیرا مقدار پیش‌فرض فقط زمانی اعمال می‌شود که آرگومان ارسال نشود یا undefined باشد.",
+"ai_rubric": "سنجش شناخت رفتار دقیق Default Parameters در مواجهه با undefined و null."
+},
+{
+"id": "js_beg_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "مقایسه حلقه‌های for...of و for...in",
+"question": "تفاوت اصلی میان حلقه for...of و حلقه for...in چیست؟",
+"code": null,
+"options": [
+"for...in فقط روی اعداد و for...of فقط روی آبجکت‌های ساده کار می‌کند.",
+"for...of مقادیر (Values) ساختارهای قابل پیمایش مانند آرایه و رشته را پیمایش می‌کند، اما for...in نام کلیدها یا اندیس‌های شمارش‌پذیر (Keys) را پیمایش می‌کند.",
+"هر دو دقیقاً مقادیر عناصر را برمی‌گردانند و تفاوتی ندارند.",
+"for...of آرایه اصلی را به صورت معکوس پیمایش می‌کند."
+],
+"correct_answer": "for...of مقادیر (Values) ساختارهای قابل پیمایش مانند آرایه و رشته را پیمایش می‌کند، اما for...in نام کلیدها یا اندیس‌های شمارش‌پذیر (Keys) را پیمایش می‌کند.",
+"ai_rubric": "سنجش تفکیک صحیح کاربرد for...of و for...in در پیمایش داده‌ها."
+},
+{
+"id": "js_beg_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "متدهای غیرمخرب آرایه (filter و map)",
+"question": "اگر const nums = [1, 2, 3, 4]; باشد، خروجی nums.filter(n => n > 2).map(n => n * 10) کدام است و آیا آرایه اصلی nums تغییر می‌کند؟",
+"code": null,
+"options": [
+"[10, 20, 30, 40] و آرایه اصلی تغییر می‌کند.",
+"[true, true] و آرایه اصلی حذف می‌شود.",
+"[30, 40] و آرایه اصلی nums بدون تغییر باقی می‌ماند.",
+"[3, 4] و مقادیر درجا ضرب می‌شوند."
+],
+"correct_answer": "[30, 40] و آرایه اصلی nums بدون تغییر باقی می‌ماند.",
+"ai_rubric": "بررسی تسلط بر زنجیره‌سازی متدهای تابعی filter و map و غیرمخرب بودن آن‌ها."
+},
+{
+"id": "js_beg_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ساختارشکنی (Destructuring) و زنجیره‌سازی اختیاری (?.)",
+"question": "اگر const user = { name: \"Mina\", profile: null }; باشد، حاصل const { role = \"guest\" } = user; و عبارت user.profile?.email به ترتیب کدام است؟",
+"code": null,
+"options": [
+"role برابر \"guest\" می‌شود و user.profile?.email بدون پرتاب خطا undefined برمی‌گرداند.",
+"role برابر undefined می‌شود و user.profile?.email خطای TypeError می‌دهد.",
+"role برابر \"guest\" می‌شود و user.profile?.email مقدار null برمی‌گرداند.",
+"هر دو عبارت خطای ReferenceError پرتاب می‌کنند."
+],
+"correct_answer": "role برابر \"guest\" می‌شود و user.profile?.email بدون پرتاب خطا undefined برمی‌گرداند.",
+"ai_rubric": "ارزیابی تسلط بر Object Destructuring با مقدار پیش‌فرض و Optional Chaining."
+},
+{
+"id": "js_beg_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "اشتباه گرفتن مقدار بازگشتی forEach با map",
+"question": "در کد زیر برنامه‌نویس قصد ساخت آرایه‌ای از اعداد دو برابر شده را دارد، اما در کنسول undefined چاپ می‌شود؛ علت چیست؟",
+"code": "const numbers = [2, 4, 6];\nconst doubled = numbers.forEach(n => n * 2);\nconsole.log(doubled);",
+"options": [
+"تابع Arrow در forEach حتماً نیاز به کلمه کلیدی return دارد.",
+"متد forEach روی آرایه‌های تعریف‌شده با const کار نمی‌کند.",
+"متد forEach صرفاً برای اجرای عملیات جانبی (Side Effects) روی عناصر است و همواره undefined برمی‌گرداند؛ برای تولید آرایه جدید باید از numbers.map(n => n * 2) استفاده کرد.",
+"متغیر doubled باید ابتدا با مقدار [] تعریف می‌شد."
+],
+"correct_answer": "متد forEach صرفاً برای اجرای عملیات جانبی (Side Effects) روی عناصر است و همواره undefined برمی‌گرداند؛ برای تولید آرایه جدید باید از numbers.map(n => n * 2) استفاده کرد.",
+"ai_rubric": "تشخیص تفاوت بنیادین forEach و map از نظر مقدار بازگشتی."
+},
+{
+"id": "js_beg_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "کپی با ارجاع در آرایه‌ها و آبجکت‌ها",
+"question": "در قطعه کد زیر، چرا افزودن \"Vue\" به frameworksCopy باعث می‌شود آرایه اصلی frameworks نیز تغییر کرده و هر سه آیتم را چاپ کند؟",
+"code": "const frameworks = ["React", "Angular"];\nconst frameworksCopy = frameworks;\nframeworksCopy.push("Vue");\nconsole.log(frameworks);",
+"options": [
+"آرایه‌ها در جاوااسکریپت نوع ارجاعی (Reference Type) هستند؛ انتساب مستقیم فقط آدرس حافظه را کپی می‌کند و هر دو متغیر به یک آرایه مشترک اشاره دارند (راه‌حل: [...frameworks]).",
+"متد push() تمام آرایه‌های رشته‌ای داخل فایل را همزمان تغییر می‌دهد.",
+"تعریف آرایه با const باعث همگام‌سازی خودکار آن با متغیر بعدی می‌شود.",
+"در جاوااسکریپت نمی‌توان آرایه را به متغیر دیگری منتسب کرد."
+],
+"correct_answer": "آرایه‌ها در جاوااسکریپت نوع ارجاعی (Reference Type) هستند؛ انتساب مستقیم فقط آدرس حافظه را کپی می‌کند و هر دو متغیر به یک آرایه مشترک اشاره دارند (راه‌حل: [...frameworks]).",
+"ai_rubric": "سنجش درک تفاوت Value Types و Reference Types در مدیریت حافظه آرایه‌ها."
+},
+{
+"id": "js_beg_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تفاوت متدهای slice و splice در آرایه‌ها",
+"question": "تفاوت اصلی میان دو متد arr.slice() و arr.splice() را از نظر «تاثیر بر آرایه اصلی» و «کاربرد هر کدام» توضیح دهید.",
+"code": null,
+"options": null,
+"correct_answer": "متد slice() بدون تغییر دادن آرایه اصلی (Non-mutating)، یک کپی سطحی از بازه مشخصی از عناصر را در قالب یک آرایه جدید برمی‌گرداند؛ اما متد splice() آرایه اصلی را به صورت درجا تغییر می‌دهد (Mutating) و برای حذف، جایگزینی یا درج عناصر جدید در یک اندیس مشخص استفاده می‌شود.",
+"ai_rubric": "ارزیابی شناخت دقیق متدهای تغییرپذیر (Mutating) در برابر غیرمخرب (Immutable) آرایه."
+},
+{
+"id": "js_beg_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تفاوت عملگر Spread و پارامترهای Rest (...)",
+"question": "نماد سه نقطه (...) در جاوااسکریپت دو نقش متفاوت به نام‌های Spread و Rest دارد. تفاوت این دو را در دو جمله توضیح دهید.",
+"code": null,
+"options": null,
+"correct_answer": "عملگر Spread یک آرایه یا آبجکت را به عناصر منفرد باز می‌کند (مثلاً هنگام کپی کردن آرایه یا ارسال آرگومان‌ها به تابع)، در حالی که پارامتر Rest چندین آرگومان یا ویژگی باقی‌مانده را در امضای تابع یا Destructuring جمع‌آوری کرده و درون یک آرایه یا آبجکت واحد قرار می‌دهد.",
+"ai_rubric": "سنجش درک تفاوت مفهومی باز کردن داده‌ها (Spread) و جمع‌آوری آن‌ها (Rest)."
+}
+],
+"intermediate": [
+{
+"id": "js_int_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "محدوده متغیرها و ناحیه زمانی مرده (TDZ)",
+"question": "تفاوت رفتاری کلیدی بین let و var در محدوده بلوک (Block Scope) و دسترسی پیش از خط تعریف چیست؟",
+"code": null,
+"options": [
+"var محدود به بلوک if است و let محدود به کل فایل.",
+"let دارای Block Scope است و دسترسی به آن پیش از خط تعریف در ناحیه Temporal Dead Zone خطای ReferenceError می‌دهد، اما var دارای Function Scope است و پیش از تعریف مقدار undefined دارد.",
+"let پس از تعریف قابل تغییر نیست اما var قابل تغییر است.",
+"هر دو پیش از خط تعریف مقدار null برمی‌گردانند."
+],
+"correct_answer": "let دارای Block Scope است و دسترسی به آن پیش از خط تعریف در ناحیه Temporal Dead Zone خطای ReferenceError می‌دهد، اما var دارای Function Scope است و پیش از تعریف مقدار undefined دارد.",
+"ai_rubric": "سنجش درک دقیق قوانین Scoping، Hoisting و Temporal Dead Zone در ES6."
+},
+{
+"id": "js_int_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "Hoisting در توابع (Declaration vs Expression)",
+"question": "چرا می‌توان یک Function Declaration (مانند function greet() {}) را پیش از خط تعریف آن فراخوانی کرد، اما فراخوانی const greet = () => {}; پیش از خط تعریف خطا می‌دهد؟",
+"code": null,
+"options": [
+"چون در فاز ایجاد زمینه اجرا (Creation Phase)، کل بدنه Function Declaration به بالای محدوده Hoist می‌شود، اما متغیر const greet تا رسیدن اجرا به خط انتساب در TDZ قرار دارد و مقداردهی نشده است.",
+"چون توابع Arrow فقط پس از بارگذاری کامل صفحه HTML ساخته می‌شوند.",
+"چون جاوااسکریپت توابع معمولی را از پایین فایل به بالا می‌خواند.",
+"چون توابع Expression هیچ نامی در حافظه ندارند."
+],
+"correct_answer": "چون در فاز ایجاد زمینه اجرا (Creation Phase)، کل بدنه Function Declaration به بالای محدوده Hoist می‌شود، اما متغیر const greet تا رسیدن اجرا به خط انتساب در TDZ قرار دارد و مقداردهی نشده است.",
+"ai_rubric": "بررسی درک فاز Creation در Execution Context و تفاوت Hoisting انواع توابع."
+},
+{
+"id": "js_int_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "عملگر Nullish Coalescing (??) در برابر OR (||)",
+"question": "اگر let score = 0; باشد، خروجی دو عبارت score || 10 و score ?? 10 به ترتیب کدام است؟",
+"code": null,
+"options": [
+"هر دو مقدار 0 برمی‌گردانند.",
+"هر دو مقدار 10 برمی‌گردانند.",
+"10 و 0؛ زیرا || مقدار 0 را Falsy می‌بیند، اما ?? فقط در صورت null یا undefined مقدار جایگزین را برمی‌گرداند.",
+"0 و 10."
+],
+"correct_answer": "10 و 0؛ زیرا || مقدار 0 را Falsy می‌بیند، اما ?? فقط در صورت null یا undefined مقدار جایگزین را برمی‌گرداند.",
+"ai_rubric": "سنجش درک دقیق رفتار عملگر ?? برای حفظ مقادیر معتبر 0 و رشته خالی."
+},
+{
+"id": "js_int_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "مفهوم بنیادین Closure",
+"question": "مفهوم Closure در جاوااسکریپت به چه معناست و چه کاربردی در مهندسی نرم‌افزار دارد؟",
+"code": null,
+"options": [
+"بسته شدن خودکار اتصال‌های شبکه پس از پایان فراخوانی fetch.",
+"جلوگیری از تغییر ویژگی‌های آبجکت با Object.freeze().",
+"پاک شدن فوری متغیرهای محلی به محض فراخوانی تابع داخلی.",
+"توانایی یک تابع داخلی در حفظ دسترسی به متغیرهای Lexical Scope تابع بیرونی خود حتی پس از پایان اجرای تابع بیرونی؛ که برای کپسوله‌سازی وضعیت خصوصی و توابع کارخانه‌ای کاربرد دارد."
+],
+"correct_answer": "توانایی یک تابع داخلی در حفظ دسترسی به متغیرهای Lexical Scope تابع بیرونی خود حتی پس از پایان اجرای تابع بیرونی؛ که برای کپسوله‌سازی وضعیت خصوصی و توابع کارخانه‌ای کاربرد دارد.",
+"ai_rubric": "بررسی تسلط بر مفهوم Lexical Environment و کاربرد عملی Closure."
+},
+{
+"id": "js_int_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "متد تجمیع Array.prototype.reduce",
+"question": "در فراخوانی items.reduce((acc, item) => acc + item.price, 0)، اگر آرگومان دوم یعنی مقدار اولیه (0) حذف شود و آرایه items خالی ([]) باشد چه اتفاقی می‌افتد؟",
+"code": null,
+"options": [
+"خطای TypeError: Reduce of empty array with no initial value پرتاب می‌شود.",
+"به صورت خودکار عدد 0 برمی‌گرداند.",
+"مقدار undefined بدون خطا برمی‌گرداند.",
+"یک آرایه خالی [] برمی‌گرداند."
+],
+"correct_answer": "خطای TypeError: Reduce of empty array with no initial value پرتاب می‌شود.",
+"ai_rubric": "سنجش تسلط بر رفتار لبه (Edge Case) متد reduce و اهمیت ارسال initialValue."
+},
+{
+"id": "js_int_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "کنترل رویدادهای DOM (preventDefault vs stopPropagation)",
+"question": "تفاوت عملکردی دو متد event.preventDefault() و event.stopPropagation() در مدیریت رویدادهای DOM چیست؟",
+"code": null,
+"options": [
+"هر دو دقیقاً یک کار انجام می‌دهند و فقط در مرورگرهای مختلف نام متفاوتی دارند.",
+"preventDefault() از اجرای رفتار پیش‌فرض مرورگر (مثل ارسال فرم یا باز شدن لینک) جلوگیری می‌کند، اما stopPropagation() از انتشار رویداد به عناصر والد (Bubbling) یا فرزند جلوگیری می‌نماید.",
+"stopPropagation() باعث لغو ارسال فرم و preventDefault() باعث توقف حبابی‌شدن رویداد می‌شود.",
+"preventDefault() تمام لیسنرهای ثبت‌شده در صفحه را حذف می‌کند."
+],
+"correct_answer": "preventDefault() از اجرای رفتار پیش‌فرض مرورگر (مثل ارسال فرم یا باز شدن لینک) جلوگیری می‌کند، اما stopPropagation() از انتشار رویداد به عناصر والد (Bubbling) یا فرزند جلوگیری می‌نماید.",
+"ai_rubric": "ارزیابی تفکیک صحیح کنترل رفتار پیش‌فرض مرورگر از کنترل جریان انتشار رویداد در DOM."
+},
+{
+"id": "js_int_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "از دست رفتن زمینه this هنگام جداسازی متد",
+"question": "چرا پس از اجرای کد زیر نام \"Reza\" چاپ نمی‌شود و undefined (یا خطای TypeError در Strict Mode) رخ می‌دهد؟",
+"code": "const user = {\n  name: "Reza",\n  sayHi() { console.log(this.name); }\n};\nconst greet = user.sayHi;\ngreet();",
+"options": [
+"متد sayHi() حتماً باید با کلمه کلیدی function نوشته می‌شد.",
+"مقدار this در توابع معمولی بر اساس «نحوه فراخوانی» تعیین می‌شود؛ با جدا کردن متد و فراخوانی مستقیم greet()، اتصال به user از بین می‌رود (راه‌حل: user.sayHi.bind(user)).",
+"ویژگی name درون آبجکت‌ها به صورت پیش‌فرض خصوصی است.",
+"در جاوااسکریپت نمی‌توان مرجع یک متد را در متغیر const ذخیره کرد."
+],
+"correct_answer": "مقدار this در توابع معمولی بر اساس «نحوه فراخوانی» تعیین می‌شود؛ با جدا کردن متد و فراخوانی مستقیم greet()، اتصال به user از بین می‌رود (راه‌حل: user.sayHi.bind(user)).",
+"ai_rubric": "تشخیص ماهیت پویای this در زمان فراخوانی و مشکل Detached Method."
+},
+{
+"id": "js_int_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "باگ var درون حلقه for همراه با setTimeout",
+"question": "خروجی قطعه کد زیر در کنسول چیست و ساده‌ترین راه اصلاح آن در ES6 برای چاپ 0، 1 و 2 کدام است؟",
+"code": "for (var i = 0; i < 3; i++) {\n  setTimeout(() => console.log(i), 100);\n}",
+"options": [
+"0، 1 و 2 به ترتیب چاپ می‌شوند.",
+"سه بار undefined چاپ می‌شود.",
+"سه بار عدد 3 چاپ می‌شود؛ زیرا var یک متغیر مشترک برای کل حلقه می‌سازد و هنگام اجرای تایمرها حلقه به پایان رسیده است (راه‌حل: تغییر var i به let i تا هر دور حلقه Binding مجزا داشته باشد).",
+"خطای ReferenceError رخ می‌دهد زیرا i خارج از حلقه وجود ندارد."
+],
+"correct_answer": "سه بار عدد 3 چاپ می‌شود؛ زیرا var یک متغیر مشترک برای کل حلقه می‌سازد و هنگام اجرای تایمرها حلقه به پایان رسیده است (راه‌حل: تغییر var i به let i تا هر دور حلقه Binding مجزا داشته باشد).",
+"ai_rubric": "تشخیص تعامل Closure، حلقه ناهمگام و تفاوت var و let در ساخت Binding جدید به ازای هر تکرار."
+},
+{
+"id": "js_int_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "الگوی Event Delegation در DOM",
+"question": "تکنیک Event Delegation چیست و چرا برای یک جدول با ۱۰۰۰ ردیف قابل کلیک بسیار بهینه‌تر از ثبت Event Listener جداگانه روی تک‌تک ردیف‌هاست؟",
+"code": null,
+"options": null,
+"correct_answer": "در Event Delegation به جای ثبت ۱۰۰۰ Listener مجزا روی هر ردیف، تنها یک Listener روی عنصر والد مشترک (مثل tbody) ثبت می‌شود و با تکیه بر حبابی‌شدن رویداد (Event Bubbling) و بررسی event.target (یا closest) تشخیص می‌دهیم کدام ردیف کلیک شده است؛ این کار مصرف حافظه را به شدت کاهش داده و برای ردیف‌هایی که بعداً به صورت پویا اضافه می‌شوند نیز خودکار کار می‌کند.",
+"ai_rubric": "ارزیابی درک عملی از Event Bubbling و بهینه‌سازی کارایی و حافظه در DOM."
+},
+{
+"id": "js_int_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "کپی سطحی در برابر کپی عمیق و structuredClone",
+"question": "چرا استفاده از { ...obj } برای کپی کردن یک آبجکت تودرتو کافی نیست و چه تفاوتی میان structuredClone(obj) با روش قدیمی JSON.parse(JSON.stringify(obj)) وجود دارد؟",
+"code": null,
+"options": null,
+"correct_answer": "عملگر Spread ({ ...obj }) فقط کپی سطحی (Shallow Copy) انجام می‌دهد و ارجاع آبجکت‌های داخلی همچنان مشترک می‌ماند. روش JSON.parse(JSON.stringify()) کپی عمیق می‌گیرد اما انواع داده‌ای مانند Date، Map، Set، RegExp، undefined و ارجاع‌های حلقوی را خراب یا حذف می‌کند؛ در حالی که structuredClone() یک API بومی استاندارد است که تمام این ساختارها و ارجاع‌های حلقوی را به درستی کپی عمیق می‌کند.",
+"ai_rubric": "سنجش درک تفاوت Shallow/Deep Copy و شناخت محدودیت‌های سریال‌سازی JSON در برابر structuredClone."
+}
+],
+"advanced": [
+{
+"id": "js_adv_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "مدیریت خطا در Promiseهای موازی",
+"question": "هنگام ارسال همزمان ۵ درخواست API، تفاوت اصلی میان Promise.all() و Promise.allSettled() چیست؟",
+"code": null,
+"options": [
+"Promise.allSettled() درخواست‌ها را به صورت ترتیبی و یکی پس از دیگری اجرا می‌کند.",
+"Promise.all() با اولین درخواست ناموفق (Reject) بلافاصله متوقف و Reject می‌شود (Fail-fast)، اما Promise.allSettled() صبر می‌کند تا تکلیف تمام درخواست‌ها مشخص شده و وضعیت (fulfilled/rejected) همه را برگرداند.",
+"Promise.all() فقط برای خواندن فایل‌های محلی کار می‌کند.",
+"هر دو در صورت بروز خطا صرفاً نتایج موفق را فیلتر کرده و برمی‌گردانند."
+],
+"correct_answer": "Promise.all() با اولین درخواست ناموفق (Reject) بلافاصله متوقف و Reject می‌شود (Fail-fast)، اما Promise.allSettled() صبر می‌کند تا تکلیف تمام درخواست‌ها مشخص شده و وضعیت (fulfilled/rejected) همه را برگرداند.",
+"ai_rubric": "سنجش شناخت Combinatorهای Promise و انتخاب الگوی مدیریت خطای مناسب."
+},
+{
+"id": "js_adv_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "تنظیم صریح this با call، apply و bind",
+"question": "تفاوت دقیق سه متد func.call()، func.apply() و func.bind() در تعیین مقدار this چیست؟",
+"code": null,
+"options": [
+"call و apply تابع را بلافاصله اجرا می‌کنند (call آرگومان‌ها را جداجدا و apply به صورت آرایه می‌گیرد)، اما bind تابع را اجرا نمی‌کند بلکه یک تابع جدید با this قفل‌شده برمی‌گرداند.",
+"bind تابع را فوراً اجرا می‌کند اما call یک تابع جدید می‌سازد.",
+"هر سه آرگومان‌ها را فقط به صورت آبجکت می‌پذیرند.",
+"apply فقط برای توابع async کاربرد دارد."
+],
+"correct_answer": "call و apply تابع را بلافاصله اجرا می‌کنند (call آرگومان‌ها را جداجدا و apply به صورت آرایه می‌گیرد)، اما bind تابع را اجرا نمی‌کند بلکه یک تابع جدید با this قفل‌شده برمی‌گرداند.",
+"ai_rubric": "بررسی تسلط بر متدهای Function.prototype برای کنترل صریح Execution Context."
+},
+{
+"id": "js_adv_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "وراثت مبتنی بر پروتوتایپ و کلاس‌های ES6",
+"question": "کلمه کلیدی class در ES6 در لایه زیرین موتور جاوااسکریپت چگونه پیاده‌سازی شده است؟",
+"code": null,
+"options": [
+"یک سیستم شیءگرای کلاسیک مبتنی بر کلاس‌های ایستا مشابه C++ ایجاد کرده که از Prototype استفاده نمی‌کند.",
+"تمام متدهای کلاس را در حافظه تک‌تک نمونه‌ها به صورت فیزیکی کپی می‌کند.",
+"یک پوشش نحوی تمیز (Syntactic Sugar) بر پایه همان سیستم وراثت مبتنی بر زنجیره پروتوتایپ (Prototype Chain) و توابع سازنده است.",
+"وراثت چندگانه مستقیم (Multiple Inheritance) را به زبان اضافه کرده است."
+],
+"correct_answer": "یک پوشش نحوی تمیز (Syntactic Sugar) بر پایه همان سیستم وراثت مبتنی بر زنجیره پروتوتایپ (Prototype Chain) و توابع سازنده است.",
+"ai_rubric": "سنجش درک عمیق مدل شیءگرایی Prototypal در زیرساخت جاوااسکریپت."
+},
+{
+"id": "js_adv_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "مدیریت خطاهای HTTP در Fetch API",
+"question": "هنگام ارسال درخواست با fetch(\"/api/users\")، اگر سرور پاسخ خطای 404 Not Found یا 500 Internal Server Error برگرداند، وضعیت Promise برگشتی از fetch چگونه است؟",
+"code": null,
+"options": [
+"fetch به صورت خودکار برای هر کدی غیر از 200 خطا پرتاب کرده و Reject می‌شود.",
+"Promise با موفقیت حل (Fulfilled) می‌شود و وارد بلوک catch نمی‌رود؛ fetch فقط در خطاهای سطح شبکه Reject می‌شود و برنامه‌نویس حتماً باید if (!response.ok) را بررسی کند.",
+"خروجی fetch مقدار null می‌شود.",
+"مرورگر به صورت خودکار درخواست را ۵ بار دیگر تکرار می‌کند."
+],
+"correct_answer": "Promise با موفقیت حل (Fulfilled) می‌شود و وارد بلوک catch نمی‌رود؛ fetch فقط در خطاهای سطح شبکه Reject می‌شود و برنامه‌نویس حتماً باید if (!response.ok) را بررسی کند.",
+"ai_rubric": "سنجش آگاهی از یکی از مهم‌ترین نکات عملی Fetch API در اپلیکیشن‌های واقعی."
+},
+{
+"id": "js_adv_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ساختار داده Map در برابر Object ساده",
+"question": "در چه سناریوهایی استفاده از new Map() نسبت به یک آبجکت معمولی ({}) برتری فنی محسوسی دارد؟",
+"code": null,
+"options": [
+"زمانی که می‌خواهیم داده را مستقیماً و بدون تبدیل به JSON.stringify بدهیم.",
+"زمانی که کلیدها همگی رشته‌های ثابت و بسیار کم‌تعداد هستند.",
+"Map هیچ برتری ندارد و صرفاً نام جدیدتر Object است.",
+"زمانی که کلیدها می‌توانند هر نوع داده‌ای (از جمله آبجکت یا تابع) باشند، نیاز به دریافت فوری تعداد عناصر با .size داریم، درج و حذف مکرر کلیدها انجام می‌شود و نمی‌خواهیم کلیدها با Object.prototype تداخل کنند."
+],
+"correct_answer": "زمانی که کلیدها می‌توانند هر نوع داده‌ای (از جمله آبجکت یا تابع) باشند، نیاز به دریافت فوری تعداد عناصر با .size داریم، درج و حذف مکرر کلیدها انجام می‌شود و نمی‌خواهیم کلیدها با Object.prototype تداخل کنند.",
+"ai_rubric": "بررسی شناخت مزایای ساختارهای داده ES6 Collection و پیشگیری از تداخل پروتوتایپ."
+},
+{
+"id": "js_adv_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "معماری ماژول‌های ES Modules در برابر CommonJS",
+"question": "چرا سیستم ماژول استاندارد ES Modules (import/export) امکان بهینه‌سازی Tree Shaking (حذف کدهای استفاده‌نشده در باندلرهایی مثل Vite/Webpack) را بسیار کارآمدتر از CommonJS (require) فراهم می‌کند؟",
+"code": null,
+"options": [
+"زیرا ساختار import/export ایستا (Static) است و گراف وابستگی‌ها پیش از اجرای کد در زمان تحلیل ایستا کاملاً مشخص است، اما require() پویا است و در زمان اجرا ارزیابی می‌شود.",
+"زیرا ES Modules تمام فایل‌ها را بدون خواندن در مرورگر فشرده می‌کند.",
+"زیرا در CommonJS نمی‌توان توابع را از یک فایل به فایل دیگر منتقل کرد.",
+"زیرا ES Modules فقط در سمت سرور (Node.js) اجرا می‌شود."
+],
+"correct_answer": "زیرا ساختار import/export ایستا (Static) است و گراف وابستگی‌ها پیش از اجرای کد در زمان تحلیل ایستا کاملاً مشخص است، اما require() پویا است و در زمان اجرا ارزیابی می‌شود.",
+"ai_rubric": "ارزیابی درک تفاوت ساختار ایستا و پویای سیستم‌های ماژول و تاثیر آن بر باندل‌سازی."
+},
+{
+"id": "js_adv_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "استفاده نادرست از async/await درون متد forEach",
+"question": "در کد زیر انتظار می‌رود ابتدا تمام کاربران از سرور دریافت شوند و در انتها \"All done\" چاپ شود، اما \"All done\" فوراً و پیش از دریافت کاربران چاپ می‌شود! باگ کد کجاست؟",
+"code": "async function loadUsers(ids) {\n  ids.forEach(async (id) => {\n    const data = await fetchUser(id);\n    console.log(data.name);\n  });\n  console.log("All done");\n}",
+"options": [
+"کلمه کلیدی await در داخل توابع Arrow غیرمجاز است.",
+"متد forEach برای پشتیبانی از Promise طراحی نشده و منتظر await داخل Callback نمی‌ماند؛ باید از حلقه for...of (برای اجرای ترتیبی) یا await Promise.all(ids.map(...)) (برای اجرای موازی) استفاده کرد.",
+"در هر تابع async فقط می‌توان یک بار از await استفاده کرد.",
+"تابع console.log همیشه سریع‌تر از توابع async اجرا می‌شود و اولویت دارد."
+],
+"correct_answer": "متد forEach برای پشتیبانی از Promise طراحی نشده و منتظر await داخل Callback نمی‌ماند؛ باید از حلقه for...of (برای اجرای ترتیبی) یا await Promise.all(ids.map(...)) (برای اجرای موازی) استفاده کرد.",
+"ai_rubric": "تشخیص یکی از پرتکرارترین باگ‌های برنامه‌نویسی ناهمگام با آرایه‌ها در جاوااسکریپت."
+},
+{
+"id": "js_adv_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "باگ استفاده از Arrow Function به عنوان متد آبجکت",
+"question": "چرا فراخوانی counter.inc() در قطعه کد زیر مقدار this.count را افزایش نمی‌دهد و NaN یا خطا تولید می‌کند؟",
+"code": "const counter = {\n  count: 0,\n  inc: () => {\n    this.count++;\n    console.log(this.count);\n  }\n};\ncounter.inc();",
+"options": [
+"توابع Arrow نمی‌توانند از عملگر ++ استفاده کنند.",
+"در آبجکت‌های تعریف‌شده با const نمی‌توان ویژگی count را تغییر داد.",
+"توابع Arrow دارای this اختصاصی خود نیستند و this را به صورت Lexical از محدوده بیرونی (مثلاً window یا undefined در ماژول) به ارث می‌برند نه از آبجکت counter؛ باید از متد معمولی inc() { ... } استفاده شود.",
+"مقدار اولیه count: 0 باید به صورت رشته نوشته می‌شد."
+],
+"correct_answer": "توابع Arrow دارای this اختصاصی خود نیستند و this را به صورت Lexical از محدوده بیرونی (مثلاً window یا undefined در ماژول) به ارث می‌برند نه از آبجکت counter؛ باید از متد معمولی inc() { ... } استفاده شود.",
+"ai_rubric": "تشخیص رفتار Lexical this در Arrow Functions و زمان نامناسب بودن استفاده از آن‌ها."
+},
+{
+"id": "js_adv_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "کنترل نرخ رویدادها (Debounce در برابر Throttle)",
+"question": "تفاوت عملکردی debounce و throttle را توضیح دهید و بگویید برای «جستجوی زنده (Autocomplete) هنگام تایپ کاربر» و «محاسبه موقعیت هنگام اسکرول صفحه» به ترتیب کدام یک مناسب‌تر است؟",
+"code": null,
+"options": null,
+"correct_answer": "تکنیک debounce اجرای تابع را تا زمانی که وقوع رویداد برای یک بازه زمانی مشخص به طور کامل متوقف شود به تعویق می‌اندازد (بنابراین برای جستجوی زنده Autocomplete ایده‌آل است تا فقط پس از مکث کاربر به سرور درخواست بفرستد). اما throttle تضمین می‌کند تابع حداکثر یک بار در هر بازه زمانی ثابت (مثلاً هر ۱۰۰ میلی‌ثانیه) اجرا شود که برای رویدادهای پیوسته مانند اسکرول یا تغییر اندازه پنجره مناسب‌تر است.",
+"ai_rubric": "ارزیابی مهارت مهندسی فرانت‌اند در کنترل رویدادهای پرتکرار و جلوگیری از فشار روی مرورگر و سرور."
+},
+{
+"id": "js_adv_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "معماری همزمانی تک‌نخی و Non-blocking I/O",
+"question": "با وجود اینکه موتور جاوااسکریپت تک‌نخی (Single-Threaded) است، چگونه می‌تواند هزاران درخواست شبکه و تایمر را همزمان بدون قفل کردن رابط کاربری مدیریت کند؟ نقش Call Stack، Web APIs/libuv و Event Loop را توضیح دهید.",
+"code": null,
+"options": null,
+"correct_answer": "کدهای همزمان روی Call Stack اجرا می‌شوند، اما عملیات ناهمگام I/O (مانند fetch یا تایمرها) به محیط میزبان یعنی Web APIs مرورگر (یا کتابخانه libuv در Node.js) واگذار می‌شوند تا در پس‌زمینه پردازش شوند. پس از تکمیل هر عملیات، Callback آن در صف مربوطه (Microtask یا Macrotask Queue) قرار می‌گیرد و Event Loop به محض خالی شدن Call Stack، وظایف صف را با اولویت Microtask به Call Stack منتقل و اجرا می‌کند.",
+"ai_rubric": "سنجش درک دقیق معماری Runtime جاوااسکریپت و مدل همزمانی Non-blocking."
+}
+],
+"expert": [
+{
+"id": "js_exp_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "ارجاع‌های ضعیف و مدیریت حافظه (WeakMap / WeakSet)",
+"question": "چرا برای متصل کردن متادیتای خصوصی به عناصر DOM یا آبجکت‌های موقت، استفاده از WeakMap نسبت به Map از بروز نشت حافظه (Memory Leak) جلوگیری می‌کند؟",
+"code": null,
+"options": [
+"چون WeakMap کلیدها را روی هارددیسک ذخیره می‌کند نه در رم.",
+"چون کلیدهای WeakMap ارجاع ضعیف (Weak Reference) هستند؛ به محض اینکه هیچ ارجاع قوی دیگری به آن آبجکت در برنامه نماند، Garbage Collector می‌تواند آبجکت و مقدار متناظرش در WeakMap را خودکار از حافظه پاک کند.",
+"چون WeakMap پس از ۶۰ ثانیه تمام داده‌های خود را به صورت خودکار پاک می‌کند.",
+"چون WeakMap فقط اجازه ذخیره حداکثر ۱۰۰ کلید را می‌دهد."
+],
+"correct_answer": "چون کلیدهای WeakMap ارجاع ضعیف (Weak Reference) هستند؛ به محض اینکه هیچ ارجاع قوی دیگری به آن آبجکت در برنامه نماند، Garbage Collector می‌تواند آبجکت و مقدار متناظرش در WeakMap را خودکار از حافظه پاک کند.",
+"ai_rubric": "سنجش تسلط بر مدیریت حافظه پیشرفته و نقش ارجاع‌های ضعیف در جلوگیری از Memory Leak."
+},
+{
+"id": "js_exp_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "پروتکل Iterable و توابع Generator",
+"question": "برای اینکه یک آبجکت سفارشی در جاوااسکریپت در حلقه for...of و عملگر Spread ([...myObj]) قابل پیمایش باشد، باید کدام متد را پیاده‌سازی کند؟",
+"code": null,
+"options": [
+"متد toArray() که یک آرایه معمولی برگرداند.",
+"متد forEach() که روی کلیدهای آبجکت بچرخد.",
+"متد [Symbol.iterator]() که یک شیء Iterator دارای متد next() با خروجی { value, done } برگرداند (یا به صورت تابع ژنراتور *[Symbol.iterator]() {} تعریف شود).",
+"ویژگی عددی length به تنهایی برای کار کردن for...of کافی است."
+],
+"correct_answer": "متد [Symbol.iterator]() که یک شیء Iterator دارای متد next() با خروجی { value, done } برگرداند (یا به صورت تابع ژنراتور *[Symbol.iterator]() {} تعریف شود).",
+"ai_rubric": "سنجش درک عمیق Well-Known Symbols و پروتکل Iterator/Generator در ECMAScript."
+},
+{
+"id": "js_exp_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "تفاوت Object.freeze و Object.seal",
+"question": "تفاوت دقیق میان Object.freeze(obj) و Object.seal(obj) چیست و رفتار هر دو نسبت به آبجکت‌های تودرتو (Nested Objects) چگونه است؟",
+"code": null,
+"options": [
+"هر دو مانع افزودن یا حذف ویژگی‌ها می‌شوند، اما Object.seal همچنان اجازه ویرایش مقدار ویژگی‌های موجود را می‌دهد در حالی که Object.freeze آن‌ها را فقط‌خواندنی می‌کند؛ همچنین هر دو سطحی (Shallow) هستند و روی آبجکت‌های داخلی اثر نمی‌گذارند.",
+"Object.freeze تمام لایه‌های تودرتو را به صورت بازگشتی قفل می‌کند اما Object.seal فقط لایه اول را.",
+"Object.seal آبجکت را کاملاً غیرقابل خواندن می‌کند.",
+"هیچ تفاوتی ندارند و هر دو ویژگی‌های آبجکت را به const تبدیل می‌کنند."
+],
+"correct_answer": "هر دو مانع افزودن یا حذف ویژگی‌ها می‌شوند، اما Object.seal همچنان اجازه ویرایش مقدار ویژگی‌های موجود را می‌دهد در حالی که Object.freeze آن‌ها را فقط‌خواندنی می‌کند؛ همچنین هر دو سطحی (Shallow) هستند و روی آبجکت‌های داخلی اثر نمی‌گذارند.",
+"ai_rubric": "بررسی شناخت دقیق مکانیزم کنترل Immutability در سطح Property Descriptors."
+},
+{
+"id": "js_exp_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "متاپروگرمینگ با Proxy و Reflect",
+"question": "در فریم‌ورک‌های واکنش‌گرا (مانند Vue 3) هنگام استفاده از Proxy برای رهگیری خواندن ویژگی‌ها (get(target, prop, receiver)), چرا به جای نوشتن مستقیم target[prop] از Reflect.get(target, prop, receiver) استفاده می‌شود؟",
+"code": null,
+"options": [
+"چون target[prop] در داخل تله‌های Proxy باعث خطای SyntaxError می‌شود.",
+"چون Reflect.get داده‌ها را به صورت خودکار در کش مرورگر ذخیره می‌کند.",
+"چون Reflect دسترسی به ویژگی‌های خصوصی #private کلاس را بدون خطا باز می‌کند.",
+"تا در صورتی که ویژگی هدف یک getter (یا متد ارث‌بری‌شده از پروتوتایپ) باشد که داخل خود به this اشاره می‌کند، مقدار this به درستی به خود Proxy (receiver) متصل بماند نه به target خام."
+],
+"correct_answer": "تا در صورتی که ویژگی هدف یک getter (یا متد ارث‌بری‌شده از پروتوتایپ) باشد که داخل خود به this اشاره می‌کند، مقدار this به درستی به خود Proxy (receiver) متصل بماند نه به target خام.",
+"ai_rubric": "بررسی تسلط ارشد بر Metaprogramming، الگوی Proxy/Reflect و مسئله Receiver binding."
+},
+{
+"id": "js_exp_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "توصیف‌گرهای ویژگی (Property Descriptors)",
+"question": "در تعریف یک ویژگی با Object.defineProperty(obj, \"id\", { value: 1, writable: false, enumerable: false, configurable: false })، تنظیم enumerable: false و configurable: false به ترتیب چه اثری دارند؟",
+"code": null,
+"options": [
+"enumerable: false ویژگی را از حلقه‌های for...in و Object.keys() مخفی می‌کند؛ و configurable: false مانع از حذف ویژگی (delete) یا تغییر مجدد تنظیمات Descriptor آن می‌شود.",
+"enumerable: false مانع خواندن مقدار ویژگی می‌شود و configurable: false آن را به عدد صفر تبدیل می‌کند.",
+"configurable: false فقط روی ویژگی‌های عددی اثر دارد.",
+"تنظیم writable: false به خودی خود مانع از حذف شدن ویژگی با delete می‌شود."
+],
+"correct_answer": "enumerable: false ویژگی را از حلقه‌های for...in و Object.keys() مخفی می‌کند؛ و configurable: false مانع از حذف ویژگی (delete) یا تغییر مجدد تنظیمات Descriptor آن می‌شود.",
+"ai_rubric": "سنجش شناخت کامل متادیتای داخلی ویژگی‌های آبجکت در استاندارد ECMAScript."
+},
+{
+"id": "js_exp_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "چندنخی واقعی در وب (Web Workers و SharedArrayBuffer)",
+"question": "برای اجرای یک الگوریتم سنگین رمزنگاری یا پردازش تصویر (CPU-bound) در مرورگر بدون فریز شدن انیمیشن‌های UI، چگونه باید از Web Workers استفاده کرد و چگونه می‌توان از هزینه کپی کردن بافرهای حجیم میان ترد اصلی و Worker جلوگیری نمود؟",
+"code": null,
+"options": [
+"می‌توان دسترسی مستقیم به document.getElementById را به داخل Web Worker پاس داد.",
+"پردازش در یک Web Worker در ترد مجزای سیستم‌عامل اجرا می‌شود؛ برای حذف هزینه کپی سنگین هنگام postMessage می‌توان از Transferable Objects (انتقال مالکیت ArrayBuffer) یا حافظه مشترک SharedArrayBuffer همراه با Atomics استفاده کرد.",
+"قرار دادن کد پردازش تصویر در یک تابع async خودکار آن را روی هسته دوم CPU اجرا می‌کند.",
+"Web Workers فقط برای ارسال درخواست‌های شبکه fetch کاربرد دارند."
+],
+"correct_answer": "پردازش در یک Web Worker در ترد مجزای سیستم‌عامل اجرا می‌شود؛ برای حذف هزینه کپی سنگین هنگام postMessage می‌توان از Transferable Objects (انتقال مالکیت ArrayBuffer) یا حافظه مشترک SharedArrayBuffer همراه با Atomics استفاده کرد.",
+"ai_rubric": "ارزیابی تسلط بر معماری چندنخی مرورگر، Transferable Objects و همگام‌سازی حافظه مشترک."
+},
+{
+"id": "js_exp_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ترتیب دقیق اجرا در Event Loop (Microtask vs Macrotask)",
+"question": "ترتیب دقیق خروجی در کنسول پس از اجرای قطعه کد زیر کدام است؟",
+"code": "console.log("1");\nsetTimeout(() => console.log("2"), 0);\nPromise.resolve().then(() => console.log("3"));\nqueueMicrotask(() => console.log("4"));\nconsole.log("5");",
+"options": [
+"1، 2، 3، 4، 5.",
+"1، 5، 2، 3، 4.",
+"1، 5، 3، 4، 2 (کدهای همزمان اجرا می‌شوند، سپس تمام صف Microtask به ترتیب FIFO تخلیه می‌شود و در نهایت Macrotask یعنی setTimeout اجرا می‌گردد).",
+"1، 3، 4، 5، 2."
+],
+"correct_answer": "1، 5، 3، 4، 2 (کدهای همزمان اجرا می‌شوند، سپس تمام صف Microtask به ترتیب FIFO تخلیه می‌شود و در نهایت Macrotask یعنی setTimeout اجرا می‌گردد).",
+"ai_rubric": "سنجش درک دقیق اولویت‌بندی صف Microtask در برابر Task/Macrotask در Event Loop."
+},
+{
+"id": "js_exp_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "قحطی صف رویداد و فریز شدن رندر (Microtask Starvation)",
+"question": "چرا فراخوانی تابع pump() در قطعه کد زیر، با اینکه از کد ناهمگام Promise استفاده می‌کند و حلقه while(true) ندارد، باز هم کل تب مرورگر، کلیک‌های کاربر و تایمر setTimeout را کاملاً فریز و قفل می‌کند؟",
+"code": "setTimeout(() => console.log("Timer fired!"), 100);\nfunction pump() {\n  return Promise.resolve().then(pump);\n}\npump();",
+"options": [
+"باعث پر شدن سریع Call Stack و پرتاب خطای Maximum call stack size exceeded می‌شود.",
+"Event Loop تا زمانی که صف Microtask به طور کامل خالی نشود به مرحله رندر UI یا اجرای Macrotaskها (setTimeout و رویدادهای کلیک) نمی‌رود؛ این بازگشت پیوسته مدام Microtask جدید اضافه کرده و باعث قحطی حلقه رویداد (Microtask Starvation) می‌شود.",
+"Promise.resolve() همیشه کد را به صورت همزمان (Synchronous) اجرا می‌کند.",
+"مرورگر اجازه اجرای همزمان setTimeout و Promise را نمی‌دهد."
+],
+"correct_answer": "Event Loop تا زمانی که صف Microtask به طور کامل خالی نشود به مرحله رندر UI یا اجرای Macrotaskها (setTimeout و رویدادهای کلیک) نمی‌رود؛ این بازگشت پیوسته مدام Microtask جدید اضافه کرده و باعث قحطی حلقه رویداد (Microtask Starvation) می‌شود.",
+"ai_rubric": "تشخیص پدیده Microtask Starvation و تفاوت آن با Stack Overflow در موتورهای JS."
+},
+{
+"id": "js_exp_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "زباله‌روب Mark-and-Sweep و عوامل نشت حافظه در SPA",
+"question": "الگوریتم زباله‌روب Mark-and-Sweep در موتورهای جاوااسکریپت چگونه کار می‌کند و سه علت اصلی بروز نشت حافظه (Memory Leak) در اپلیکیشن‌های تک‌صفحه‌ای (SPA) چیست؟",
+"code": null,
+"options": null,
+"correct_answer": "الگوریتم Mark-and-Sweep از ریشه‌ها (Roots مانند شیء سراسری و متغیرهای فعال روی Stack) گراف ارجاعات را پیمایش کرده، تمام اشیاء قابل دسترس (Reachable) را علامت‌گذاری (Mark) می‌کند و بقیه اشیاء غیرقابل دسترس را آزاد (Sweep) می‌نماید. سه علت اصلی نشت حافظه در SPAها عبارت‌اند از: ۱. پاک نکردن Event Listenerها و تایمرهای setInterval پس از حذف کامپوننت، ۲. نگهداری ارجاع به گره‌های حذف‌شده DOM (Detached DOM Nodes) در متغیرها یا Closureها، و ۳. رشد بی‌رویه کش‌ها یا متغیرهای سراسری ناخواسته.",
+"ai_rubric": "ارزیابی تسلط بر عیب‌یابی حافظه و درک عملکرد الگوریتم Reachability در Garbage Collector."
+},
+{
+"id": "js_exp_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "بهینه‌سازی موتور V8 (Hidden Classes و Inline Caching)",
+"question": "موتورهای مدرن جاوااسکریپت مانند V8 چگونه با استفاده از Hidden Classes (Shapes) و Inline Caching سرعت دسترسی به ویژگی‌های آبجکت‌ها را افزایش می‌دهند و چرا مقداردهی ویژگی‌ها با ترتیب متفاوت یا استفاده مکرر از عملگر delete کارایی کد را کاهش می‌دهد؟",
+"code": null,
+"options": null,
+"correct_answer": "موتور V8 برای آبجکت‌هایی که ساختار و ترتیب تعریف ویژگی‌های یکسانی دارند یک کلاس پنهان (Hidden Class / Map) مشترک با افست حافظه ثابت می‌سازد تا Inline Cache بدون جستجوی دیکشنری، مستقیماً مقدار ویژگی را از افست حافظه بخواند. افزودن ویژگی‌ها با ترتیب‌های متفاوت باعث ساخته شدن Hidden Classهای متمایز (تبدیل دسترسی Monomorphic به Polymorphic/Megamorphic) می‌شود و استفاده از delete می‌تواند آبجکت را به حالت کند Dictionary Mode ببرد که هر دو کارایی را به شدت کاهش می‌دهند.",
+"ai_rubric": "سنجش درک عمیق معماری داخلی موتورهای JIT مانند V8 و اصول نوشتن کدهای جاوااسکریپت با کارایی بالا."
+}
+]
+}
+}

@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <script src="assets/chart.umd.min.js"></script>
+    <style>
+        :root {
+            --font-family: "Estedad", Tahoma, sans-serif;
+            --font-size: 15px;
+            --text-color: #f1f1f1;
+            --muted-color: #9a9aa5;
+            --panel-rgb: 33, 33, 40;
+            --text-rgb: 241, 241, 241;
+            --muted-rgb: 154, 154, 165;
+            --accent-color: #ec4899;
+            --accent-rgb: 236, 72, 153;
+            --chart-grid: rgba(241, 241, 241, 0.07);
+            --glass-border: rgba(var(--text-rgb), 0.10);
+            --glass-highlight: rgba(255, 255, 255, 0.05);
+        }
+
+        * {
+            box-sizing: border-box;
+            font-family: var(--font-family);
+        }
+
+        body {
+            margin: 0;
+            padding: 16px 22px 24px 22px;
+            background: transparent;
+            color: var(--text-color);
+            font-size: var(--font-size);
+            direction: rtl;
+            overflow-x: hidden;
+        }
+
+        ::-webkit-scrollbar {
+            width: 6px;
+            background-color: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background-color: var(--accent-color);
+            border-radius: 3px;
+        }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 18px;
+        }
+
+        @media (max-width: 760px) {
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .glass-card {
+            position: relative;
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.88) 0%,
+                rgba(var(--panel-rgb), 0.62) 100%
+            );
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 18px 22px;
+            box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--glass-highlight);
+            overflow: hidden;
+        }
+
+        .full-span {
+            grid-column: 1 / -1;
+        }
+
+        .hero-card {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            border-right: 4px solid #06b6d4;
+        }
+
+        .hero-top-flex {
+            display: flex;
+            align-items: center;
+            gap: 24px;
+            flex-wrap: wrap;
+        }
+
+        .gauge-wrap {
+            position: relative;
+            width: 118px;
+            height: 118px;
+            flex-shrink: 0;
+        }
+
+        .gauge-svg {
+            width: 118px;
+            height: 118px;
+            transform: rotate(-90deg);
+        }
+
+        .gauge-bg {
+            fill: none;
+            stroke: rgba(var(--text-rgb), 0.10);
+            stroke-width: 9;
+        }
+
+        .gauge-fg {
+            fill: none;
+            stroke: #ef4444;
+            stroke-width: 9;
+            stroke-linecap: round;
+            stroke-dasharray: 276.46;
+            stroke-dashoffset: 215.64;
+            filter: drop-shadow(0 0 6px #ef444455);
+            transition: stroke-dashoffset 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .gauge-center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            direction: ltr;
+        }
+
+        .gauge-num {
+            font-size: 27px;
+            font-weight: 800;
+            color: var(--text-color);
+            line-height: 1;
+        }
+
+        .gauge-sub {
+            font-size: 10.5px;
+            color: var(--muted-color);
+            margin-top: 4px;
+        }
+
+        .hero-info {
+            flex: 1;
+            min-width: 240px;
+        }
+
+        .hero-header-row {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .level-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 14px;
+            border-radius: 9999px;
+            background: #06b6d422;
+            color: #06b6d4;
+            border: 1px solid #06b6d466;
+            font-size: 13px;
+            font-weight: 700;
+        }
+
+        .weighted-tag {
+            font-size: 11.5px;
+            padding: 3px 10px;
+            border-radius: 9999px;
+            background: rgba(var(--text-rgb), 0.06);
+            color: var(--muted-color);
+            border: 1px solid rgba(var(--text-rgb), 0.10);
+        }
+
+        .eval-date {
+            font-size: 11.5px;
+            color: var(--muted-color);
+            direction: ltr;
+            margin-right: auto;
+        }
+
+        /* نوار جایگاه پلکانی ۵ مرحله‌ای (5-Tier Stepper Bar) */
+        .five-tier-stepper {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 8px;
+            margin: 10px 0 12px 0;
+            padding: 8px;
+            background: rgba(0, 0, 0, 0.14);
+            border: 1px solid rgba(var(--text-rgb), 0.08);
+            border-radius: 12px;
+        }
+
+        .tier-step {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 7px 6px;
+            border-radius: 9px;
+            font-size: 12px;
+            font-weight: 600;
+            text-align: center;
+            transition: all 0.25s ease;
+            border: 1px solid transparent;
+        }
+
+        .tier-step.passed {
+            background: rgba(16, 185, 129, 0.12);
+            color: #34d399;
+            border-color: rgba(16, 185, 129, 0.28);
+        }
+
+        .tier-step.current {
+            background: var(--tier-col, var(--accent-color));
+            color: #ffffff;
+            font-weight: 800;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+            transform: scale(1.03);
+        }
+
+        .tier-step.upcoming {
+            background: rgba(var(--text-rgb), 0.04);
+            color: var(--muted-color);
+            opacity: 0.72;
+        }
+
+        .tier-step.recommended-next {
+            border: 1.5px dashed var(--tier-col, var(--accent-color));
+            opacity: 1;
+            color: var(--text-color);
+        }
+
+        /* بنر هوشمند پیشنهاد صعود یا نزول سطح (tier_recommendation Banner) */
+        .tier-rec-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            flex-wrap: wrap;
+            padding: 12px 16px;
+            border-radius: 12px;
+            font-size: 13px;
+            line-height: 1.65;
+        }
+
+        .tier-rec-text {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex: 1;
+            min-width: 220px;
+        }
+
+        .tier-rec-icon {
+            font-size: 20px;
+            flex-shrink: 0;
+        }
+
+        .promote-banner {
+            background: linear-gradient(90deg, rgba(16, 185, 129, 0.16) 0%, rgba(16, 185, 129, 0.06) 100%);
+            border: 1px solid rgba(16, 185, 129, 0.40);
+        }
+
+        .demote-banner {
+            background: linear-gradient(90deg, rgba(245, 158, 11, 0.16) 0%, rgba(245, 158, 11, 0.06) 100%);
+            border: 1px solid rgba(245, 158, 11, 0.40);
+        }
+
+        .stay-banner {
+            background: linear-gradient(90deg, rgba(59, 130, 246, 0.14) 0%, rgba(59, 130, 246, 0.05) 100%);
+            border: 1px solid rgba(59, 130, 246, 0.34);
+        }
+
+        .tier-rec-cta {
+            display: inline-flex;
+            align-items: center;
+            padding: 7px 16px;
+            border-radius: 9px;
+            font-size: 12.5px;
+            font-weight: 700;
+            text-decoration: none !important;
+            color: #ffffff;
+            white-space: nowrap;
+            transition: transform 0.2s ease, opacity 0.2s ease;
+        }
+        .tier-rec-cta:hover {
+            transform: translateY(-2px);
+            opacity: 0.94;
+        }
+        .promote-cta {
+            background: #10b981;
+            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);
+        }
+        .demote-cta {
+            background: #f59e0b;
+            box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
+        }
+
+        .mentor-summary {
+            line-height: 1.8;
+            font-size: 14px;
+            color: var(--text-color);
+            opacity: 0.94;
+            margin: 4px 0 8px 0;
+        }
+
+        .topics-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 6px;
+        }
+
+        .topic-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 5px 12px;
+            border-radius: 9999px;
+            background: rgba(var(--text-rgb), 0.06);
+            border: 1px solid rgba(var(--text-rgb), 0.12);
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-color);
+        }
+
+        .card-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--text-color);
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-bottom: 8px;
+            border-bottom: 1px solid rgba(var(--text-rgb), 0.07);
+        }
+
+        .card-badge-sub {
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 9px;
+            border-radius: 9999px;
+            background: rgba(var(--text-rgb), 0.06);
+            color: var(--muted-color);
+        }
+
+        .chart-box {
+            position: relative;
+            height: 245px;
+            width: 100%;
+        }
+
+        .bars-detail-list {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px dashed rgba(var(--text-rgb), 0.10);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .bar-row {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .bar-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12.5px;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .bar-name {
+            font-weight: 700;
+            font-family: Consolas, "Courier New", var(--font-family), monospace !important;
+            color: var(--text-color);
+        }
+
+        .bar-badges {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            font-size: 11.5px;
+        }
+
+        .badge-tier, .badge-rec {
+            padding: 1px 8px;
+            border-radius: 6px;
+            border: 1px solid;
+            font-weight: 600;
+        }
+
+        .badge-verified {
+            padding: 1px 8px;
+            border-radius: 6px;
+            background: rgba(var(--accent-rgb), 0.15);
+            color: var(--accent-color);
+            font-weight: 800;
+            direction: ltr;
+        }
+
+        .bar-track {
+            height: 7px;
+            background: rgba(var(--text-rgb), 0.08);
+            border-radius: 9999px;
+            overflow: hidden;
+        }
+
+        .bar-fill {
+            height: 100%;
+            border-radius: 9999px;
+        }
+
+        ul.feedback-list {
+            margin: 0;
+            padding-right: 20px;
+            line-height: 1.85;
+            font-size: 13.5px;
+            color: var(--text-color);
+        }
+
+        ul.feedback-list li {
+            margin-bottom: 6px;
+        }
+        ul.feedback-list li:last-child {
+            margin-bottom: 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard-grid">
+        <!-- ۱. کارت هدر کارنامه ۵ سطحی: گیج دایره‌ای + نوار پلکانی ۵ مرحله‌ای + بنر صعود/نزول -->
+        <div class="glass-card hero-card full-span">
+            <div class="hero-top-flex">
+                <div class="gauge-wrap">
+                    <svg class="gauge-svg" viewBox="0 0 100 100">
+                        <circle class="gauge-bg" cx="50" cy="50" r="44"></circle>
+                        <circle class="gauge-fg" cx="50" cy="50" r="44"></circle>
+                    </svg>
+                    <div class="gauge-center">
+                        <span class="gauge-num">22</span>
+                        <span class="gauge-sub">امتیاز وزنی</span>
+                    </div>
+                </div>
+                <div class="hero-info">
+                    <div class="hero-header-row">
+                        <span class="level-badge">🏆 سطح آزمون: تازه‌کار</span>
+                        <span class="weighted-tag">⚖️ سیستم ارزیابی ۵ سطحی ایزوله (ضرایب ۱.۰، ۱.۵، ۲.۰)</span>
+                        <span class="eval-date">2026-11-16 22:00</span>
+                    </div>
+                    <!-- نوار جایگاه پلکانی ۵ مرحله‌ای -->
+                    <div class="five-tier-stepper">
+                        <div class="tier-step current" style="--tier-col: #06b6d4;"><span class="tier-step-label">🎯 تازه‌کار</span></div><div class="tier-step upcoming" style="--tier-col: #3b82f6;"><span class="tier-step-label">2. مبتدی</span></div><div class="tier-step upcoming" style="--tier-col: #10b981;"><span class="tier-step-label">3. متوسط</span></div><div class="tier-step upcoming" style="--tier-col: #f59e0b;"><span class="tier-step-label">4. پیشرفته</span></div><div class="tier-step upcoming" style="--tier-col: #a855f7;"><span class="tier-step-label">5. متخصص</span></div>
+                    </div>
+                    <div class="mentor-summary">کاربر در آزمون Python سطح هدف «تازه‌کار» امتیاز وزنی ۲۲٫۲۲ از ۱۰۰ کسب کرده است؛ با توجه به اینکه سطح فعلی او پایین‌ترین سطح است، پیشنهاد تغییر سطح داده نمی‌شود (وضعیت: stay). او در پرسش مفهومی مربوط به جداسازی منطق خطا و اعتبارسنجی پاسخ درستی داده، اما خطر مدیریت نادرست چرخه حیات منابع را تشخیص نداده و برای پرسش تشریحی پاسخی ارائه نکرده است. شواهد آزمون محدود است و درباره تسلط او بر سینتکس، الگوریتم‌ها یا ابزارهای توسعه نمی‌توان نتیجه قطعی گرفت. آموزش را با تمرین‌های کوتاه و هدایت‌شده در مبانی Python آغاز کنید و سپس مدیریت منابع و خطا را با مثال‌های عملی بیاموزید. پروژه‌های بعدی بهتر است اندکی فراتر از سطح تازه‌کار باشند و به‌تدریج از برنامه‌های ساده به تمرین‌های کوچک مدیریت فایل و استثنا برسند.</div>
+                    <div class="topics-row"><span class="topic-pill">✨ مدیریت منابع در Python با context manager و دستور with</span><span class="topic-pill">✨ تمرین تشخیص باگ‌های ساده و بررسی مسیرهای خطا و خروج از تابع</span><span class="topic-pill">✨ آشنایی با متغیرها، شرط‌ها، حلقه‌ها و نوشتن توابع کوچک در Python</span></div>
+                </div>
+            </div>
+            <!-- بنر هوشمند پیشنهاد صعود به سطح بالاتر یا ارزیابی مجدد در سطح پایین‌تر -->
+            <div class="tier-rec-banner stay-banner"><div class="tier-rec-text"><span class="tier-rec-icon">✅</span><div><b>تثبیت جایگاه در سطح «تازه‌کار» (Stay):</b> امتیاز وزنی شما (22/100) نشان‌دهنده تناسب دقیق این سطح با دانش فعلی شماست. مربی هوش مصنوعی پروژه‌های بعدی را دقیقاً ۱۰ درصد بالاتر از همین سطح طراحی خواهد کرد.</div></div></div>
+        </div>
+
+        <!-- ۲. نمودار رادار ۵ بعدی مهارت‌ها -->
+        <div class="glass-card">
+            <div class="card-title">
+                <span>🕸️ نمودار رادار ۵ بُعدی مهارت‌ها</span>
+                <span class="card-badge-sub">تحلیل چندوجهی</span>
+            </div>
+            <div class="chart-box">
+                <canvas id="assessmentRadarCanvas"></canvas>
+            </div>
+        </div>
+
+        <!-- ۳. نمودار میله‌ای مقایسه زبان‌ها و مهارت‌ها -->
+        <div class="glass-card">
+            <div class="card-title">
+                <span>📊 امتیاز وزنی زبان‌ها و ابزارها</span>
+                <span class="card-badge-sub">تفکیک ۵ سطحی</span>
+            </div>
+            <div class="chart-box" id="assessmentBarChartBox" style="height: 175px;">
+                <canvas id="assessmentBarCanvas"></canvas>
+            </div>
+            <div class="bars-detail-list">
+                <div class="bar-row"><div class="bar-meta"><span class="bar-name">Python</span><span class="bar-badges"><span class="badge-tier" style="color:#06b6d4; border-color:#06b6d455; background:#06b6d418;">سطح آزمون: تازه‌کار</span> <span class="badge-verified">22%</span> <span class="badge-rec" style="color:#3b82f6; border-color:#3b82f644; background:#3b82f615;">✓ تثبیت در این سطح</span></span></div><div class="bar-track"><div class="bar-fill" style="width: 22%; background: linear-gradient(90deg, #06b6d4 0%, var(--accent-color) 100%);"></div></div></div>
+            </div>
+        </div>
+
+        <!-- ۴. کارت نقاط قوت -->
+        <div class="glass-card" style="border-right: 4px solid #10b981;">
+            <div class="card-title">
+                <span>💪 نقاط قوت تاییدشده شما</span>
+                <span class="card-badge-sub" style="color:#10b981;">تسلط فعلی</span>
+            </div>
+            <ul class="feedback-list">
+                <li>پاسخ درست به پرسش مفهومی درباره جداسازی منطق خطا و اعتبارسنجی در مرز ماژول‌ها</li>
+            </ul>
+        </div>
+
+        <!-- ۵. کارت نقاط قابل بهبود (+۱۰٪ چالش بعدی) -->
+        <div class="glass-card" style="border-right: 4px solid #f59e0b;">
+            <div class="card-title">
+                <span>🎯 محورهای تمرکز و ارتقا (+۱۰٪ چالش بعدی)</span>
+                <span class="card-badge-sub" style="color:#f59e0b;">هدف‌گذاری مربی</span>
+            </div>
+            <ul class="feedback-list">
+                <li>تشخیص ندادن خطر آزادسازی‌نشدن منابع در مسیرهای خروج زودهنگام یا بروز استثنا</li><li>نداشتن پاسخ برای پرسش تشریحی چالشی درباره Python</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        (function() {
+            const radarPayload = {"labels": ["ابزارها و عملیات (DevOps/Git)", "تسلط سینتکس و مفاهیم", "حل مسئله و الگوریتم", "دیباگ و شکار باگ", "معماری و استاندارد کد"], "values": [50, 50, 20, 0, 70]};
+            const barsPayload = [{"name": "Python", "score": 22, "target_level": "novice", "claimed": "تازه‌کار", "verified": "تازه‌کار", "tier_color": "#06b6d4", "tier_recommendation": "stay"}];
+
+            if (typeof Chart === 'undefined') {
+                const barBox = document.getElementById('assessmentBarChartBox');
+                if (barBox) barBox.style.display = 'none';
+                return;
+            }
+
+            const rootStyle = getComputedStyle(document.documentElement);
+            const fontFamily = (rootStyle.getPropertyValue('--font-family') || 'Tahoma').trim();
+            const textColor = (rootStyle.getPropertyValue('--text-color') || '#f1f1f1').trim();
+            const mutedColor = (rootStyle.getPropertyValue('--muted-color') || '#9a9aa5').trim();
+            const accentColor = (rootStyle.getPropertyValue('--accent-color') || '#e5383b').trim();
+            const accentRgb = (rootStyle.getPropertyValue('--accent-rgb') || '229, 56, 59').trim();
+            const gridColor = (rootStyle.getPropertyValue('--chart-grid') || 'rgba(255,255,255,0.08)').trim();
+
+            // ۱. رسم نمودار رادار ۵ بعدی
+            const radarEl = document.getElementById('assessmentRadarCanvas');
+            if (radarEl) {
+                new Chart(radarEl.getContext('2d'), {
+                    type: 'radar',
+                    data: {
+                        labels: radarPayload.labels,
+                        datasets: [{
+                            label: 'امتیاز وزنی احرازشده',
+                            data: radarPayload.values,
+                            backgroundColor: `rgba(${accentRgb}, 0.24)`,
+                            borderColor: accentColor,
+                            pointBackgroundColor: accentColor,
+                            pointBorderColor: '#ffffff',
+                            pointHoverRadius: 5,
+                            borderWidth: 2.2
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: 'rgba(18, 18, 24, 0.95)',
+                                titleColor: '#ffffff',
+                                bodyColor: '#e2e8f0',
+                                borderColor: `rgba(${accentRgb}, 0.45)`,
+                                borderWidth: 1
+                            }
+                        },
+                        scales: {
+                            r: {
+                                min: 0,
+                                max: 100,
+                                angleLines: { color: gridColor },
+                                grid: { color: gridColor },
+                                pointLabels: {
+                                    color: textColor,
+                                    font: { family: fontFamily, size: 11.5, weight: 'bold' }
+                                },
+                                ticks: { display: false, stepSize: 20 }
+                            }
+                        }
+                    }
+                });
+            }
+
+            // ۲. رسم نمودار میله‌ای افقی زبان‌ها و ابزارها با رنگ اختصاصی هر سطح
+            const barEl = document.getElementById('assessmentBarCanvas');
+            if (barEl && barsPayload.length > 0) {
+                const bCtx = barEl.getContext('2d');
+                const barColors = barsPayload.map(item => item.tier_color || accentColor);
+
+                new Chart(bCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: barsPayload.map(item => item.name),
+                        datasets: [{
+                            label: 'امتیاز وزنی (از ۱۰۰)',
+                            data: barsPayload.map(item => item.score),
+                            backgroundColor: barColors,
+                            borderColor: barColors,
+                            borderWidth: 1,
+                            borderRadius: 6,
+                            barThickness: 20
+                        }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: 'rgba(18, 18, 24, 0.95)',
+                                titleColor: '#ffffff',
+                                bodyColor: '#e2e8f0',
+                                borderColor: `rgba(${accentRgb}, 0.45)`,
+                                borderWidth: 1,
+                                callbacks: {
+                                    label: function(ctx) {
+                                        const item = barsPayload[ctx.dataIndex];
+                                        return `امتیاز وزنی: ${ctx.parsed.x}/100 (سطح آزمون: ${item.claimed} | وضعیت: ${item.tier_recommendation})`;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                min: 0,
+                                max: 100,
+                                grid: { color: gridColor },
+                                ticks: { color: mutedColor, font: { family: fontFamily, size: 11 } }
+                            },
+                            y: {
+                                grid: { display: false },
+                                ticks: { color: textColor, font: { family: 'Consolas, ' + fontFamily, size: 12, weight: 'bold' } }
+                            }
+                        }
+                    }
+                });
+            } else if (barEl) {
+                const barBox = document.getElementById('assessmentBarChartBox');
+                if (barBox) barBox.style.display = 'none';
+            }
+        })();
+    </script>
+</body>
+</html>

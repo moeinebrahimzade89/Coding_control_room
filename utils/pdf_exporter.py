@@ -11,7 +11,6 @@ from PySide6.QtWebEngineCore import QWebEnginePage
 
 import markdown
 
-# ایمپورت‌ها بر اساس معماری جدید
 from data import storage
 from utils.template import PDF_HTML_TEMPLATE
 
@@ -36,26 +35,26 @@ class PdfExporter(QObject):
                 extensions=['fenced_code', 'tables', 'nl2br', 'sane_lists']
             )
             
-            # ۲. دریافت فونت و سایز از دیتابیس
-            ff, slider_val = storage.get_chat_font()
+            # ۲. دریافت نام فنی فونت و مقدار اسلایدر از دیتابیس (هماهنگ با سیستم جدید storage)
+            font_family, slider_val = storage.get_chat_font()
             size_map = {1: 13, 2: 15, 3: 17, 4: 20, 5: 24}
-            fs = size_map.get(slider_val, slider_val)
+            font_size = size_map.get(slider_val, 17)
             
             # ۳. جایگذاری متغیرها در قالب HTML آماده
             pdf_html = PDF_HTML_TEMPLATE.replace(
-                "/*PDF_FONT*/", ff
+                "/*PDF_FONT*/", font_family
             ).replace(
-                "/*PDF_SIZE*/", str(fs)
+                "/*PDF_SIZE*/", str(font_size)
             ).replace(
                 "/*PARSED_HTML*/", parsed_html
             )
 
             # ۴. ایجاد صفحه وب مخفی برای تولید PDF
-            self._pdf_page = QWebEnginePage()
+            self._pdf_page = QWebEnginePage(self)
 
             # تابع داخلی: وقتی محتوای HTML کاملاً بارگذاری شد
             def on_load_finished(ok):
-                if ok:
+                if ok and self._pdf_page is not None:
                     try:
                         # تنظیمات حاشیه و ابعاد کاغذ A4
                         layout = QPageLayout(
@@ -70,12 +69,16 @@ class PdfExporter(QObject):
                         self._pdf_page.printToPdf(file_path)
                 else:
                     self.export_finished.emit(False, "خطا در بارگذاری موتور وب برای تولید PDF.")
-                    self._pdf_page = None
+                    if self._pdf_page is not None:
+                        self._pdf_page.deleteLater()
+                        self._pdf_page = None
 
             # تابع داخلی: وقتی چاپ PDF تمام شد
             def on_pdf_finished(filepath, success):
+                if self._pdf_page is not None:
+                    self._pdf_page.deleteLater()
+                    self._pdf_page = None  # آزادسازی ایمن حافظه در کیوت
                 self.export_finished.emit(success, filepath)
-                self._pdf_page = None  # آزادسازی حافظه
 
             # ۵. اتصال سیگنال‌های صفحه وب به توابع داخلی
             self._pdf_page.loadFinished.connect(on_load_finished)
@@ -85,5 +88,7 @@ class PdfExporter(QObject):
             self._pdf_page.setHtml(pdf_html)
 
         except Exception as e:
+            if self._pdf_page is not None:
+                self._pdf_page.deleteLater()
+                self._pdf_page = None
             self.export_finished.emit(False, f"آماده‌سازی فایل با خطا مواجه شد:\n{str(e)}")
-            self._pdf_page = None

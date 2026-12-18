@@ -7,7 +7,7 @@
 """
 
 import os
-import urllib.request
+import requests
 
 # تنظیم مسیر ریشه پروژه برای دسترسی به پوشه resources
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -17,7 +17,8 @@ PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 def ensure_local_assets() -> str:
     """
     بررسی می‌کند که آیا فایل‌های مورد نیاز برای Syntax Highlighting دانلود شده‌اند یا خیر.
-    در صورت عدم وجود، آن‌ها را از اینترنت دانلود و در پوشه resources/assets ذخیره می‌کند.
+    در صورت عدم وجود، آن‌ها را از اینترنت با تایم‌اوت مشخص دانلود و در پوشه resources/assets ذخیره می‌کند
+    تا در صورت قطعی اینترنت، رابط کاربری در لحظه شروع قفل (Freeze) نشود.
     خروجی: مسیر پوشه assets
     """
     assets_dir = os.path.join(PROJECT_ROOT, "resources", "assets")
@@ -32,7 +33,10 @@ def ensure_local_assets() -> str:
         filepath = os.path.join(assets_dir, filename)
         if not os.path.exists(filepath):
             try:
-                urllib.request.urlretrieve(url, filepath)
+                response = requests.get(url, timeout=5.0)
+                response.raise_for_status()
+                with open(filepath, "wb") as f:
+                    f.write(response.content)
             except Exception as e:
                 print(f"خطا در دانلود فایل {filename}: {e}")
                 

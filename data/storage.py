@@ -1,9 +1,13 @@
 """
 لایه مدیریت داده‌ها (Data Layer) - معماری لایه‌بندی شده (مسیر: data/storage.py)
 
-ذخیره‌سازی تاریخچه گفتگوها و تنظیمات برنامه در دیتابیس SQLite برای سرعت و کارایی بالا.
+ذخیره‌سازی تاریخچه گفتگوها، وضعیت تعاملی پیام‌ها (Generative UI State)، متادیتای سبک فایل‌های پیوست (Multimodal Attachments)،
+پروفایل مهارتی ۵ سطحی تجمیعی کاربر حاصل از آزمون هوشمند تعیین سطح (Cumulative Skill Assessment Profile با منطق ادغام نوبت‌های مختلف)،
+ماندگاری کلید کنترل ارسال نتایج آزمون در چت (use_skill_profile_in_chat)،
+زیرساخت حافظه بلندمدت میان‌چتی (Cross-Chat Memory: user_memory_summary, memory_enabled, last_memory_msg_id, use_memory)
+و تنظیمات برنامه در دیتابیس SQLite برای سرعت و کارایی بالا.
 هر گفتگو (chat) به عنوان یک ردیف ذخیره شده و پیام‌ها به صورت JSON در یک ستون نگهداری می‌شوند.
-جدول settings نیز تنظیمات دلخواه کاربر (مانند فونت‌های مجزا، تم روشن/تاریک و رنگ مکمل) را حفظ می‌کند.
+جدول settings نیز تنظیمات دلخواه کاربر (مانند فونت‌های مجزا، تم روشن/تاریک، رنگ مکمل، پروفایل مهارتی و حافظه میان‌چتی) را حفظ می‌کند.
 """
 
 import sqlite3
@@ -11,9 +15,13 @@ import json
 import os
 import uuid
 from datetime import datetime
+from typing import Optional, List, Dict, Any
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 # ===================================================================
-# تنظیمات مسیردهی
+# تنظیمات مسیردهی و نقشه فونت‌ها
 # ===================================================================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
@@ -21,16 +29,43 @@ PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 # فایل دیتابیس اکنون به صورت مرتب در پوشه data ساخته و نگهداری می‌شود
 DB_FILE = os.path.join(CURRENT_DIR, "chat_history.db")
 
+# کلید استاندارد تنظیم وضعیت ارسال نتایج آزمون به مدل در چت‌ها ("1" روشن / "0" خاموش)
+USE_SKILL_PROFILE_SETTING_KEY = "use_skill_profile_in_chat"
+
+# کلیدهای استاندارد حافظه بلندمدت میان‌چتی (Cross-Chat Memory)
+USER_MEMORY_SUMMARY_KEY = "user_memory_summary"
+MEMORY_ENABLED_SETTING_KEY = "memory_enabled"
+USER_MEMORY_UPDATED_AT_KEY = "user_memory_updated_at"
+
+# کش داخلی برای نگهداری نگاشت نام نمایشی فونت‌ها به نام فنی آن‌ها در سیستم‌عامل
+_FONT_MAP = {"سیستم (پیش‌فرض)": "Segoe UI"}
+
+
+def register_fonts(font_map: dict) -> None:
+    """ثبت دیکشنری فونت‌های بارگذاری‌شده تا نام فنی فونت در بخش وب و PDF در دسترس باشد."""
+    if font_map:
+        _FONT_MAP.update(font_map)
+
+
+def resolve_font_family(font_key: str) -> str:
+    """تبدیل نام نمایشی فونت (مثلاً نام پوشه) به نام فنی واقعی فونت."""
+    return _FONT_MAP.get(font_key, font_key)
+
+
 def _get_connection():
     """ایجاد و بازگرداندن اتصال به دیتابیس."""
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     return conn
 
+
 def init_db():
-    """ساخت جداول در صورت عدم وجود و انتقال خودکار اطلاعات از JSON قدیمی."""
+    """
+    ساخت جداول در صورت عدم وجود، اجرای مهاجرت ایمن ستون‌های جدید (ALTER TABLE)
+    و انتقال خودکار اطلاعات از JSON قدیمی.
+    """
     with _get_connection() as conn:
-        # ۱. ایجاد جدول چت‌ها
+        # ۱. ایجاد جدول چت‌ها (همراه با ستون‌های ردیابی همگام‌سازی و وضعیت اختصاصی حافظه میان‌چتی)
         conn.execute('''
             CREATE TABLE IF NOT EXISTS chats (
                 id TEXT PRIMARY KEY,
@@ -39,10 +74,22 @@ def init_db():
                 title TEXT,
                 color TEXT,
                 created_at TEXT,
-                messages TEXT
+                messages TEXT,
+                last_memory_msg_id INTEGER DEFAULT 0,
+                use_memory INTEGER DEFAULT 1
             )
         ''')
-        
+
+        # مهاجرت ایمن برای دیتابیس‌های موجود جهت افزودن ستون‌های جدید بدون از دست رفتن داده‌ها
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(chats)").fetchall()
+        }
+        if "last_memory_msg_id" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN last_memory_msg_id INTEGER DEFAULT 0")
+        if "use_memory" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN use_memory INTEGER DEFAULT 1")
+
         # ۲. ایجاد جدول تنظیمات برنامه
         conn.execute('''
             CREATE TABLE IF NOT EXISTS settings (
@@ -50,7 +97,7 @@ def init_db():
                 value TEXT
             )
         ''')
-        
+
         # اسکریپت مهاجرت (Migration) از JSON قدیمی (جستجو در ریشه پروژه)
         cursor = conn.execute("SELECT COUNT(*) FROM chats")
         if cursor.fetchone()[0] == 0:
@@ -59,24 +106,29 @@ def init_db():
                 try:
                     with open(old_json, "r", encoding="utf-8") as f:
                         old_chats = json.load(f)
-                    
+
                     for c in old_chats:
+                        raw_use_mem = c.get("use_memory", 1)
+                        use_mem_val = 1 if (raw_use_mem is None or bool(raw_use_mem)) else 0
                         conn.execute(
-                            "INSERT INTO chats (id, language, model, title, color, created_at, messages) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            "INSERT INTO chats (id, language, model, title, color, created_at, messages, last_memory_msg_id, use_memory) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (
-                                c.get("id", str(uuid.uuid4())), 
-                                c.get("language", "Unknown"), 
-                                c.get("model", "Deepseek"), 
-                                c.get("title", "بدون عنوان"), 
-                                c.get("color", "#808080"), 
-                                c.get("created_at", datetime.now().isoformat(timespec="seconds")), 
-                                json.dumps(c.get("messages", []), ensure_ascii=False)
+                                c.get("id", str(uuid.uuid4())),
+                                c.get("language", "Unknown"),
+                                c.get("model", "Deepseek"),
+                                c.get("title", "بدون عنوان"),
+                                c.get("color", "#808080"),
+                                c.get("created_at", datetime.now().isoformat(timespec="seconds")),
+                                json.dumps(c.get("messages", []), ensure_ascii=False),
+                                int(c.get("last_memory_msg_id", 0) or 0),
+                                use_mem_val,
                             )
                         )
                     # تغییر نام فایل قدیمی برای جلوگیری از اجرای مجدد مهاجرت
                     os.rename(old_json, old_json + ".backup")
                 except Exception:
                     pass
+
 
 # اجرای ساختار دیتابیس در زمان ایمپورت شدن
 init_db()
@@ -98,6 +150,7 @@ def get_setting(key: str, default_value: str = "") -> str:
         pass
     return default_value
 
+
 def set_setting(key: str, value: str) -> None:
     """یک تنظیم را در دیتابیس ذخیره یا به‌روزرسانی می‌کند."""
     try:
@@ -106,38 +159,66 @@ def set_setting(key: str, value: str) -> None:
     except sqlite3.Error:
         pass
 
+
 # --- توابع کمکی برای مدیریت فونت‌ها ---
 
 def get_ui_font() -> tuple:
-    """فونت رابط کاربری را برمی‌گرداند. خروجی: (نام فونت, اندازه)"""
-    family = get_setting("ui_font_family", "Segoe UI")
-    size = get_setting("ui_font_size", "10") 
-    return family, int(size)
+    """فونت رابط کاربری را برمی‌گرداند. خروجی: (نام فنی فونت, مقدار اسلایدر ۱ تا ۵)"""
+    font_key = get_setting("ui_font_family", "سیستم (پیش‌فرض)")
+    family = resolve_font_family(font_key)
+    try:
+        size = int(get_setting("ui_font_size", "3"))
+    except ValueError:
+        size = 3
+    return family, size
 
-def set_ui_font(family: str, size: int) -> None:
-    """فونت رابط کاربری را ذخیره می‌کند."""
-    set_setting("ui_font_family", family)
-    set_setting("ui_font_size", str(size))
 
 def get_chat_font() -> tuple:
-    """فونت محیط گفتگو (وب) را برمی‌گرداند. خروجی: (نام فونت, اندازه)"""
-    default_family, _ = get_ui_font()
-    family = get_setting("chat_font_family", default_family)
-    size = get_setting("chat_font_size", "15") 
-    return family, int(size)
+    """فونت محیط گفتگو (وب و PDF) را برمی‌گرداند. خروجی: (نام فنی فونت, مقدار اسلایدر ۱ تا ۵)"""
+    ui_font_key = get_setting("ui_font_family", "سیستم (پیش‌فرض)")
+    chat_font_key = get_setting("chat_font_family", ui_font_key)
+    family = resolve_font_family(chat_font_key)
+    try:
+        size = int(get_setting("chat_font_size", "3"))
+    except ValueError:
+        size = 3
+    return family, size
 
-def set_chat_font(family: str, size: int) -> None:
-    """فونت محیط گفتگو را ذخیره می‌کند."""
-    set_setting("chat_font_family", family)
-    set_setting("chat_font_size", str(size))
 
-# --- توابع کمکی جدید برای مدیریت تم و رنگ مکمل ---
+# --- توابع کمکی برای مدیریت تم و رنگ مکمل ---
+
+def resolve_theme(mode: str) -> str:
+    """
+    ترجمه متمرکز حالت‌های هوشمند تم (adaptive و system) به تم نهایی (dark یا light).
+    این تابع از تکرار کد در ماژول‌های مختلف رابط کاربری جلوگیری می‌کند.
+    """
+    if mode == "adaptive":
+        hour = datetime.now().hour
+        return "light" if 6 <= hour < 18 else "dark"
+    elif mode == "system":
+        try:
+            app = QApplication.instance()
+            if app:
+                scheme = app.styleHints().colorScheme()
+                return "dark" if scheme == Qt.ColorScheme.Dark else "light"
+        except Exception:
+            pass
+        return "dark"
+    return mode if mode in ("dark", "light") else "dark"
+
 
 def get_theme_settings() -> tuple:
-    """تم و رنگ مکمل برنامه را برمی‌گرداند. خروجی: (حالت تم, رنگ مکمل)"""
-    theme_mode = get_setting("theme_mode", "dark") # گزینه‌ها: dark یا light
-    accent_color = get_setting("accent_color", "red") # گزینه‌ها: red, blue, green, orange, yellow
+    """تم خام و رنگ مکمل ذخیره‌شده در دیتابیس را برمی‌گرداند. خروجی: (حالت تم خام, رنگ مکمل)"""
+    theme_mode = get_setting("theme_mode", "dark")
+    accent_color = get_setting("accent_color", "red")
     return theme_mode, accent_color
+
+
+def get_effective_theme_settings() -> tuple:
+    """تم نهاییِ محاسبه‌شده (dark/light) و رنگ مکمل را برمی‌گرداند. خروجی: (تم نهایی, رنگ مکمل)"""
+    raw_mode, accent_color = get_theme_settings()
+    return resolve_theme(raw_mode), accent_color
+
 
 def set_theme_settings(theme_mode: str, accent_color: str) -> None:
     """تم و رنگ مکمل برنامه را ذخیره می‌کند."""
@@ -146,29 +227,931 @@ def set_theme_settings(theme_mode: str, accent_color: str) -> None:
 
 
 # ===================================================================
-# بخش دوم: مدیریت تاریخچه چت‌ها (Chats)
+# بخش دوم: مدیریت پروفایل مهارتی ۵ سطحی تجمیعی آزمون تعیین سطح (Skill Profile)
+# - ادغام هوشمند (Merge) نوبت‌های مختلف آزمون تا تاریخچه زبان‌ها و مهارت‌های قبلی پاک نشود.
+# - سازگاری معکوس کامل (Backward Compatibility) با کارنامه‌های قدیمی ۳ سطحی در SQLite.
+# - مدیریت ماندگار کلید use_skill_profile_in_chat ("1" روشن / "0" خاموش).
+# ===================================================================
+
+_FIVE_TIER_VALID_KEYS = ("novice", "beginner", "intermediate", "advanced", "expert")
+
+_FIVE_TIER_FA_LABELS: Dict[str, str] = {
+    "novice": "تازه‌کار",
+    "beginner": "مبتدی",
+    "intermediate": "متوسط",
+    "advanced": "پیشرفته",
+    "expert": "متخصص",
+}
+
+_CATEGORY_CANONICAL_ALIASES: Dict[str, str] = {
+    "py": "python",
+    "python": "python",
+    "python3": "python",
+    "پایتون": "python",
+    "c": "c",
+    "c_lang": "c",
+    "سی": "c",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "cxx": "cpp",
+    "سی پلاس پلاس": "cpp",
+    "سی‌پلاس‌پلاس": "cpp",
+    "js": "javascript",
+    "javascript": "javascript",
+    "جاوااسکریپت": "javascript",
+    "جاوا اسکریپت": "javascript",
+    "java": "java",
+    "جاوا": "java",
+    "html": "html_css",
+    "css": "html_css",
+    "html/css": "html_css",
+    "html / css": "html_css",
+    "html & css": "html_css",
+    "html-css": "html_css",
+    "html_css": "html_css",
+    "rust": "rust",
+    "rs": "rust",
+    "راست": "rust",
+    "git": "git",
+    "گیت": "git",
+    "github": "github",
+    "gh": "github",
+    "گیت‌هاب": "github",
+    "گیتهاب": "github",
+    "docker": "docker",
+    "داکر": "docker",
+}
+
+_CANONICAL_DISPLAY_NAMES: Dict[str, str] = {
+    "python": "Python",
+    "c": "C",
+    "cpp": "C++",
+    "javascript": "JavaScript",
+    "java": "Java",
+    "html_css": "HTML",
+    "rust": "Rust",
+    "git": "Git",
+    "github": "GitHub",
+    "docker": "Docker",
+}
+
+
+def _canonical_category_key(raw_name: Any, raw_category: Any = None) -> str:
+    """
+    تبدیل نام زبان یا مهارت به کلید یکتا و استاندارد برای جلوگیری از ایجاد رکوردهای تکراری
+    هنگام ادغام نتایج نوبت‌های مختلف آزمون (مثلاً ادغام 'HTML / CSS' با 'HTML' یا 'html_css').
+    """
+    for candidate in (raw_category, raw_name):
+        if candidate is None:
+            continue
+        cleaned = str(candidate).strip().lower()
+        if not cleaned:
+            continue
+        if cleaned in _CATEGORY_CANONICAL_ALIASES:
+            return _CATEGORY_CANONICAL_ALIASES[cleaned]
+    return str(raw_name or raw_category or "").strip().lower()
+
+
+def _normalize_storage_tier_key(raw_level: Any, fallback_score: Optional[float] = None) -> str:
+    """
+    تبدیل ایمن نام سطح (انگلیسی یا فارسی، ۵ سطحی جدید یا ۳ سطحی قدیمی) به کلید استاندارد ۵ سطحی.
+    در صورت ابهام، از امتیاز عددی (`fallback_score`) برای تعیین دقیق سطح استفاده می‌کند.
+    """
+    if raw_level:
+        val = str(raw_level).strip().lower()
+        if val in _FIVE_TIER_VALID_KEYS:
+            return val
+        fa_map = {
+            "تازه کار": "novice",
+            "تازه‌کار": "novice",
+            "مقدماتی": "novice",
+            "مبتدی": "beginner",
+            "متوسط": "intermediate",
+            "متوسط رو به بالا": "intermediate",
+            "پیشرفته": "advanced",
+            "متخصص": "expert",
+            "ارشد": "expert",
+        }
+        for fa_k, en_v in fa_map.items():
+            if fa_k in val:
+                return en_v
+
+    if fallback_score is not None:
+        try:
+            sc = float(fallback_score)
+            if sc >= 85:
+                return "expert"
+            if sc >= 70:
+                return "advanced"
+            if sc >= 50:
+                return "intermediate"
+            if sc >= 30:
+                return "beginner"
+            return "novice"
+        except (ValueError, TypeError):
+            pass
+
+    return "intermediate"
+
+
+def _compute_storage_tier_recommendation(score: float, target_tier: str) -> str:
+    """محاسبه وضعیت صعود/تثبیت/نزول (promote بالای ۸۵، demote زیر ۳۰، stay بین ۳۰ تا ۸۵)."""
+    norm_tier = _normalize_storage_tier_key(target_tier, score)
+    if score > 85 and norm_tier != "expert":
+        return "promote"
+    if score < 30 and norm_tier != "novice":
+        return "demote"
+    return "stay"
+
+
+def _get_storage_adjacent_tier(target_tier: str, rec: str) -> str:
+    """محاسبه کلید سطح بعدی/قبلی بر اساس وضعیت promote یا demote."""
+    norm_tier = _normalize_storage_tier_key(target_tier)
+    idx = _FIVE_TIER_VALID_KEYS.index(norm_tier)
+    rec_clean = str(rec or "stay").strip().lower()
+    if rec_clean == "promote" and idx < len(_FIVE_TIER_VALID_KEYS) - 1:
+        return _FIVE_TIER_VALID_KEYS[idx + 1]
+    if rec_clean == "demote" and idx > 0:
+        return _FIVE_TIER_VALID_KEYS[idx - 1]
+    return norm_tier
+
+
+def _normalize_score_item(
+    item: Dict[str, Any],
+    default_score: int,
+    default_tier: str,
+    default_evaluated_at: str
+) -> Optional[Dict[str, Any]]:
+    """استانداردسازی یک رکورد زبان یا مهارت همراه با حفظ کامل فیلدهای وزنی و زمان ارزیابی."""
+    if not isinstance(item, dict) or not (item.get("name") or item.get("category")):
+        return None
+
+    canon_key = _canonical_category_key(item.get("name"), item.get("category"))
+    display_name = _CANONICAL_DISPLAY_NAMES.get(canon_key, str(item.get("name") or canon_key))
+
+    try:
+        sc = int(round(float(item.get("score", default_score))))
+    except (ValueError, TypeError):
+        sc = default_score
+    sc = max(0, min(100, sc))
+
+    item_tier = _normalize_storage_tier_key(
+        item.get("target_level") or item.get("claimed") or item.get("verified_level") or default_tier,
+        fallback_score=sc
+    )
+    item_tier_fa = _FIVE_TIER_FA_LABELS.get(item_tier, "متوسط")
+    item_rec = str(item.get("tier_recommendation", "")).strip().lower()
+    if item_rec not in ("promote", "stay", "demote"):
+        item_rec = _compute_storage_tier_recommendation(sc, item_tier)
+
+    rec_next = str(item.get("recommended_level") or "").strip().lower()
+    if rec_next not in _FIVE_TIER_VALID_KEYS:
+        rec_next = _get_storage_adjacent_tier(item_tier, item_rec)
+
+    normalized: Dict[str, Any] = {
+        "name": display_name,
+        "category": canon_key,
+        "target_level": item_tier,
+        "claimed": str(item.get("claimed") or item_tier_fa),
+        "score": sc,
+        "verified_level": str(item.get("verified_level") or item_tier_fa),
+        "tier_recommendation": item_rec,
+        "recommended_level": rec_next,
+        "evaluated_at": str(item.get("evaluated_at") or default_evaluated_at),
+    }
+
+    # حفظ امتیاز خام وزنی در صورت وجود (مثلاً 13.5 از 15.0 یا 6.0 از 7.5)
+    for raw_k in ("raw_earned", "raw_max"):
+        if raw_k in item and item[raw_k] is not None:
+            try:
+                normalized[raw_k] = round(float(item[raw_k]), 2)
+            except (ValueError, TypeError):
+                pass
+
+    return normalized
+
+
+def _upgrade_and_normalize_skill_profile(raw_profile: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    استانداردسازی ساختار پروفایل مهارتی ۵ سطحی و تضمین سازگاری معکوس (Backward Compatibility)
+    با کارنامه‌های قدیمی ۳ سطحی ذخیره‌شده در SQLite:
+    - ذخیره عنوان سطح آزمون‌داده‌شده (`target_level`, `claimed`, `verified_level`) و `tier_recommendation`
+      در کنار امتیاز عددی (`score`) هر زبان و مهارت.
+    """
+    if not isinstance(raw_profile, dict) or not raw_profile:
+        return {}
+
+    profile = dict(raw_profile)
+
+    if not profile.get("evaluated_at"):
+        profile["evaluated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    eval_ts = str(profile["evaluated_at"])
+
+    try:
+        overall_score = int(round(float(profile.get("overall_score", 70))))
+    except (ValueError, TypeError):
+        overall_score = 70
+    overall_score = max(0, min(100, overall_score))
+    profile["overall_score"] = overall_score
+
+    target_tier = _normalize_storage_tier_key(
+        profile.get("target_level") or profile.get("overall_level"),
+        fallback_score=overall_score
+    )
+    profile["target_level"] = target_tier
+    profile["overall_level"] = str(profile.get("overall_level") or _FIVE_TIER_FA_LABELS.get(target_tier, "متوسط"))
+
+    raw_rec = str(profile.get("tier_recommendation", "")).strip().lower()
+    if raw_rec not in ("promote", "stay", "demote"):
+        raw_rec = _compute_storage_tier_recommendation(overall_score, target_tier)
+    profile["tier_recommendation"] = raw_rec
+
+    next_lvl = str(profile.get("recommended_next_level") or "").strip().lower()
+    if next_lvl not in _FIVE_TIER_VALID_KEYS:
+        next_lvl = _get_storage_adjacent_tier(target_tier, raw_rec)
+    profile["recommended_next_level"] = next_lvl
+
+    # استانداردسازی لیست امتیازات زبان‌ها و مهارت‌ها (همراه با حذف تکراری‌های احتمالی با کلید یکسان)
+    for list_key in ("language_scores", "skill_scores"):
+        raw_items = profile.get(list_key)
+        deduped: Dict[str, Dict[str, Any]] = {}
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                norm_item = _normalize_score_item(item, overall_score, target_tier, eval_ts)
+                if norm_item is not None:
+                    deduped[norm_item["category"]] = norm_item
+        profile[list_key] = list(deduped.values())
+
+    # استانداردسازی فهرست دسته‌های آزمون‌داده‌شده در نوبت جاری (برای رندر دقیق بنر تغییر سطح)
+    if "tested_languages" in profile and isinstance(profile["tested_languages"], list):
+        profile["tested_languages"] = [
+            _CANONICAL_DISPLAY_NAMES.get(_canonical_category_key(x), str(x))
+            for x in profile["tested_languages"]
+            if str(x).strip()
+        ]
+    else:
+        profile["tested_languages"] = [it["name"] for it in profile["language_scores"]]
+
+    if "tested_skills" in profile and isinstance(profile["tested_skills"], list):
+        profile["tested_skills"] = [
+            _CANONICAL_DISPLAY_NAMES.get(_canonical_category_key(x), str(x))
+            for x in profile["tested_skills"]
+            if str(x).strip()
+        ]
+    else:
+        profile["tested_skills"] = [it["name"] for it in profile["skill_scores"]]
+
+    profile.setdefault("assessment_version", "5-tier-isolated-v2")
+    return profile
+
+
+def _merge_score_lists(
+    existing_items: List[Dict[str, Any]],
+    incoming_items: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """
+    ادغام تجمیعی لیست نمرات زبان‌ها یا مهارت‌ها:
+    - آیتم‌های آزمون‌داده‌شده در نوبت‌های قبلی حفظ می‌شوند.
+    - آیتم‌های آزمون‌داده‌شده در نوبت جدید، رکورد قبلی همان زبان/مهارت را به‌روزرسانی کرده
+      یا به عنوان دسته جدید به پروفایل کاربر اضافه می‌شوند.
+    """
+    merged_map: Dict[str, Dict[str, Any]] = {}
+
+    for item in existing_items or []:
+        if isinstance(item, dict) and (item.get("category") or item.get("name")):
+            c_key = _canonical_category_key(item.get("name"), item.get("category"))
+            merged_map[c_key] = dict(item)
+
+    for item in incoming_items or []:
+        if isinstance(item, dict) and (item.get("category") or item.get("name")):
+            c_key = _canonical_category_key(item.get("name"), item.get("category"))
+            merged_map[c_key] = dict(item)
+
+    return list(merged_map.values())
+
+
+def _merge_skill_profiles(
+    existing_profile: Optional[Dict[str, Any]],
+    incoming_profile: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    ادغام (Merge) نتایج آزمون جدید با پروفایل قبلی ذخیره‌شده در SQLite:
+    - چون کاربر در هر نوبت حداکثر ۱ زبان و ۰ تا ۳ مهارت را ارزیابی می‌کند،
+      نتایج زبان‌ها و مهارت‌های نوبت‌های پیشین هرگز پاک نمی‌شوند.
+    - آمار و بنر وضعیت صعود/نزول (`overall_score`, `target_level`, `tier_recommendation`,
+      `tested_languages`, `tested_skills`, `mentor_summary`, `radar_metrics`) مربوط به آخرین آزمون
+      به‌روزرسانی می‌گردد تا داشبورد و بنر تغییر سطح دقیقاً برای دسته‌های نوبت جاری نمایش داده شود.
+    """
+    if not existing_profile or not isinstance(existing_profile, dict):
+        result = dict(incoming_profile)
+        result["latest_language_scores"] = list(incoming_profile.get("language_scores", []))
+        result["latest_skill_scores"] = list(incoming_profile.get("skill_scores", []))
+        result["exam_history_count"] = int(result.get("exam_history_count", 1) or 1)
+        return result
+
+    merged = dict(incoming_profile)
+
+    # ۱. حفظ دقیق نتایج نوبت جاری (برای تفکیک بصری در کارنامه و بنر تغییر سطح)
+    merged["latest_language_scores"] = list(incoming_profile.get("language_scores", []))
+    merged["latest_skill_scores"] = list(incoming_profile.get("skill_scores", []))
+
+    # ۲. ادغام تجمیعی زبان‌ها و مهارت‌ها با سوابق قبلی SQLite
+    merged["language_scores"] = _merge_score_lists(
+        existing_profile.get("language_scores", []),
+        incoming_profile.get("language_scores", []),
+    )
+    merged["skill_scores"] = _merge_score_lists(
+        existing_profile.get("skill_scores", []),
+        incoming_profile.get("skill_scores", []),
+    )
+
+    # ۳. ثبت شمارنده تعداد آزمون‌های انجام‌شده و میانگین تجمیعی کل پروفایل
+    prev_count = int(existing_profile.get("exam_history_count", 1) or 1)
+    merged["exam_history_count"] = prev_count + 1
+
+    all_merged_items = merged["language_scores"] + merged["skill_scores"]
+    if all_merged_items:
+        avg_all = sum(float(it.get("score", 0)) for it in all_merged_items) / len(all_merged_items)
+        merged["cumulative_overall_score"] = int(round(avg_all))
+    else:
+        merged["cumulative_overall_score"] = merged.get("overall_score", 0)
+
+    # ۴. حفظ لیست دقیق دسته‌های آزمون‌داده‌شده در همین نوبت جاری (حتی اگر آزمون صرفاً مهارتی و tested_languages خالی باشد)
+    merged["tested_languages"] = list(incoming_profile.get("tested_languages", []))
+    merged["tested_skills"] = list(incoming_profile.get("tested_skills", []))
+
+    return merged
+
+
+def save_skill_profile(profile_data: dict, merge_with_existing: bool = True) -> bool:
+    """
+    ذخیره‌سازی ماندگار و تجمیعی پروفایل مهارتی ۵ سطحی کاربر در پایگاه داده SQLite:
+    - در حالت پیش‌فرض (`merge_with_existing=True`)، پروفایل قبلی پاک نمی‌شود؛ بلکه نتایج جدید
+      با داده‌های قبلی SQLite ادغام (Merge) می‌گردند تا امتیاز زبان‌ها و مهارت‌های آزمون‌داده‌شده
+      در نوبت‌های پیشین به‌طور کامل حفظ شود.
+    - در صورت ثبت اولین کارنامه و نبود کلید `use_skill_profile_in_chat` در دیتابیس،
+      مقدار پیش‌فرض `"1"` ثبت می‌شود تا کاربر بتواند به صورت پیش‌فرض از پروفایل خود بهره ببرد
+      (و اگر قبلاً توسط کاربر روی `"0"` تنظیم شده بود، انتخاب او حفظ می‌گردد).
+    """
+    if not isinstance(profile_data, dict) or not profile_data:
+        return False
+
+    try:
+        normalized_incoming = _upgrade_and_normalize_skill_profile(profile_data)
+        if not normalized_incoming:
+            return False
+
+        if merge_with_existing:
+            existing = get_skill_profile()
+            payload = _merge_skill_profiles(existing, normalized_incoming)
+        else:
+            payload = normalized_incoming
+
+        serialized = json.dumps(payload, ensure_ascii=False)
+        with _get_connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                ("user_skill_profile", serialized)
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                ("user_skill_profile_updated_at", str(payload["evaluated_at"]))
+            )
+            # ثبت مقدار پیش‌فرض "1" فقط اگر کاربر قبلاً کلید use_skill_profile_in_chat را تعیین نکرده باشد
+            cursor = conn.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                (USE_SKILL_PROFILE_SETTING_KEY,)
+            )
+            if cursor.fetchone() is None:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?)",
+                    (USE_SKILL_PROFILE_SETTING_KEY, "1")
+                )
+        return True
+    except (sqlite3.Error, TypeError, ValueError):
+        return False
+
+
+def get_skill_profile() -> Optional[dict]:
+    """
+    واکشی آخرین پروفایل مهارتی تجمیعی ذخیره‌شده کاربر از پایگاه داده SQLite.
+    اگر کارنامه ذخیره‌شده مربوط به نسخه قدیمی سه‌سطحی باشد، به صورت خودکار و بدون بروز خطا
+    به ساختار استاندارد ۵ سطحی ارتقا یافته و بازگردانده می‌شود.
+    """
+    raw_value = get_setting("user_skill_profile", "").strip()
+    if not raw_value:
+        return None
+
+    try:
+        parsed = json.loads(raw_value)
+        if isinstance(parsed, dict) and parsed:
+            if not parsed.get("evaluated_at"):
+                saved_time = get_setting("user_skill_profile_updated_at", "").strip()
+                if saved_time:
+                    parsed["evaluated_at"] = saved_time
+            return _upgrade_and_normalize_skill_profile(parsed)
+    except (json.JSONDecodeError, TypeError):
+        pass
+    return None
+
+
+def has_skill_profile() -> bool:
+    """بررسی سریع وجود کارنامه معتبر آزمون تعیین سطح در پایگاه داده SQLite."""
+    return get_skill_profile() is not None
+
+
+def get_use_skill_profile_in_chat(require_profile: bool = True) -> bool:
+    """
+    بازیابی وضعیت روشن/خاموش بودن ارسال نتایج آزمون تعیین سطح به مدل در چت‌ها از جدول settings:
+    - از کلید `use_skill_profile_in_chat` با مقادیر `"1"` (روشن) و `"0"` (خاموش) استفاده می‌کند.
+    - اگر کارنامه‌ای ثبت نشده باشد و `require_profile=True` باشد، همواره `False` برمی‌گرداند.
+    - در صورت نبود کلید در دیتابیس، اگر کارنامه موجود باشد پیش‌فرض `True` ("1") و در غیر این صورت `False` ("0") است.
+    """
+    profile_exists = has_skill_profile()
+    if require_profile and not profile_exists:
+        return False
+
+    raw_pref = get_setting(USE_SKILL_PROFILE_SETTING_KEY, "").strip().lower()
+    if raw_pref in ("0", "false", "no", "off"):
+        return False
+    if raw_pref in ("1", "true", "yes", "on"):
+        return True
+
+    # مقدار پیش‌فرض در صورت نبود کلید در دیتابیس
+    return profile_exists
+
+
+def set_use_skill_profile_in_chat(enabled: bool) -> None:
+    """
+    ذخیره ماندگار انتخاب کاربر برای ارسال یا عدم ارسال نتایج آزمون به مدل در جدول settings SQLite
+    تحت کلید `use_skill_profile_in_chat` با مقادیر استاندارد `"1"` (روشن) و `"0"` (خاموش).
+    """
+    set_setting(USE_SKILL_PROFILE_SETTING_KEY, "1" if enabled else "0")
+
+
+def clear_skill_profile() -> None:
+    """حذف پروفایل مهارتی ذخیره‌شده و بازنشانی وضعیت ارسال آن در دیتابیس."""
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                "DELETE FROM settings WHERE key IN ('user_skill_profile', 'user_skill_profile_updated_at', ?)",
+                (USE_SKILL_PROFILE_SETTING_KEY,)
+            )
+    except sqlite3.Error:
+        pass
+
+
+# ===================================================================
+# بخش سوم: مدیریت حافظه بلندمدت میان‌چتی (Cross-Chat Memory)
+# - ذخیره و بازیابی user_memory_summary و memory_enabled در جدول settings.
+# - ردیابی دقیق پیام‌های همگام‌نشده هر چت از طریق ستون last_memory_msg_id در جدول chats.
+# - ذخیره و بازیابی وضعیت اختصاصی استفاده از حافظه برای هر چت از طریق ستون use_memory در جدول chats.
+# - کاملاً مستقل از پروفایل آزمون تعیین سطح (<user_skill_profile>).
+# ===================================================================
+
+def get_memory_enabled() -> bool:
+    """
+    بررسی فعال یا غیرفعال بودن حافظه میان‌چتی از جدول settings (کلید `memory_enabled`).
+    مقدار پیش‌فرض در صورت عدم تنظیم قبلی، `"1"` (فعال) است.
+    """
+    raw_val = get_setting(MEMORY_ENABLED_SETTING_KEY, "1").strip().lower()
+    if raw_val in ("0", "false", "no", "off"):
+        return False
+    return True
+
+
+def is_memory_enabled() -> bool:
+    """نام معادل خوانا برای بررسی فعال بودن حافظه میان‌چتی."""
+    return get_memory_enabled()
+
+
+def set_memory_enabled(enabled: bool) -> None:
+    """ذخیره ماندگار وضعیت روشن ("1") یا خاموش ("0") بودن حافظه میان‌چتی در جدول settings."""
+    set_setting(MEMORY_ENABLED_SETTING_KEY, "1" if enabled else "0")
+
+
+def get_user_memory() -> str:
+    """واکشی متن تجمیعی حافظه میان‌چتی کاربر (`user_memory_summary`) از جدول settings."""
+    return get_setting(USER_MEMORY_SUMMARY_KEY, "").strip()
+
+
+def get_user_memory_updated_at() -> str:
+    """واکشی تاریخ و زمان آخرین به‌روزرسانی حافظه میان‌چتی."""
+    return get_setting(USER_MEMORY_UPDATED_AT_KEY, "").strip()
+
+
+def save_user_memory(summary_text: str) -> bool:
+    """
+    ذخیره یا ویرایش دستی متن حافظه بلندمدت میان‌چتی (`user_memory_summary`) در جدول settings SQLite
+    همراه با ثبت برچسب زمانی آخرین به‌روزرسانی.
+    """
+    try:
+        cleaned = str(summary_text or "").strip()
+        updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+        with _get_connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (USER_MEMORY_SUMMARY_KEY, cleaned)
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (USER_MEMORY_UPDATED_AT_KEY, updated_at)
+            )
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def update_user_memory_manual(summary_text: str) -> bool:
+    """ذخیره ویرایش دستی کاربر روی متن حافظه میان‌چتی در پنل تنظیمات."""
+    return save_user_memory(summary_text)
+
+
+def clear_user_memory(reset_sync_pointers: bool = False) -> bool:
+    """
+    پاک‌سازی کامل متن حافظه میان‌چتی (`user_memory_summary`) از دیتابیس.
+    - اگر `reset_sync_pointers=True` باشد، نشانگر `last_memory_msg_id` در تمامی چت‌ها به `0` بازنشانی می‌شود
+      تا در صورت درخواست بازسازی مجدد (Bootstrapping)، تمام تاریخچه دوباره پردازش شود.
+    - اگر `reset_sync_pointers=False` باشد، صرفاً متن حافظه پاک شده و پیام‌های قدیمی مجدداً به صورت ناخواسته
+      وارد حافظه نمی‌شوند (فقط پیام‌های جدید بعدی همگام‌سازی خواهند شد).
+    """
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                "DELETE FROM settings WHERE key IN (?, ?)",
+                (USER_MEMORY_SUMMARY_KEY, USER_MEMORY_UPDATED_AT_KEY)
+            )
+            if reset_sync_pointers:
+                conn.execute("UPDATE chats SET last_memory_msg_id = 0")
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def reset_all_chat_memory_sync() -> bool:
+    """بازنشانی نشانگر `last_memory_msg_id` تمام چت‌ها به `0` (مناسب برای بازسازی کامل حافظه از صفر)."""
+    try:
+        with _get_connection() as conn:
+            conn.execute("UPDATE chats SET last_memory_msg_id = 0")
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def get_chat_memory_enabled(chat_id: str) -> bool:
+    """
+    خواندن وضعیت اختصاصی استفاده از حافظه میان‌چتی (`use_memory`) برای یک گفتگوی مشخص از جدول chats.
+    در صورت عدم وجود گفتگو یا مقدار NULL، پیش‌فرض True (روشن) بازگردانده می‌شود.
+    """
+    if not chat_id:
+        return True
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT use_memory FROM chats WHERE id = ?",
+                (str(chat_id),)
+            ).fetchone()
+            if row is None:
+                return True
+            raw_val = row["use_memory"]
+            if raw_val is None:
+                return True
+            return bool(int(raw_val))
+    except (sqlite3.Error, ValueError, TypeError):
+        return True
+
+
+def set_chat_memory_enabled(chat_id: str, enabled: bool) -> bool:
+    """
+    ذخیره ماندگار وضعیت اختصاصی استفاده از حافظه میان‌چتی (`use_memory`: 1 روشن / 0 خاموش)
+    برای یک گفتگوی مشخص در جدول chats.
+    """
+    if not chat_id:
+        return False
+    try:
+        flag = 1 if enabled else 0
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE chats SET use_memory = ? WHERE id = ?",
+                (flag, str(chat_id))
+            )
+            return cursor.rowcount > 0
+    except sqlite3.Error:
+        return False
+
+
+def get_unsynced_messages(chat_id: str) -> List[Dict[str, Any]]:
+    """
+    دریافت لیست پیام‌های همگام‌نشده یک گفتگوی مشخص (پیام‌هایی که شناسه ترتیبی ۱-مبنای آن‌ها
+    بزرگ‌تر از `last_memory_msg_id` ثبت‌شده برای آن گفتگو است).
+    هر دیکشنری بازگشتی شامل فیلدهای اصلی پیام (`role`, `content`, ...) به همراه متادیتای
+    `msg_id`، `chat_id`، `chat_title` و `language` جهت ارسال دقیق و ساختاریافته به ساب‌ایجنت حافظه است.
+    """
+    if not chat_id:
+        return []
+
+    chat = get_chat_by_id(chat_id)
+    if not chat:
+        return []
+
+    messages = chat.get("messages", [])
+    if not isinstance(messages, list) or not messages:
+        return []
+
+    try:
+        last_synced_id = int(chat.get("last_memory_msg_id") or 0)
+    except (ValueError, TypeError):
+        last_synced_id = 0
+
+    if last_synced_id < 0:
+        last_synced_id = 0
+
+    unsynced: List[Dict[str, Any]] = []
+    chat_title = str(chat.get("title", "بدون عنوان") or "بدون عنوان")
+    chat_language = str(chat.get("language", "Python") or "Python")
+
+    for idx, msg in enumerate(messages):
+        msg_id = idx + 1  # شناسه ترتیبی یکتا (۱-مبنا) درون هر گفتگو؛ مقدار 0 یعنی هیچ پیامی همگام نشده است
+        if msg_id > last_synced_id and isinstance(msg, dict):
+            msg_copy = dict(msg)
+            msg_copy["msg_id"] = msg_id
+            msg_copy["chat_id"] = chat_id
+            msg_copy["chat_title"] = chat_title
+            msg_copy["language"] = chat_language
+            unsynced.append(msg_copy)
+
+    return unsynced
+
+
+def get_unsynced_message_count(chat_id: str) -> int:
+    """محاسبه سریع تعداد پیام‌های همگام‌نشده یک چت (برای بررسی آستانه ۶ پیام در چت فعال)."""
+    if not chat_id:
+        return 0
+    chat = get_chat_by_id(chat_id)
+    if not chat:
+        return 0
+    total_msgs = len(chat.get("messages", []) or [])
+    try:
+        last_synced_id = int(chat.get("last_memory_msg_id") or 0)
+    except (ValueError, TypeError):
+        last_synced_id = 0
+    return max(0, total_msgs - max(0, last_synced_id))
+
+
+def mark_chat_memory_synced(chat_id: str, last_msg_id: int) -> bool:
+    """
+    ثبت شناسه آخرین پیام پردازش‌شده (`last_memory_msg_id`) برای یک گفتگو پس از موفقیت‌آمیز بودن
+    پاسخ ساب‌ایجنت حافظه. در صورت بروز خطای شبکه، این متد فراخوانی نمی‌شود تا پیام‌ها حفظ شوند.
+    """
+    if not chat_id:
+        return False
+    try:
+        safe_id = max(0, int(last_msg_id))
+        with _get_connection() as conn:
+            conn.execute(
+                "UPDATE chats SET last_memory_msg_id = ? WHERE id = ?",
+                (safe_id, str(chat_id))
+            )
+        return True
+    except (sqlite3.Error, ValueError, TypeError):
+        return False
+
+
+def get_all_unsynced_chats() -> List[Dict[str, Any]]:
+    """
+    استخراج تمام گفتگوهایی که دارای پیام همگام‌نشده هستند، مرتب‌شده از قدیمی‌ترین به جدیدترین
+    (`created_at ASC`) جهت ساخت اولیه تاریخچه (Bootstrapping) یا همگام‌سازی دستی کامل.
+    خروجی لیستی از دیکشنری‌ها با کلیدهای `chat_id`، `title`، `language`، `created_at`،
+    `last_memory_msg_id`، `latest_msg_id` و `messages` (فقط پیام‌های همگام‌نشده) است.
+    """
+    pending_chats: List[Dict[str, Any]] = []
+    try:
+        chats = load_chats()  # به صورت پیش‌فرض با ORDER BY created_at ASC مرتب است
+        for chat in chats:
+            cid = chat.get("id")
+            if not cid:
+                continue
+            messages = chat.get("messages", [])
+            if not isinstance(messages, list) or not messages:
+                continue
+
+            try:
+                last_synced_id = int(chat.get("last_memory_msg_id") or 0)
+            except (ValueError, TypeError):
+                last_synced_id = 0
+
+            if len(messages) <= last_synced_id:
+                continue
+
+            chat_title = str(chat.get("title", "بدون عنوان") or "بدون عنوان")
+            chat_language = str(chat.get("language", "Python") or "Python")
+            unsynced_slice: List[Dict[str, Any]] = []
+            for idx in range(max(0, last_synced_id), len(messages)):
+                raw_m = messages[idx]
+                if isinstance(raw_m, dict):
+                    m_copy = dict(raw_m)
+                    m_copy["msg_id"] = idx + 1
+                    m_copy["chat_id"] = cid
+                    m_copy["chat_title"] = chat_title
+                    m_copy["language"] = chat_language
+                    unsynced_slice.append(m_copy)
+
+            if unsynced_slice:
+                pending_chats.append({
+                    "chat_id": cid,
+                    "title": chat_title,
+                    "language": chat_language,
+                    "created_at": chat.get("created_at", ""),
+                    "last_memory_msg_id": last_synced_id,
+                    "latest_msg_id": len(messages),
+                    "messages": unsynced_slice,
+                })
+    except Exception:
+        pass
+
+    return pending_chats
+
+
+# ===================================================================
+# بخش چهارم: بهینه‌سازی و استانداردسازی متادیتای پیوست‌ها (Attachments)
+# ===================================================================
+
+def sanitize_attachment_metadata(att: Any) -> Optional[Dict[str, Any]]:
+    """
+    پاکسازی و سبک‌سازی متادیتای یک فایل پیوست پیش از ذخیره در دیتابیس SQLite:
+    - صرفاً فیلدهای سبک (نام، پسوند، حجم، دسته‌بندی، زبان و بندانگشتی کوچک) را نگه می‌دارد.
+    - رشته‌های سنگین Base64 اصلی (`data_url`) یا متن خام فایل (`extracted_text`) را حذف می‌کند
+      تا از افزایش بی‌رویه حجم `chat_history.db` جلوگیری شود و سرعت بارگذاری بالا بماند.
+    """
+    if hasattr(att, "to_db_metadata") and callable(att.to_db_metadata):
+        return att.to_db_metadata()
+
+    if not isinstance(att, dict):
+        return None
+
+    clean_meta: Dict[str, Any] = {
+        "id": str(att.get("id") or uuid.uuid4()),
+        "name": str(att.get("name", "file")),
+        "extension": str(att.get("extension", "")),
+        "category": str(att.get("category", "code")),
+        "language": str(att.get("language", "text")),
+        "size_bytes": int(att.get("size_bytes", 0) or 0),
+        "size_label": str(att.get("size_label", "0 B")),
+        "mime_type": str(att.get("mime_type", "text/plain")),
+    }
+
+    if att.get("page_count"):
+        try:
+            clean_meta["page_count"] = int(att["page_count"])
+        except (ValueError, TypeError):
+            pass
+
+    if att.get("truncated"):
+        clean_meta["truncated"] = bool(att["truncated"])
+
+    # برای تصاویر، فقط بندانگشتی کوچک (Thumbnail) را در صورت کم‌حجم بودن (زیر ۴۰ کیلوبایت) نگه می‌داریم
+    thumb = att.get("thumbnail") or att.get("thumbnail_data_url") or ""
+    if clean_meta["category"] == "image" and isinstance(thumb, str) and thumb.startswith("data:image/"):
+        if len(thumb) <= 45_000:
+            clean_meta["thumbnail"] = thumb
+
+    return clean_meta
+
+
+def _sanitize_messages_for_storage(messages: list) -> List[Dict[str, Any]]:
+    """
+    پاکسازی لیست پیام‌ها پیش از سریال‌سازی JSON در دیتابیس:
+    - اطمینان از اینکه فیلد `content` در دیتابیس همیشه به صورت رشته متنی ذخیره می‌شود (نه آرایه سنگین image_url).
+    - حذف کلیدهای موقت جلسه (`image_data_urls`، `data_url`) و نگهداری متادیتای سبک در فیلد `attachments`.
+    """
+    if not isinstance(messages, list):
+        return []
+
+    sanitized_list: List[Dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+
+        msg_copy = dict(msg)
+
+        # ۱. اگر content به صورت آرایه چندوجهی (text + image_url) بود، فقط بخش متنی را برای دیتابیس استخراج کن
+        content_val = msg_copy.get("content", "")
+        if isinstance(content_val, list):
+            text_parts = [
+                str(part.get("text", ""))
+                for part in content_val
+                if isinstance(part, dict) and part.get("type") == "text"
+            ]
+            msg_copy["content"] = "\n".join(t for t in text_parts if t).strip()
+        else:
+            msg_copy["content"] = str(content_val or "")
+
+        # ۲. حذف آرایه موقت تصاویر Base64 باکیفیت از دیکشنری پیام
+        msg_copy.pop("image_data_urls", None)
+
+        # ۳. استانداردسازی و سبک‌سازی لیست پیوست‌ها (attachments)
+        raw_attachments = msg_copy.get("attachments")
+        if isinstance(raw_attachments, list):
+            clean_attachments = []
+            for att in raw_attachments:
+                clean_att = sanitize_attachment_metadata(att)
+                if clean_att is not None:
+                    clean_attachments.append(clean_att)
+            if clean_attachments:
+                msg_copy["attachments"] = clean_attachments
+            else:
+                msg_copy.pop("attachments", None)
+        elif "attachments" in msg_copy:
+            msg_copy.pop("attachments", None)
+
+        sanitized_list.append(msg_copy)
+
+    return sanitized_list
+
+
+def _normalize_loaded_messages(raw_messages_json: str) -> List[Dict[str, Any]]:
+    """تبدیل ایمن رشته JSON پیام‌ها از دیتابیس به لیست استاندارد همراه با سازگاری عقب‌رو برای پیوست‌ها."""
+    if not raw_messages_json:
+        return []
+    try:
+        messages = json.loads(raw_messages_json)
+        if not isinstance(messages, list):
+            return []
+        for msg in messages:
+            if isinstance(msg, dict) and "attachments" in msg:
+                if not isinstance(msg["attachments"], list):
+                    msg["attachments"] = []
+        return messages
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+
+# ===================================================================
+# بخش پنجم: مدیریت تاریخچه چت‌ها (Chats)
 # ===================================================================
 
 def load_chats() -> list:
-    """تمام گفتگوهای ذخیره‌شده را برمی‌گرداند (لیست دیکشنری)."""
+    """تمام گفتگوهای ذخیره‌شده را برمی‌گرداند (لیست دیکشنری مرتب از قدیمی‌ترین به جدیدترین)."""
     chats = []
     try:
         with _get_connection() as conn:
             rows = conn.execute("SELECT * FROM chats ORDER BY created_at ASC").fetchall()
             for row in rows:
                 chat = dict(row)
-                chat["messages"] = json.loads(chat["messages"]) if chat["messages"] else []
+                chat["messages"] = _normalize_loaded_messages(chat.get("messages", ""))
+                try:
+                    chat["last_memory_msg_id"] = int(chat.get("last_memory_msg_id") or 0)
+                except (ValueError, TypeError):
+                    chat["last_memory_msg_id"] = 0
+                raw_use_mem = chat.get("use_memory")
+                try:
+                    chat["use_memory"] = 1 if raw_use_mem is None else (1 if int(raw_use_mem) else 0)
+                except (ValueError, TypeError):
+                    chat["use_memory"] = 1
                 chats.append(chat)
     except sqlite3.Error:
         pass
     return chats
 
-def create_chat(language: str, model: str, title: str = "در حال تولید نام...") -> dict:
-    """یک گفتگوی جدید ساخته و در دیتابیس درج می‌کند."""
+
+def get_chat_by_id(chat_id: str) -> Optional[dict]:
+    """
+    واکشی سریع و بهینه فقط یک گفتگو بر اساس شناسه (ID) از دیتابیس.
+    جایگزین فراخوانی سنگین load_chats در پردازش‌های پس‌زمینه.
+    """
+    try:
+        with _get_connection() as conn:
+            row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if row:
+                chat = dict(row)
+                chat["messages"] = _normalize_loaded_messages(chat.get("messages", ""))
+                try:
+                    chat["last_memory_msg_id"] = int(chat.get("last_memory_msg_id") or 0)
+                except (ValueError, TypeError):
+                    chat["last_memory_msg_id"] = 0
+                raw_use_mem = chat.get("use_memory")
+                try:
+                    chat["use_memory"] = 1 if raw_use_mem is None else (1 if int(raw_use_mem) else 0)
+                except (ValueError, TypeError):
+                    chat["use_memory"] = 1
+                return chat
+    except sqlite3.Error:
+        pass
+    return None
+
+
+def create_chat(
+    language: str,
+    model: str,
+    title: str = "در حال تولید نام...",
+    use_memory: int = 1
+) -> dict:
+    """یک گفتگوی جدید ساخته و همراه با وضعیت اختصاصی حافظه (`use_memory`) در دیتابیس درج می‌کند."""
     chat_id = str(uuid.uuid4())
     created_at = datetime.now().isoformat(timespec="seconds")
     color = "#808080"
-    
+    use_memory_flag = 1 if use_memory else 0
+
     chat_dict = {
         "id": chat_id,
         "language": language,
@@ -176,30 +1159,84 @@ def create_chat(language: str, model: str, title: str = "در حال تولید 
         "title": title,
         "color": color,
         "created_at": created_at,
-        "messages": []
+        "messages": [],
+        "last_memory_msg_id": 0,
+        "use_memory": use_memory_flag,
     }
-    
+
     try:
         with _get_connection() as conn:
             conn.execute(
-                "INSERT INTO chats (id, language, model, title, color, created_at, messages) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (chat_id, language, model, title, color, created_at, "[]")
+                "INSERT INTO chats (id, language, model, title, color, created_at, messages, last_memory_msg_id, use_memory) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (chat_id, language, model, title, color, created_at, "[]", 0, use_memory_flag)
             )
     except sqlite3.Error:
         pass
-        
+
     return chat_dict
 
+
 def update_chat(chat: dict) -> None:
-    """فقط یک گفتگوی خاص را (بدون دست زدن به بقیه تاریخچه) در دیتابیس آپدیت می‌کند."""
+    """
+    فقط یک گفتگوی خاص را (بدون دست زدن به بقیه تاریخچه) در دیتابیس آپدیت می‌کند.
+    - پیش از ذخیره‌سازی، متادیتای پیوست‌ها سبک‌سازی می‌شود تا رشته‌های سنگین Base64 وارد دیتابیس نشوند.
+    - در هنگام Rollback خطای API یا ارسال مجدد پیام قبلی که طول لیست پیام‌ها کاهش می‌یابد،
+      نشانگر `last_memory_msg_id` به صورت خودکار به سقف طول جدید پیام‌ها محدود می‌شود تا پیام‌های بعدی
+      در همگام‌سازی حافظه از دست نروند.
+    - در صورت وجود کلید `use_memory` در دیکشنری چت، وضعیت اختصاصی حافظه این گفتگو نیز همگام‌سازی می‌شود.
+    """
+    if not isinstance(chat, dict) or not chat.get("id"):
+        return
+
     try:
+        clean_messages = _sanitize_messages_for_storage(chat.get("messages", []))
+        chat["messages"] = clean_messages
+        msg_count = len(clean_messages)
+        messages_json = "[]" if not clean_messages else json.dumps(clean_messages, ensure_ascii=False)
+        has_use_memory = ("use_memory" in chat) and (chat.get("use_memory") is not None)
         with _get_connection() as conn:
-            conn.execute(
-                "UPDATE chats SET title = ?, color = ?, messages = ? WHERE id = ?",
-                (chat["title"], chat["color"], json.dumps(chat["messages"], ensure_ascii=False), chat["id"])
-            )
+            if has_use_memory:
+                use_memory_flag = 1 if chat.get("use_memory") else 0
+                conn.execute(
+                    """
+                    UPDATE chats
+                    SET title = ?,
+                        color = ?,
+                        messages = ?,
+                        last_memory_msg_id = MIN(COALESCE(last_memory_msg_id, 0), ?),
+                        use_memory = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        chat.get("title", "بدون عنوان"),
+                        chat.get("color", "#808080"),
+                        messages_json,
+                        msg_count,
+                        use_memory_flag,
+                        chat["id"]
+                    )
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE chats
+                    SET title = ?,
+                        color = ?,
+                        messages = ?,
+                        last_memory_msg_id = MIN(COALESCE(last_memory_msg_id, 0), ?)
+                    WHERE id = ?
+                    """,
+                    (
+                        chat.get("title", "بدون عنوان"),
+                        chat.get("color", "#808080"),
+                        messages_json,
+                        msg_count,
+                        chat["id"]
+                    )
+                )
     except sqlite3.Error:
         pass
+
 
 def delete_chat(chat_id: str) -> None:
     """یک گفتگو را بر اساس ID از دیتابیس حذف می‌کند."""
@@ -208,3 +1245,180 @@ def delete_chat(chat_id: str) -> None:
             conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
     except sqlite3.Error:
         pass
+
+
+def cleanup_empty_chats(exclude_id: Optional[str] = None) -> List[str]:
+    """
+    پاکسازی خودکار تمام گفتگوهای بدون پیام (خالی و رهاشده) از پایگاه داده SQLite.
+    - با اجرای کوئری بهینه، رکوردهایی را که مقدار ستون `messages` آن‌ها برابر با آرایه خالی ('[]')،
+      رشته خالی یا NULL است شناسایی و حذف می‌کند.
+    - پارامتر `exclude_id` تضمین می‌کند گفتگویی که هم‌اکنون در پنجره فعال باز است به اشتباه حذف نشود.
+    - خروجی: لیست شناسه‌های (chat_id) حذف‌شده برای همگام‌سازی احتمالی با لایه رابط کاربری.
+    """
+    deleted_ids: List[str] = []
+    try:
+        with _get_connection() as conn:
+            if exclude_id:
+                rows = conn.execute(
+                    """
+                    SELECT id, messages FROM chats
+                    WHERE id != ?
+                      AND (messages IS NULL OR TRIM(messages) = '' OR TRIM(messages) = '[]')
+                    """,
+                    (str(exclude_id),)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, messages FROM chats
+                    WHERE messages IS NULL OR TRIM(messages) = '' OR TRIM(messages) = '[]'
+                    """
+                ).fetchall()
+
+            for row in rows:
+                cid = row["id"]
+                if cid:
+                    deleted_ids.append(cid)
+
+            if deleted_ids:
+                placeholders = ",".join("?" for _ in deleted_ids)
+                conn.execute(
+                    f"DELETE FROM chats WHERE id IN ({placeholders})",
+                    tuple(deleted_ids)
+                )
+    except sqlite3.Error:
+        pass
+
+    return deleted_ids
+
+
+# ===================================================================
+# بخش ششم: مدیریت وضعیت تعاملی پیام‌ها و پیوست‌ها (UI State & Attachments)
+# ===================================================================
+
+def get_message_attachments(chat_id: str, msg_idx: int) -> List[Dict[str, Any]]:
+    """واکشی لیست متادیتای فایل‌های پیوست‌شده به یک پیام خاص از دیتابیس."""
+    chat = get_chat_by_id(chat_id)
+    if not chat:
+        return []
+    messages = chat.get("messages", [])
+    if 0 <= msg_idx < len(messages):
+        attachments = messages[msg_idx].get("attachments", [])
+        return attachments if isinstance(attachments, list) else []
+    return []
+
+
+def update_message_attachments(chat_id: str, msg_idx: int, attachments: list) -> bool:
+    """ذخیره یا به‌روزرسانی متادیتای سبک فایل‌های پیوست یک پیام خاص در دیتابیس SQLite."""
+    try:
+        with _get_connection() as conn:
+            row = conn.execute("SELECT messages FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if not row:
+                return False
+
+            messages = _normalize_loaded_messages(row["messages"])
+            if msg_idx < 0 or msg_idx >= len(messages):
+                return False
+
+            clean_attachments = [
+                c for c in (sanitize_attachment_metadata(a) for a in (attachments or []))
+                if c is not None
+            ]
+            if clean_attachments:
+                messages[msg_idx]["attachments"] = clean_attachments
+            else:
+                messages[msg_idx].pop("attachments", None)
+
+            conn.execute(
+                "UPDATE chats SET messages = ? WHERE id = ?",
+                (json.dumps(messages, ensure_ascii=False), chat_id)
+            )
+            return True
+    except sqlite3.Error:
+        return False
+
+
+def get_message_ui_state(chat_id: str, msg_idx: int) -> dict:
+    """
+    خواندن وضعیت تعاملی یک پیام خاص (مانند تسک‌های تیک‌خورده در چک‌لیست یا فرم‌های ارسال‌شده)
+    از داخل رکورد پیام در دیتابیس SQLite.
+    """
+    chat = get_chat_by_id(chat_id)
+    if not chat:
+        return {}
+    messages = chat.get("messages", [])
+    if 0 <= msg_idx < len(messages):
+        state = messages[msg_idx].get("ui_state", {})
+        return state if isinstance(state, dict) else {}
+    return {}
+
+
+def update_message_ui_state(chat_id: str, msg_idx: int, ui_state: dict) -> bool:
+    """
+    به‌روزرسانی اتمی وضعیت تعاملی یک پیام خاص (و نسخه/Variant فعال آن) در دیتابیس SQLite
+    بدون نیاز به ارسال پرامپت جدید یا بازنویسی سایر چت‌ها.
+    """
+    if not isinstance(ui_state, dict):
+        return False
+
+    try:
+        with _get_connection() as conn:
+            row = conn.execute("SELECT messages FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if not row:
+                return False
+
+            messages = json.loads(row["messages"]) if row["messages"] else []
+            if msg_idx < 0 or msg_idx >= len(messages):
+                return False
+
+            msg = messages[msg_idx]
+            msg["ui_state"] = ui_state
+
+            # همگام‌سازی وضعیت تعاملی با نسخه (Variant) فعال پیام
+            if "variants" in msg and isinstance(msg["variants"], list):
+                curr_v = msg.get("current_variant_idx", 0)
+                if 0 <= curr_v < len(msg["variants"]):
+                    msg["variants"][curr_v]["ui_state"] = ui_state
+
+            conn.execute(
+                "UPDATE chats SET messages = ? WHERE id = ?",
+                (json.dumps(messages, ensure_ascii=False), chat_id)
+            )
+            return True
+    except (sqlite3.Error, json.JSONDecodeError):
+        return False
+
+
+def update_message_ui_data(chat_id: str, msg_idx: int, ui_data: dict) -> bool:
+    """
+    ذخیره یا به‌روزرسانی ساختار خام کامپوننت‌های Generative UI (کارت‌ها، چک‌لیست، فرم و چیپ‌ها)
+    در رکورد پیام و نسخه فعال آن داخل دیتابیس.
+    """
+    if not isinstance(ui_data, dict):
+        return False
+
+    try:
+        with _get_connection() as conn:
+            row = conn.execute("SELECT messages FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if not row:
+                return False
+
+            messages = json.loads(row["messages"]) if row["messages"] else []
+            if msg_idx < 0 or msg_idx >= len(messages):
+                return False
+
+            msg = messages[msg_idx]
+            msg["ui_data"] = ui_data
+
+            if "variants" in msg and isinstance(msg["variants"], list):
+                curr_v = msg.get("current_variant_idx", 0)
+                if 0 <= curr_v < len(msg["variants"]):
+                    msg["variants"][curr_v]["ui_data"] = ui_data
+
+            conn.execute(
+                "UPDATE chats SET messages = ? WHERE id = ?",
+                (json.dumps(messages, ensure_ascii=False), chat_id)
+            )
+            return True
+    except (sqlite3.Error, json.JSONDecodeError):
+        return False

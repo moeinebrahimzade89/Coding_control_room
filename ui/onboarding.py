@@ -6,17 +6,16 @@
 را از کاربر بگیرد و یک آموزش کوتاه تصویری ارائه دهد.
 """
 
-import os
-import datetime
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QStackedWidget, QWidget, QLineEdit, QGridLayout, QFrame, 
-    QGraphicsDropShadowEffect, QApplication
+    QGraphicsDropShadowEffect
 )
 
 from data import storage
+
 
 class CustomWarningBox(QDialog):
     """یک دیالوگ خطای سفارشی و مدرن برای جایگزینی QMessageBox پیش‌فرض"""
@@ -181,6 +180,15 @@ class OnboardingWindow(QDialog):
             }}
         """)
 
+    @staticmethod
+    def _center_widget(inner_widget: QWidget) -> QHBoxLayout:
+        """متد کمکی برای وسط‌چین کردن افقی ویجت‌ها در اسلایدها (جلوگیری از تکرار کد)"""
+        h_layout = QHBoxLayout()
+        h_layout.addStretch(1)
+        h_layout.addWidget(inner_widget)
+        h_layout.addStretch(1)
+        return h_layout
+
     def _build_ui(self):
         # فریم اصلی با گوشه‌های گرد و سایه
         self.main_frame = QFrame(self)
@@ -276,12 +284,7 @@ class OnboardingWindow(QDialog):
         grid_widget = QWidget()
         grid_widget.setLayout(grid)
         
-        h_layout = QHBoxLayout()
-        h_layout.addStretch(1)
-        h_layout.addWidget(grid_widget)
-        h_layout.addStretch(1)
-        
-        layout.addLayout(h_layout)
+        layout.addLayout(self._center_widget(grid_widget))
         layout.addStretch(1)
         
         # مقداردهی اولیه استایل دکمه‌ها
@@ -291,15 +294,8 @@ class OnboardingWindow(QDialog):
     def _select_theme(self, mode):
         self.selected_theme = mode
         
-        # محاسبه تم واقعی برای پیش‌نمایش در حالت سیستم یا تطبیقی
-        preview_mode = mode
-        if mode == "adaptive":
-            hour = datetime.datetime.now().hour
-            preview_mode = "light" if 6 <= hour < 18 else "dark"
-        elif mode == "system":
-            scheme = QApplication.styleHints().colorScheme()
-            preview_mode = "dark" if scheme == Qt.ColorScheme.Dark else "light"
-            
+        # استفاده از تابع متمرکز در storage برای محاسبه تم واقعی (حذف کد تکراری)
+        preview_mode = storage.resolve_theme(mode)
         self._apply_theme_style(preview_mode) # تغییر زنده استایل کل پنجره
         
         # استایل‌های پایه برای دکمه‌ها
@@ -332,7 +328,7 @@ class OnboardingWindow(QDialog):
         grid = QGridLayout()
         grid.setSpacing(10)
         
-        # به‌روزرسانی رنگ‌ها با کدهای HEX مدرن و جدید
+        # رنگ‌ها با کدهای HEX مدرن
         colors = [
             ("قرمز", "red", "#e5383b"), ("آبی", "blue", "#3b82f6"),
             ("سبز", "green", "#10b981"), ("نارنجی", "orange", "#fb923c"),
@@ -362,12 +358,7 @@ class OnboardingWindow(QDialog):
         grid_widget = QWidget()
         grid_widget.setLayout(grid)
         
-        h_layout = QHBoxLayout()
-        h_layout.addStretch(1)
-        h_layout.addWidget(grid_widget)
-        h_layout.addStretch(1)
-        
-        layout.addLayout(h_layout)
+        layout.addLayout(self._center_widget(grid_widget))
         layout.addStretch(1)
         return widget
 
@@ -415,15 +406,11 @@ class OnboardingWindow(QDialog):
         form_layout.addWidget(lbl_groq)
         form_layout.addWidget(self.api_groq)
 
-        h_form = QHBoxLayout()
-        h_form.addStretch(1)
         form_container = QWidget()
         form_container.setLayout(form_layout)
         form_container.setFixedWidth(400)
-        h_form.addWidget(form_container)
-        h_form.addStretch(1)
 
-        layout.addLayout(h_form)
+        layout.addLayout(self._center_widget(form_container))
         layout.addStretch(1)
         return widget
 
@@ -456,11 +443,10 @@ class OnboardingWindow(QDialog):
             
             d_lbl = QLabel(desc)
             d_lbl.setWordWrap(True)
-            # رفع مشکل نصفه شدن متن با حذف تراز اجباری
             d_lbl.setStyleSheet("color: #888888; font-size: 14px;")
             
             grid.addWidget(h_lbl, row, 0, alignment=Qt.AlignTop | Qt.AlignRight)
-            grid.addWidget(d_lbl, row, 1, alignment=Qt.AlignTop) # اجازه گسترش متن در عرض
+            grid.addWidget(d_lbl, row, 1, alignment=Qt.AlignTop)
             row += 1
 
         grid.setColumnStretch(1, 1)
@@ -530,4 +516,4 @@ class OnboardingWindow(QDialog):
         # ثبت اینکه Onboarding انجام شده است
         storage.set_setting("is_first_run", "False")
         
-        self.accept() # بستن دیالوگ و ادامه اجرای برنامه
+        self.accept()

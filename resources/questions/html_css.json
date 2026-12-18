@@ -1,0 +1,816 @@
+{
+"category": "html_css",
+"title_fa": "زبان نشانه‌گذاری و استایل‌دهی HTML & CSS",
+"levels": {
+"novice": [
+{
+"id": "hc_nov_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "اعلان DOCTYPE و حالت استاندارد مرورگر",
+"question": "قرار دادن عبارت <!DOCTYPE html> در اولین خط یک سند HTML5 چه نقشی در عملکرد مرورگر دارد؟",
+"code": null,
+"options": [
+"فایل‌های CSS پروژه را به صورت خودکار دانلود و به صفحه متصل می‌کند.",
+"به مرورگر اعلام می‌کند که صفحه را بر اساس حالت استاندارد (Standards Mode) رندر کند و وارد حالت سازگاری قدیمی (Quirks Mode) نشود.",
+"یک تگ نمایشی است که عنوان صفحه را در تب مرورگر چاپ می‌کند.",
+"اجرای کدهای جاوااسکریپت را درون صفحه فعال می‌سازد."
+],
+"correct_answer": "به مرورگر اعلام می‌کند که صفحه را بر اساس حالت استاندارد (Standards Mode) رندر کند و وارد حالت سازگاری قدیمی (Quirks Mode) نشود.",
+"ai_rubric": "سنجش درک پایه کاربر تازه‌کار از نقش اعلان DOCTYPE در جلوگیری از Quirks Mode."
+},
+{
+"id": "hc_nov_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "تفکیک بخش‌های head و body در سند HTML",
+"question": "کدام‌یک از تگ‌های زیر باید درون بخش <head> سند HTML قرار بگیرد و مستقیماً به عنوان محتوای بصری داخل صفحه نمایش داده نمی‌شود؟",
+"code": null,
+"options": [
+"تگ <meta charset=\"UTF-8\"> و تگ <title>",
+"تگ <h1> و تگ <p>",
+"تگ <img> و تگ <ul>",
+"تگ <button> و تگ <form>"
+],
+"correct_answer": "تگ <meta charset=\"UTF-8\"> و تگ <title>",
+"ai_rubric": "بررسی شناخت ساختار اسکلت اصلی سند HTML و تمایز متادیتا در head از محتوای نمایشی در body."
+},
+{
+"id": "hc_nov_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "ساختار صحیح لیست‌ها در HTML",
+"question": "برای ساخت یک لیست شماره‌دار (مرتب) در HTML از کدام تگ والد استفاده می‌شود و هر آیتم درون آن با چه تگی تعریف می‌گردد؟",
+"code": null,
+"options": [
+"تگ والد <ul> و آیتم‌های <item>",
+"تگ والد <list> و آیتم‌های <num>",
+"تگ والد <ol> و آیتم‌های <li>",
+"تگ والد <dl> و آیتم‌های <tr>"
+],
+"correct_answer": "تگ والد <ol> و آیتم‌های <li>",
+"ai_rubric": "سنجش آشنایی مقدماتی با تگ‌های استاندارد لیست‌های مرتب و نامرتب در HTML."
+},
+{
+"id": "hc_nov_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "روش‌های اتصال CSS و اولویت اعمال استایل",
+"question": "اگر برای یک پاراگراف همزمان در فایل خارجی CSS رنگ blue، در تگ <style> داخلی رنگ green و به صورت استایل درون‌خطی (style=\"color: red;\") رنگ red تعیین شده باشد (بدون استفاده از !important)، رنگ نهایی متن کدام است؟",
+"code": null,
+"options": [
+"آبی (blue)؛ زیرا فایل خارجی همیشه اولویت بالاتری دارد.",
+"سبز (green)؛ زیرا تگ <style> درون خود فایل HTML است.",
+"رنگ مشکی پیش‌فرض مرورگر؛ زیرا تداخل استایل باعث لغو هر سه می‌شود.",
+"قرمز (red)؛ زیرا استایل درون‌خطی (Inline Style) نسبت به انتخاب‌گرهای تگ در فایل خارجی و تگ <style> اولویت بالاتری دارد."
+],
+"correct_answer": "قرمز (red)؛ زیرا استایل درون‌خطی (Inline Style) نسبت به انتخاب‌گرهای تگ در فایل خارجی و تگ <style> اولویت بالاتری دارد.",
+"ai_rubric": "ارزیابی شناخت سه روش اعمال CSS و اولویت Inline Style در آبشار استایل‌ها."
+},
+{
+"id": "hc_nov_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ترتیب لایه‌های مدل جعبه‌ای (CSS Box Model)",
+"question": "در مدل جعبه‌ای CSS (Box Model)، ترتیب صحیح ۴ لایه از «داخلی‌ترین بخش به بیرونی‌ترین بخش» کدام است؟",
+"code": null,
+"options": [
+"Content -> Margin -> Border -> Padding",
+"Content -> Padding -> Border -> Margin",
+"Padding -> Content -> Margin -> Border",
+"Border -> Content -> Padding -> Margin"
+],
+"correct_answer": "Content -> Padding -> Border -> Margin",
+"ai_rubric": "سنجش درک دقیق چیدمان چهار لایه بنیادی Box Model در CSS."
+},
+{
+"id": "hc_nov_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "تفاوت معنایی لینک (a) و دکمه (button) و امنیت target=_blank",
+"question": "هنگام باز کردن یک لینک خارجی در تب جدید با target=\"_blank\"، کدام تگ برای «انتقال به آدرس جدید» استاندارد است و افزودن ویژگی rel=\"noopener noreferrer\" چه هدفی دارد؟",
+"code": null,
+"options": [
+"از تگ <a> استفاده می‌شود و rel=\"noopener noreferrer\" برای جلوگیری از دسترسی صفحه جدید به پنجره مبدا (window.opener) و حفظ امنیت و حریم خصوصی است.",
+"از تگ <button> استفاده می‌شود و rel سرعت باز شدن تب جدید را افزایش می‌دهد.",
+"از تگ <a> استفاده می‌شود و rel=\"noopener\" مانع از باز شدن لینک در موبایل می‌شود.",
+"از تگ <div> استفاده می‌شود تا مرورگر خطای لینک شکسته ندهد."
+],
+"correct_answer": "از تگ <a> استفاده می‌شود و rel=\"noopener noreferrer\" برای جلوگیری از دسترسی صفحه جدید به پنجره مبدا (window.opener) و حفظ امنیت و حریم خصوصی است.",
+"ai_rubric": "بررسی درک تمایز کاربردی  و  و آشنایی با ایمن‌سازی لینک‌های خارجی."
+},
+{
+"id": "hc_nov_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "خطای نحوی فراموشی سمی‌کالن در قواعد CSS",
+"question": "در قطعه کد CSS زیر، رنگ پس‌زمینه اعمال نمی‌شود و متن هم سفید نمی‌شود؛ علت دقیق این خطا در چیست؟",
+"code": ".alert-box {\n  background-color: crimson\n  color: white;\n  padding: 12px;\n}",
+"options": [
+"رنگ crimson در لیست رنگ‌های استاندارد CSS وجود ندارد.",
+"واحد px برای ویژگی padding نامعتبر است.",
+"در انتهای خط background-color: crimson علامت سمی‌کالن (;) فراموش شده است؛ بنابراین مرورگر خط دوم را به عنوان ادامه خط اول خوانده و هر دو اعلان را نامعتبر و نادیده می‌گیرد.",
+"نام کلاس .alert-box نباید حاوی خط تیره (-) باشد."
+],
+"correct_answer": "در انتهای خط background-color: crimson علامت سمی‌کالن (;) فراموش شده است؛ بنابراین مرورگر خط دوم را به عنوان ادامه خط اول خوانده و هر دو اعلان را نامعتبر و نادیده می‌گیرد.",
+"ai_rubric": "تشخیص باگ نحوی رایج تازه‌کاران در حذف سمی‌کالن بین اعلان‌های CSS و نحوه بازیابی خطای پارسر مرورگر."
+},
+{
+"id": "hc_nov_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "اتصال نادرست تگ label به فیلد ورودی input",
+"question": "در فرم زیر وقتی کاربر روی برچسب متنی «ایمیل شما» کلیک می‌کند، نشانگر تایپ داخل کادر ورودی قرار نمی‌گیرد (Focus نمی‌شود)؛ اشکال کد HTML کجاست؟",
+"code": "<label for="user-email">ایمیل شما:\n<input type="email" name="user-email">",
+"options": [
+"نوع type=\"email\" از کلیک روی <label> پشتیبانی نمی‌کند.",
+"ویژگی for در تگ <label> فقط به ویژگی id عنصر ورودی متصل می‌شود نه به name؛ باید صفت id=\"user-email\" نیز به تگ <input> اضافه شود.",
+"تگ <label> حتماً باید پس از تگ <input> نوشته شود.",
+"در ویژگی for استفاده از علامت خط تیره (-) غیرمجاز است."
+],
+"correct_answer": "ویژگی for در تگ <label> فقط به ویژگی id عنصر ورودی متصل می‌شود نه به name؛ باید صفت id=\"user-email\" نیز به تگ <input> اضافه شود.",
+"ai_rubric": "تشخیص تفاوت نقش id (شناسه اتصال DOM و label) با name (کلید ارسال داده فرم)."
+},
+{
+"id": "hc_nov_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تفاوت کاربردی margin و padding",
+"question": "تفاوت اصلی میان padding و margin در CSS چیست و کدام‌یک رنگ پس‌زمینه (background-color) عنصر را در خود نمایش می‌دهد؟",
+"code": null,
+"options": null,
+"correct_answer": "ویژگی padding فاصله داخلی میان محتوای عنصر و کادر (border) آن است و رنگ پس‌زمینه عنصر را نمایش می‌دهد؛ اما margin فاصله بیرونی میان کادر عنصر و عناصر مجاور آن است که همیشه شفاف است و پس‌زمینه عنصر در آن دیده نمی‌شود (همچنین margin برخلاف padding می‌تواند مقدار منفی نیز بگیرد).",
+"ai_rubric": "ارزیابی درک دقیق مرز داخلی و بیرونی Box Model و تفاوت رفتاری margin و padding."
+},
+{
+"id": "hc_nov_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تفاوت ویژگی‌های id و class در HTML و CSS",
+"question": "تفاوت کلیدی میان ویژگی‌های id و class در یک صفحه HTML چیست و چرا نباید از یک id تکراری روی چند عنصر مختلف استفاده کرد؟",
+"code": null,
+"options": null,
+"correct_answer": "ویژگی id یک شناسه کاملاً یکتا برای تنها یک عنصر در کل صفحه است (جهت لینک‌های داخلی با #، اتصال label و دسترسی سریع جاوااسکریپت)، در حالی که class می‌تواند به تعداد نامحدود روی عناصر مختلف تکرار شود و یک عنصر نیز می‌تواند همزمان چند کلاس داشته باشد. تکرار id باعث نقض استاندارد HTML، اختلال در دسترس‌پذیری و باگ در getElementById می‌شود.",
+"ai_rubric": "سنجش شناخت قوانین یکتایی id و قابلیت استفاده مجدد class در معماری HTML/CSS."
+}
+],
+"beginner": [
+{
+"id": "hc_beg_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "ترکیب‌کننده‌های انتخاب‌گر CSS (Combinators)",
+"question": "تفاوت انتخاب‌گر section p با انتخاب‌گر section > p در CSS چیست؟",
+"code": null,
+"options": [
+"section p تمام تگ‌های <p> موجود در هر عمقی درون <section> (فرزندان و نوه‌ها) را انتخاب می‌کند، اما section > p فقط تگ‌های <p> را انتخاب می‌کند که «فرزند مستقیم» <section> باشند.",
+"section > p تمام تگ‌های <p> بیرون از <section> را انتخاب می‌کند.",
+"section p فقط اولین پاراگراف را انتخاب می‌کند و section > p همه پاراگراف‌ها را.",
+"این دو انتخاب‌گر کاملاً هم‌معنی هستند و تفاوتی ندارند."
+],
+"correct_answer": "section p تمام تگ‌های <p> موجود در هر عمقی درون <section> (فرزندان و نوه‌ها) را انتخاب می‌کند، اما section > p فقط تگ‌های <p> را انتخاب می‌کند که «فرزند مستقیم» <section> باشند.",
+"ai_rubric": "سنجش درک تفاوت Descendant Combinator (فاصله) و Child Combinator (>)."
+},
+{
+"id": "hc_beg_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "واحدهای نسبی em و rem در تایپوگرافی",
+"question": "اگر اندازه فونت تگ ریشه <html> برابر با 16px و اندازه فونت یک <div> والد برابر با 20px باشد، اندازه واقعی یک متن درون آن div با font-size: 2rem; و font-size: 2em; به ترتیب چقدر خواهد بود؟",
+"code": null,
+"options": [
+"40px و 32px",
+"32px و 40px؛ زیرا rem همواره نسبت به اندازه فونت ریشه (html) و em نسبت به اندازه فونت والد خود محاسبه می‌شود.",
+"هر دو برابر با 32px خواهند بود.",
+"هر دو برابر با 40px خواهند بود."
+],
+"correct_answer": "32px و 40px؛ زیرا rem همواره نسبت به اندازه فونت ریشه (html) و em نسبت به اندازه فونت والد خود محاسبه می‌شود.",
+"ai_rubric": "بررسی تسلط بر محاسبه دقیق واحدهای نسبی rem (Root em) و em در CSS."
+},
+{
+"id": "hc_beg_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "ساختار معنایی جداول در HTML5",
+"question": "در ساخت یک جدول استاندارد و دسترس‌پذیر در HTML، کدام مجموعه تگ به ترتیب بخش «سرستون جدول»، «بدنه داده‌ها» و «سلول عنوان ستون» را مشخص می‌کند؟",
+"code": null,
+"options": [
+"<header>، <main> و <td-head>",
+"<thead>، <tbody> و <th>",
+"<top>، <rows> و <title>",
+"<caption>، <tr> و <td>"
+],
+"correct_answer": "<thead>، <tbody> و <th>",
+"ai_rubric": "سنجش آشنایی با تگ‌های ساختاری و معنایی جداول استاندارد HTML."
+},
+{
+"id": "hc_beg_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "روش‌های مخفی‌سازی عناصر در CSS",
+"question": "تفاوت رفتاری میان display: none; و visibility: hidden; در چیدمان صفحه (Layout) چیست؟",
+"code": null,
+"options": [
+"display: none فقط متن عنصر را پنهان می‌کند اما کادر آن باقی می‌ماند.",
+"visibility: hidden عنصر را از درخت DOM پاک می‌کند.",
+"display: none عنصر را کاملاً از جریان چیدمان حذف می‌کند (فضایی اشغال نمی‌کند)، اما visibility: hidden عنصر را نامرئی می‌کند ولی فضای اشغال‌شده آن همچنان در صفحه خالی باقی می‌ماند.",
+"هر دو فضای عنصر را در صفحه حفظ می‌کنند و فقط نام متفاوتی دارند."
+],
+"correct_answer": "display: none عنصر را کاملاً از جریان چیدمان حذف می‌کند (فضایی اشغال نمی‌کند)، اما visibility: hidden عنصر را نامرئی می‌کند ولی فضای اشغال‌شده آن همچنان در صفحه خالی باقی می‌ماند.",
+"ai_rubric": "ارزیابی شناخت تفاوت تاثیر display: none و visibility: hidden بر چیدمان صفحه."
+},
+{
+"id": "hc_beg_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "شبه‌کلاس‌ها (Pseudo-classes) و شبه‌عناصر (Pseudo-elements)",
+"question": "در انتخاب‌گر li:nth-child(even) کدام عناصر انتخاب می‌شوند و علامت دو دونقطه (::) در p::first-line نشان‌دهنده چیست؟",
+"code": null,
+"options": [
+"آیتم‌های فرد لیست انتخاب می‌شوند و :: نشان‌دهنده حالت کلیک روی عنصر است.",
+"آیتم‌های زوج (دوم، چهارم، ششم و...) لیست انتخاب می‌شوند و :: نشان‌دهنده یک شبه‌عنصر (Pseudo-element) برای استایل‌دهی به بخشی از محتوای عنصر است.",
+"فقط آخرین آیتم لیست انتخاب می‌شود و :: برای انتخاب کلاس والد است.",
+"عبارت even در CSS نامعتبر است و فقط عدد مجاز است."
+],
+"correct_answer": "آیتم‌های زوج (دوم، چهارم، ششم و...) لیست انتخاب می‌شوند و :: نشان‌دهنده یک شبه‌عنصر (Pseudo-element) برای استایل‌دهی به بخشی از محتوای عنصر است.",
+"ai_rubric": "بررسی تفکیک میان Pseudo-classes (:) و Pseudo-elements (::) در CSS3."
+},
+{
+"id": "hc_beg_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "جهت محورها در Flexbox",
+"question": "در یک ظرف با display: flex; flex-direction: column;، کدام ویژگی‌ها به ترتیب ترازبندی «عمودی» و «افقی» فرزندان را کنترل می‌کنند؟",
+"code": null,
+"options": [
+"justify-content ترازبندی افقی و align-items ترازبندی عمودی را کنترل می‌کند.",
+"هر دو ویژگی فقط ترازبندی افقی را کنترل می‌کنند.",
+"justify-content ترازبندی عمودی (محور اصلی) و align-items ترازبندی افقی (محور متقاطع) را کنترل می‌کند.",
+"در حالت column ویژگی justify-content غیرفعال می‌شود."
+],
+"correct_answer": "justify-content ترازبندی عمودی (محور اصلی) و align-items ترازبندی افقی (محور متقاطع) را کنترل می‌کند.",
+"ai_rubric": "سنجش درک جابه‌جایی Main Axis و Cross Axis هنگام تغییر flex-direction به column."
+},
+{
+"id": "hc_beg_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "الزامی بودن ویژگی content در شبه‌عناصر ::before و ::after",
+"question": "طراح می‌خواهد یک خط رنگی تزئینی بالای تیتر با ::before رسم کند، اما در مرورگر هیچ مربعی نمایش داده نمی‌شود! باگ کد CSS زیر چیست؟",
+"code": "h2::before {\n  display: block;\n  width: 50px;\n  height: 4px;\n  background-color: #10b981;\n}",
+"options": [
+"تگ <h2> نمی‌تواند دارای شبه‌عنصر ::before باشد.",
+"ویژگی content: \"\"; تعریف نشده است؛ بدون وجود ویژگی content، مرورگر اصلاً شبه‌عنصر ::before یا ::after را تولید و رندر نمی‌کند.",
+"مقدار display: block برای ::before غیرمجاز است.",
+"ارتفاع 4px کمتر از حداقل مجاز مرورگر است."
+],
+"correct_answer": "ویژگی content: \"\"; تعریف نشده است؛ بدون وجود ویژگی content، مرورگر اصلاً شبه‌عنصر ::before یا ::after را تولید و رندر نمی‌کند.",
+"ai_rubric": "تشخیص باگ بسیار رایج فراموشی خاصیت content در شبه‌عناصر تولیدشده توسط CSS."
+},
+{
+"id": "hc_beg_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "وسط‌چین نشدن عنصر بلوکی با margin: 0 auto",
+"question": "چرا کادر .card در کد زیر با وجود داشتن margin: 0 auto; همچنان تمام عرض صفحه را پر کرده و وسط‌چین نمی‌شود؟",
+"code": "<div class="card">محتوای کارت\n\n/* CSS /\n.card {\n  background: #222;\n  color: #fff;\n  margin: 0 auto;\n}",
+"options": [
+"عبارت margin: 0 auto فقط برای وسط‌چین کردن عمودی کار می‌کند.",
+"تگ <div> یک عنصر بلوکی است و وقتی عرض مشخصی (width یا max-width) برای آن تعریف نشود، به صورت پیش‌فرض ۱۰۰٪ عرض والد را اشغال می‌کند؛ بنابراین فضای خالی باقی نمی‌ماند تا auto آن را تقسیم کند.",
+"باید به جای 0 auto عبارت auto 0 نوشته شود.",
+"در عناصر دارای رنگ پس‌زمینه نمی‌توان از margin: auto استفاده کرد."
+],
+"correct_answer": "تگ <div> یک عنصر بلوکی است و وقتی عرض مشخصی (width یا max-width) برای آن تعریف نشود، به صورت پیش‌فرض ۱۰۰٪ عرض والد را اشغال می‌کند؛ بنابراین فضای خالی باقی نمی‌ماند تا auto آن را تقسیم کند.",
+"ai_rubric": "سنجش درک منطق توزیع فضای باقی‌مانده در margin: auto روی عناصر بلوکی."
+},
+{
+"id": "hc_beg_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "مقایسه سه حالت display: block، inline و inline-block",
+"question": "تفاوت سه مقدار block، inline و inline-block برای ویژگی display را از نظر «ایجاد خط جدید» و «پذیرش ویژگی‌های width، height و margin عمودی» توضیح دهید.",
+"code": null,
+"options": null,
+"correct_answer": "عنصر block در خط جدید شروع می‌شود، به صورت پیش‌فرض کل عرض موجود را می‌گیرد و width، height و margin عمودی را می‌پذیرد. عنصر inline در همان خط کنار عناصر دیگر قرار می‌گیرد اما width، height و margin عمودی را نادیده می‌گیرد. عنصر inline-block ترکیبی از هر دو است: مانند inline در همان خط می‌ماند بدون شکستن خط، ولی مانند block ویژگی‌های width، height و margin عمودی را کاملاً می‌پذیرد.",
+"ai_rubric": "ارزیابی تسلط دقیق بر مدل نمایش عناصر در جریان عادی صفحه (Normal Flow)."
+},
+{
+"id": "hc_beg_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "اعتبارسنجی بومی فرم‌های HTML5",
+"question": "سه ویژگی بومی اعتبارسنجی فرم‌ها در HTML5 (مانند required) را نام ببرید و توضیح دهید چرا با وجود اعتبارسنجی دقیق در HTML5، اعتبارسنجی در سمت سرور (Backend) همچنان الزامی است؟",
+"code": null,
+"options": null,
+"correct_answer": "ویژگی‌های بومی شامل required (اجباری بودن فیلد)، pattern (تطابق با عبارت منظم Regex)، minlength/maxlength، min/max و انواع تخصصی مانند type="email" هستند. اعتبارسنجی HTML5 صرفاً برای بهبود تجربه کاربری است و امنیت ایجاد نمی‌کند، زیرا کاربر یا مهاجم به راحتی می‌تواند با DevTools ویژگی‌ها را پاک کند یا درخواست HTTP را مستقیم بدون مرورگر به سرور بفرستد.",
+"ai_rubric": "سنجش شناخت ابزارهای Native Form Validation و درک مرز امنیت فرانت‌اند و بک‌اند."
+}
+],
+"intermediate": [
+{
+"id": "hc_int_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "محاسبه اولویت انتخاب‌گرها (CSS Specificity)",
+"question": "با فرض اینکه هر دو قانون زیر به یک تگ <a> واحد اشاره کنند، کدام قانون برنده می‌شود و وزن (Specificity) آن به صورت (ID, Class, Element) چقدر است؟",
+"code": "/ قانون اول /\n#header .nav a { color: blue; }\n\n/ قانون دوم /\nheader nav ul li a:hover { color: red; }",
+"options": [
+"قانون دوم با وزن (0, 1, 5)؛ زیرا تعداد انتخاب‌گرهای تگ آن بیشتر است.",
+"قانون اول با وزن (1, 1, 1)؛ زیرا یک انتخاب‌گر ID همیشه بر هر تعداد کلاس و تگ بدون ID غلبه می‌کند.",
+"قانون دوم؛ زیرا در فایل CSS پایین‌تر نوشته شده است.",
+"وزن هر دو برابر است و مرورگر رنگ بنفش ترکیب‌شده نمایش می‌دهد."
+],
+"correct_answer": "قانون اول با وزن (1, 1, 1)؛ زیرا یک انتخاب‌گر ID همیشه بر هر تعداد کلاس و تگ بدون ID غلبه می‌کند.",
+"ai_rubric": "سنجش تسلط بر الگوریتم سه‌ستونی محاسبه Specificity در آبشار CSS."
+},
+{
+"id": "hc_int_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "متغیرهای بومی CSS (Custom Properties)",
+"question": "برتری کلیدی متغیرهای بومی CSS (--primary: #3b82f6;) نسبت به متغیرهای پیش‌پردازنده‌هایی مانند Sass ($primary) چیست؟",
+"code": null,
+"options": [
+"متغیرهای بومی CSS در زمان اجرا (Runtime) در مرورگر زنده هستند، از درخت DOM ارث‌بری می‌کنند و می‌توان مقدار آن‌ها را با Media Query (مانند Dark Mode) یا جاوااسکریپت پویا تغییر داد.",
+"متغیرهای بومی CSS نیازی به نوشتن داخل تابع var() ندارند.",
+"متغیرهای بومی CSS فقط برای ذخیره رنگ‌ها کاربرد دارند و عدد نمی‌پذیرند.",
+"متغیرهای Sass در مرورگر سریع‌تر تغییر تم می‌دهند."
+],
+"correct_answer": "متغیرهای بومی CSS در زمان اجرا (Runtime) در مرورگر زنده هستند، از درخت DOM ارث‌بری می‌کنند و می‌توان مقدار آن‌ها را با Media Query (مانند Dark Mode) یا جاوااسکریپت پویا تغییر داد.",
+"ai_rubric": "بررسی درک ماهیت پویا و ارث‌بری CSS Custom Properties در برابر متغیرهای زمان کامپایل."
+},
+{
+"id": "hc_int_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "مرجع موقعیت‌دهی در position: absolute",
+"question": "عنصری که دارای position: absolute; top: 0; right: 0; است، موقعیت خود را نسبت به کدام عنصر محاسبه می‌کند؟",
+"code": null,
+"options": [
+"همیشه نسبت به والد مستقیم خود، حتی اگر والد دارای position: static باشد.",
+"همیشه نسبت به صفحه نمایش (Viewport) مرورگر.",
+"نسبت به نزدیک‌ترین جد (Ancestor) خود که position آن مقداری غیر از static (مانند relative، absolute یا fixed) داشته باشد؛ و در صورت نبود چنین جدی، نسبت به Initial Containing Block (صفحه).",
+"نسبت به عنصر هم‌تراز (Sibling) قبلی خود."
+],
+"correct_answer": "نسبت به نزدیک‌ترین جد (Ancestor) خود که position آن مقداری غیر از static (مانند relative، absolute یا fixed) داشته باشد؛ و در صورت نبود چنین جدی، نسبت به Initial Containing Block (صفحه).",
+"ai_rubric": "سنجش درک دقیق Containing Block برای عناصر دارای position: absolute."
+},
+{
+"id": "hc_int_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "تفاوت auto-fit و auto-fill در CSS Grid",
+"question": "در تعریف یک گرید واکنش‌گرا با grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));، اگر تنها ۲ کارت داخل یک سطر عریض ۱۰۰۰ پیکسلی باشد، تفاوت auto-fit با auto-fill چیست؟",
+"code": null,
+"options": [
+"auto-fit ستون‌های خالی اضافی را جمع (Collapse به صفر) می‌کند تا ۲ کارت موجود کل عرض ۱۰۰۰ پیکسل را پر کنند، اما auto-fill جای ستون‌های خالی احتمالی را حفظ می‌کند و کارت‌ها را در اندازه کوچکتر نگه می‌دارد.",
+"auto-fill کارت‌ها را کشیده و کل عرض را پر می‌کند اما auto-fit جای خالی می‌گذارد.",
+"auto-fit حداکثر ۲ ستون می‌سازد و برای ۳ کارت خطا می‌دهد.",
+"هیچ تفاوت ظاهری میان auto-fit و auto-fill وجود ندارد."
+],
+"correct_answer": "auto-fit ستون‌های خالی اضافی را جمع (Collapse به صفر) می‌کند تا ۲ کارت موجود کل عرض ۱۰۰۰ پیکسل را پر کنند، اما auto-fill جای ستون‌های خالی احتمالی را حفظ می‌کند و کارت‌ها را در اندازه کوچکتر نگه می‌دارد.",
+"ai_rubric": "ارزیابی تسلط بر الگوی واکنش‌گرای بدون Media Query در CSS Grid."
+},
+{
+"id": "hc_int_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "تصاویر واکنش‌گرا در HTML5 (picture در برابر srcset)",
+"question": "چه زمانی باید از تگ <picture> همراه با <source> به جای استفاده صرف از ویژگی srcset روی تگ <img> استفاده کرد؟",
+"code": null,
+"options": [
+"فقط زمانی که می‌خواهیم تصویر در مرورگر سیاه‌وسفید نمایش داده شود.",
+"زمانی که نیاز به «کارگردانی هنری (Art Direction — نمایش برش‌های کاملاً متفاوت تصویر در موبایل و دسکتاپ)» یا ارائه فرمت‌های مدرن مانند AVIF/WebP با پشتیبانی جایگزین برای مرورگرهای قدیمی داریم.",
+"تگ <picture> برای نمایش ویدیو و <img> فقط برای تصاویر PNG است.",
+"زمانی که بخواهیم ویژگی alt را از تصویر حذف کنیم."
+],
+"correct_answer": "زمانی که نیاز به «کارگردانی هنری (Art Direction — نمایش برش‌های کاملاً متفاوت تصویر در موبایل و دسکتاپ)» یا ارائه فرمت‌های مدرن مانند AVIF/WebP با پشتیبانی جایگزین برای مرورگرهای قدیمی داریم.",
+"ai_rubric": "سنجش شناخت تفاوت Art Direction / Format Fallback با Resolution Switching در HTML5."
+},
+{
+"id": "hc_int_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "محاسبه عددی ابعاد در content-box در برابر border-box",
+"question": "اگر یک جعبه دارای استایل width: 200px; padding: 20px; border: 5px solid black; باشد، عرض ظاهری نهایی آن در حالت پیش‌فرض box-sizing: content-box و در حالت box-sizing: border-box به ترتیب چند پیکسل خواهد بود؟",
+"code": null,
+"options": [
+"225px و 200px",
+"200px و 250px",
+"250px و 200px (چون در content-box مقدار padding و border چپ و راست به 200px اضافه می‌شود: 200 + 40 + 10 = 250).",
+"در هر دو حالت دقیقاً 200px خواهد بود."
+],
+"correct_answer": "250px و 200px (چون در content-box مقدار padding و border چپ و راست به 200px اضافه می‌شود: 200 + 40 + 10 = 250).",
+"ai_rubric": "بررسی دقت محاسباتی کاربر در درک تاثیر box-sizing بر عرض رندرشده عنصر."
+},
+{
+"id": "hc_int_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "از کار افتادن position: sticky به دلیل overflow روی والد",
+"question": "در ساختار زیر، نوار .sticky-nav هنگام اسکرول کردن صفحه به بالای صفحه نمی‌چسبد! علت دقیق این باگ معروف CSS چیست و چگونه بدون حذف برش افقی حل می‌شود؟",
+"code": ".page-wrapper {\n  overflow-x: hidden;\n}\n.sticky-nav {\n  position: sticky;\n  top: 0;\n}",
+"options": [
+"برای کار کردن position: sticky باید حتماً bottom: 0; نیز همزمان نوشته شود.",
+"قرار دادن overflow: hidden (یا auto/scroll) روی هر یک از اجداد عنصر باعث می‌شود آن جد به کانتینر اسکرول تبدیل شود و sticky نسبت به صفحه از کار بیفتد؛ راه‌حل مدرن استفاده از overflow-x: clip; به جای hidden است.",
+"کلاس .sticky-nav حتماً باید تگ <header> باشد نه <div>.",
+"مقدار top: 0 نامعتبر است و باید حداقل top: 1px باشد."
+],
+"correct_answer": "قرار دادن overflow: hidden (یا auto/scroll) روی هر یک از اجداد عنصر باعث می‌شود آن جد به کانتینر اسکرول تبدیل شود و sticky نسبت به صفحه از کار بیفتد؛ راه‌حل مدرن استفاده از overflow-x: clip; به جای hidden است.",
+"ai_rubric": "تشخیص یکی از معروف‌ترین تله‌های عملی position: sticky و شناخت راهکار overflow: clip."
+},
+{
+"id": "hc_int_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "فروپاشی حاشیه عمودی (Margin Collapse)",
+"question": "در قطعه کد زیر، طراح انتظار دارد فاصله عمودی میان دو پاراگراف 50px باشد، اما در مرورگر تنها 30px فاصله دیده می‌شود! دلیل این رفتار استاندارد CSS چیست؟",
+"code": "<p class="p1">پاراگراف اول\n<p class="p2">پاراگراف دوم\n\n/ CSS /\n.p1 { margin-bottom: 30px; }\n.p2 { margin-top: 20px; }",
+"options": [
+"مرورگرها margin-top را برای تگ‌های <p> پشتیبانی نمی‌کنند.",
+"پدیده Margin Collapse (هم‌پوشانی حاشیه‌های عمودی) رخ داده است؛ در جریان عادی بلوکی، حاشیه‌های عمودی مجاور با هم جمع نمی‌شوند بلکه بزرگ‌ترین مقدار (30px) اعمال می‌شود.",
+"فاصله 20px از 30px کم شده و باید 10px می‌شد.",
+"در CSS برای فاصله دادن بین دو پاراگراف فقط باید از تگ <br> استفاده کرد."
+],
+"correct_answer": "پدیده Margin Collapse (هم‌پوشانی حاشیه‌های عمودی) رخ داده است؛ در جریان عادی بلوکی، حاشیه‌های عمودی مجاور با هم جمع نمی‌شوند بلکه بزرگ‌ترین مقدار (30px) اعمال می‌شود.",
+"ai_rubric": "تشخیص پدیده Margin Collapse در جریان عادی بلوکی و تفاوت آن با Flexbox/Grid (که در آن‌ها رخ نمی‌دهد)."
+},
+{
+"id": "hc_int_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "طراحی Mobile-First و تگ متای Viewport",
+"question": "رویکرد طراحی Mobile-First در نوشتن Media Queryها چگونه عمل می‌کند و قرار دادن <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> در <head> چه نقشی دارد؟",
+"code": null,
+"options": null,
+"correct_answer": "در رویکرد Mobile-First استایل‌های پایه بدون Media Query برای صفحه‌نمایش‌های کوچک موبایل نوشته می‌شوند و سپس با Media Queryهای min-width (بزرگ‌تر شدن تدریجی صفحه) چیدمان تبلت و دسکتاپ اضافه می‌شود. تگ meta viewport به مرورگر موبایل دستور می‌دهد عرض Viewport را دقیقاً برابر با عرض واقعی دستگاه تنظیم کند نه یک صفحه دسکتاپ ۹۸۰ پیکسلی کوچک‌شده، تا Media Queryها به درستی فعال شوند.",
+"ai_rubric": "ارزیابی درک اصول طراحی واکنش‌گرا (Responsive Design) و عملکرد واقعی Viewport در موبایل."
+},
+{
+"id": "hc_int_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تحلیل shorthand ویژگی flex: 1 و تفاوت flex-basis با width",
+"question": "عبارت کوتاه‌شده flex: 1; در Flexbox معادل کدام سه ویژگی و مقدار دقیق است و تفاوت flex-basis با width در آیتم‌های Flex چیست؟",
+"code": null,
+"options": null,
+"correct_answer": "عبارت flex: 1 معادل flex-grow: 1; flex-shrink: 1; flex-basis: 0%; است که باعث می‌شود تمام آیتم‌ها فضای موجود را به صورت کاملاً مساوی بین خود تقسیم کنند. ویژگی flex-basis اندازه اولیه آیتم را در راستای محور اصلی (Main Axis) تعیین می‌کند (یعنی در حالت row معادل عرض و در حالت column معادل ارتفاع است) و بر width/height اولویت دارد.",
+"ai_rubric": "سنجش درک عمیق الگوریتم اندازه‌گیری Flexbox و تفاوت flex-basis با width."
+}
+],
+"advanced": [
+{
+"id": "hc_adv_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "انتخاب‌گرهای مدرن :is() و :where()",
+"question": "تفاوت اصلی میان دو شبه‌کلاس مدرن :is(#hero, .card) h2 و :where(#hero, .card) h2 در CSS چیست؟",
+"code": null,
+"options": [
+":is() از انتخاب‌گرهای ID پشتیبانی نمی‌کند اما :where() پشتیبانی می‌کند.",
+"وزن (Specificity) انتخاب‌گر :is() برابر با بیشترین وزنِ درون پرانتز آن (#hero) است، اما وزن :where() همواره دقیقاً صفر (0, 0, 0) است که بازنویسی استایل‌های پایه را بسیار آسان می‌کند.",
+":where() فقط در مرورگر سافاری کار می‌کند.",
+"هیچ تفاوتی ندارند و هر دو وزن صفر تولید می‌کنند."
+],
+"correct_answer": "وزن (Specificity) انتخاب‌گر :is() برابر با بیشترین وزنِ درون پرانتز آن (#hero) است، اما وزن :where() همواره دقیقاً صفر (0, 0, 0) است که بازنویسی استایل‌های پایه را بسیار آسان می‌کند.",
+"ai_rubric": "سنجش آشنایی با کنترل Specificity در انتخاب‌گرهای مدرن CSS Selectors Level 4."
+},
+{
+"id": "hc_adv_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "ویژگی‌های منطقی CSS (Logical Properties) برای سایت‌های دوزبانه",
+"question": "در طراحی یک رابط کاربری دوزبانه (فارسی dir=\"rtl\" و انگلیسی dir=\"ltr\")، چرا استفاده از margin-inline-start: 16px; و border-inline-end: 2px solid; بسیار استانداردتر از margin-left و border-right است؟",
+"code": null,
+"options": [
+"زیرا ویژگی‌های منطقی به صورت خودکار جهت خود را بر اساس dir و writing-mode صفحه (راست‌به‌چپ یا چپ‌به‌راست) تطبیق می‌دهند و نیازی به نوشتن فایل CSS جداگانه برای حالت RTL نیست.",
+"زیرا ویژگی‌های margin-left و border-right در CSS3 منسوخ و حذف شده‌اند.",
+"زیرا ویژگی‌های منطقی فقط در CSS Grid کار می‌کنند.",
+"زیرا سرعت رندر صفحه را ده برابر افزایش می‌دهند."
+],
+"correct_answer": "زیرا ویژگی‌های منطقی به صورت خودکار جهت خود را بر اساس dir و writing-mode صفحه (راست‌به‌چپ یا چپ‌به‌راست) تطبیق می‌دهند و نیازی به نوشتن فایل CSS جداگانه برای حالت RTL نیست.",
+"ai_rubric": "بررسی تسلط بر CSS Logical Properties برای بین‌المللی‌سازی و پشتیبانی بومی RTL/LTR."
+},
+{
+"id": "hc_adv_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "انتخاب‌گر رابطه‌ای والد (:has)",
+"question": "انتخاب‌گر مدرن .card:has(> img) در CSS دقیقاً کدام عنصر را انتخاب و استایل‌دهی می‌کند؟",
+"code": null,
+"options": [
+"تصویر <img> داخل .card را انتخاب می‌کند.",
+"عنصر .card را تنها در صورتی انتخاب می‌کند که دارای یک فرزند مستقیم از نوع <img> باشد.",
+"تمام عناصر .card که هیچ تصویری ندارند را انتخاب می‌کند.",
+"اولین عنصر بعدی پس از .card را انتخاب می‌کند."
+],
+"correct_answer": "عنصر .card را تنها در صورتی انتخاب می‌کند که دارای یک فرزند مستقیم از نوع <img> باشد.",
+"ai_rubric": "سنجش آشنایی با شبه‌کلاس رابطه‌ای :has() (Parent Selector) در CSS مدرن."
+},
+{
+"id": "hc_adv_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "لایه‌های آبشاری CSS (@layer)",
+"question": "در کد زیر، با توجه به قوانین استاندارد @layer، رنگ نهایی تگ <p id=\"intro\"> کدام خواهد بود؟",
+"code": "@layer base, theme;\n@layer theme {\n  #intro { color: green; }\n}\np { color: blue; }",
+"options": [
+"سبز (green)؛ زیرا انتخاب‌گر #intro دارای وزن ID بالاتری نسبت به p است.",
+"آبی (blue)؛ زیرا در استاندارد Cascade Layers، تمام قوانین عادیِ «خارج از لایه (Unlayered)» همیشه بر قوانین درون @layer اولویت دارند، حتی اگر Specificity داخل لایه بالاتر باشد.",
+"رنگ مشکی پیش‌فرض مرورگر؛ زیرا ترتیب تعریف لایه‌ها اشتباه است.",
+"سبز (green)؛ زیرا لایه theme در انتهای لیست @layer تعریف شده است."
+],
+"correct_answer": "آبی (blue)؛ زیرا در استاندارد Cascade Layers، تمام قوانین عادیِ «خارج از لایه (Unlayered)» همیشه بر قوانین درون @layer اولویت دارند، حتی اگر Specificity داخل لایه بالاتر باشد.",
+"ai_rubric": "ارزیابی درک دقیق جایگاه @layer در الگوریتم Cascade مرورگر نسبت به Specificity."
+},
+{
+"id": "hc_adv_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "پرس‌وجوهای کانتینری (CSS Container Queries)",
+"question": "تفاوت اساسی @container (min-width: 400px) با @media (min-width: 400px) در طراحی کامپوننت‌محور چیست و برای کار کردن آن چه ویژگی روی والد ضروری است؟",
+"code": null,
+"options": [
+"@container ابعاد «عنصر والد (کانتینر)» را می‌سنجد نه کل پنجره مرورگر را؛ بنابراین یک کامپوننت کارت در سایدبار باریک و بخش اصلی عریض چیدمان متفاوتی می‌گیرد و نیازمند تعریف container-type: inline-size; (یا size) روی والد است.",
+"@container فقط ارتفاع کل پنجره مرورگر را بررسی می‌کند.",
+"برای استفاده از @container نیازی به تنظیم هیچ ویژگی روی والد نیست.",
+"@container جایگزین کامل @media برای چاپ (Print) است."
+],
+"correct_answer": "@container ابعاد «عنصر والد (کانتینر)» را می‌سنجد نه کل پنجره مرورگر را؛ بنابراین یک کامپوننت کارت در سایدبار باریک و بخش اصلی عریض چیدمان متفاوتی می‌گیرد و نیازمند تعریف container-type: inline-size; (یا size) روی والد است.",
+"ai_rubric": "سنجش تسلط بر معماری کامپوننت‌محور با CSS Container Queries و containment."
+},
+{
+"id": "hc_adv_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "اصول دسترس‌پذیری وب (WAI-ARIA)",
+"question": "بر اساس «قانون اول ARIA» در استاندارد W3C، برای ساخت یک دکمه تعاملی دسترس‌پذیر، چرا <button> بومی بر <div role=\"button\" tabindex=\"0\"> ارجحیت دارد؟",
+"code": null,
+"options": [
+"چون تگ <button> را نمی‌توان با CSS استایل‌دهی کرد.",
+"چون <button> به صورت بومی پشتیبانی کامل صفحه‌کلید (اجرا با Enter و Space)، قابلیت Focus، حالت disabled و معناشناسی دقیق برای صفحه‌خوان‌ها را بدون نیاز به نوشتن جاوااسکریپت اضافی فراهم می‌کند.",
+"چون role=\"button\" در مرورگرهای مدرن غیرفعال شده است.",
+"چون تگ <div> نمی‌تواند رویداد click دریافت کند."
+],
+"correct_answer": "چون <button> به صورت بومی پشتیبانی کامل صفحه‌کلید (اجرا با Enter و Space)، قابلیت Focus، حالت disabled و معناشناسی دقیق برای صفحه‌خوان‌ها را بدون نیاز به نوشتن جاوااسکریپت اضافی فراهم می‌کند.",
+"ai_rubric": "بررسی تسلط بر استانداردهای WAI-ARIA و برتری عناصر تعاملی بومی HTML."
+},
+{
+"id": "hc_adv_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "شکست برش متن (text-overflow: ellipsis) درون آیتم Flexbox",
+"question": "در کد زیر، متن طولانی داخل .title به جای اینکه با سه‌نقطه (...) بریده شود، از عرض والد .flex-row بیرون می‌زند و چیدمان را خراب می‌کند! علت دقیق این باگ در Flexbox و راه‌حل آن چیست؟",
+"code": ".flex-row { display: flex; width: 300px; }\n.title {\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}",
+"options": [
+"ویژگی text-overflow: ellipsis در عناصر داخل Flexbox پشتیبانی نمی‌شود.",
+"مقدار پیش‌فرض min-width در آیتم‌های Flex برابر با auto است (که مانع از کوچک شدن آیتم کمتر از عرض ذاتی محتوای آن می‌شود)؛ با افزودن min-width: 0; روی .title (یا آیتم Flex) مشکل برطرف می‌شود.",
+"باید مقدار white-space را روی normal قرار داد تا سه‌نقطه ظاهر شود.",
+"عرض 300px روی .flex-row باید به % تغییر یابد."
+],
+"correct_answer": "مقدار پیش‌فرض min-width در آیتم‌های Flex برابر با auto است (که مانع از کوچک شدن آیتم کمتر از عرض ذاتی محتوای آن می‌شود)؛ با افزودن min-width: 0; روی .title (یا آیتم Flex) مشکل برطرف می‌شود.",
+"ai_rubric": "تشخیص یکی از کلاسیک‌ترین باگ‌های پیشرفته Flexbox (Minimum Size Algorithm و min-width: auto)."
+},
+{
+"id": "hc_adv_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تغییر مرجع position: fixed توسط transform روی والد",
+"question": "یک پنجره مودال با position: fixed; inset: 0; درون .animated-card قرار دارد، اما به جای پوشاندن کل صفحه مرورگر، فقط درون همان کارت محبوس می‌شود! علت دقیق چیست؟",
+"code": ".animated-card {\n  width: 300px;\n  height: 200px;\n  transform: translateY(0);\n}\n.modal {\n  position: fixed;\n  inset: 0;\n}",
+"options": [
+"ویژگی inset: 0 فقط روی position: absolute کار می‌کند.",
+"وجود ویژگی transform (یا filter / perspective) روی عنصر جد باعث ایجاد یک Containing Block جدید برای تمام فرزندان (حتی عناصر position: fixed) می‌شود و مرجع آن را از Viewport به آن کارت تغییر می‌دهد.",
+"کلاس .modal حتماً باید z-index: 9999 داشته باشد تا از کارت خارج شود.",
+"در CSS نمی‌توان یک عنصر fixed را درون div دارای ارتفاع ثابت گذاشت."
+],
+"correct_answer": "وجود ویژگی transform (یا filter / perspective) روی عنصر جد باعث ایجاد یک Containing Block جدید برای تمام فرزندان (حتی عناصر position: fixed) می‌شود و مرجع آن را از Viewport به آن کارت تغییر می‌دهد.",
+"ai_rubric": "تشخیص استثنای مهم مشخصات CSS Transforms درباره ایجاد Containing Block جدید برای position: fixed."
+},
+{
+"id": "hc_adv_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "زمینه قالب‌بندی بلوکی (Block Formatting Context - BFC)",
+"question": "مفهوم Block Formatting Context (BFC) در CSS چیست، کدام مقدار مدرن display بدون عوارض جانبی آن را ایجاد می‌کند و چه دو مشکل چیدمانی را حل می‌نماید؟",
+"code": null,
+"options": null,
+"correct_answer": "BFC یک ناحیه ایزوله در موتور چیدمان CSS است که عناصر داخل آن بر چیدمان بیرون تاثیر نمی‌گذارند و برعکس. مقدار مدرن display: flow-root یک BFC تمیز بدون عوارض جانبی (برخلاف overflow: hidden) ایجاد می‌کند. دو مشکل اصلی که BFC حل می‌کند عبارت‌اند از: ۱. دربرگرفتن کامل عناصر شناور (Floats) بدون نیاز به clearfix، و ۲. جلوگیری از فروپاشی حاشیه عمودی (Margin Collapse) میان والد و فرزند یا عناصر مجاور.",
+"ai_rubric": "ارزیابی تسلط بر مکانیزم داخلی موتور چیدمان CSS، مفهوم BFC و کاربرد display: flow-root."
+},
+{
+"id": "hc_adv_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "نحوه بارگذاری اسکریپت‌ها در HTML (defer در برابر async)",
+"question": "تفاوت رفتار مرورگر هنگام مواجهه با <script src=\"...\"></script> معمولی، <script async> و <script defer> را از نظر «توقف پارس کردن HTML» و «ترتیب اجرای چندین اسکریپت» مقایسه کنید.",
+"code": null,
+"options": null,
+"correct_answer": "در تگ script معمولی، پارس کردن HTML متوقف می‌شود تا فایل دانلود و اجرا شود. در async دانلود به صورت موازی با پارس HTML انجام می‌شود اما به محض اتمام دانلود، پارس HTML متوقف و اسکریپت فوراً بدون تضمین ترتیب اجرا می‌گردد. در defer نیز دانلود موازی است اما اجرای اسکریپت‌ها تا پایان کامل پارس HTML (پیش از رویداد DOMContentLoaded) به تعویق می‌افتد و ترتیب قرارگیری آن‌ها در سند دقیقاً حفظ می‌شود.",
+"ai_rubric": "سنجش درک دقیق چرخه HTML Parsing و بهینه‌سازی بارگذاری اسکریپت‌ها."
+}
+],
+"expert": [
+{
+"id": "hc_exp_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "رندر تنبل بخش‌های صفحه با content-visibility",
+"question": "در یک صفحه طولانی با هزاران کارت محتوا، استفاده همزمان از content-visibility: auto; و contain-intrinsic-size: auto 350px; چه مزیت عملکردی ایجاد می‌کند؟",
+"code": null,
+"options": [
+"مرورگر مراحل Layout و Paint عناصر خارج از دید کاربر (Off-screen) را به طور کامل رد می‌کند تا بارگذاری اولیه فوق‌العاده سریع شود و contain-intrinsic-size ارتفاع تقریبی آن‌ها را برای جلوگیری از پرش نوار اسکرول حفظ می‌نماید.",
+"تصاویر داخل کارت‌ها را به فرمت WebP تبدیل می‌کند.",
+"عناصر خارج از صفحه را از درخت DOM حذف کرده و از جستجوی Ctrl+F خارج می‌کند.",
+"باعث می‌شود فایل CSS به صورت خودکار فشرده (Minify) شود."
+],
+"correct_answer": "مرورگر مراحل Layout و Paint عناصر خارج از دید کاربر (Off-screen) را به طور کامل رد می‌کند تا بارگذاری اولیه فوق‌العاده سریع شود و contain-intrinsic-size ارتفاع تقریبی آن‌ها را برای جلوگیری از پرش نوار اسکرول حفظ می‌نماید.",
+"ai_rubric": "سنجش تسلط بر بهینه‌سازی رندر صفحات سنگین با CSS Containment Level 2."
+},
+{
+"id": "hc_exp_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "ایزولاسیون محاسبات مرورگر با ویژگی contain",
+"question": "اعمال contain: layout paint; روی یک ویجت پویا در داشبورد چه تضمینی به موتور رندر مرورگر می‌دهد؟",
+"code": null,
+"options": [
+"تضمین می‌کند تغییرات چیدمان داخلی این ویجت هیچ اثری بر موقعیت سایر عناصر کل صفحه ندارد و نقاشی آن از مرز جعبه‌اش بیرون نمی‌زند؛ بنابراین مرورگر هنگام تغییر ویجت، کل صفحه را Reflow نمی‌کند.",
+"مانع از تغییر استایل ویجت از طریق جاوااسکریپت می‌شود.",
+"ویجت را در یک iframe مجزا بارگذاری می‌کند.",
+"انیمیشن‌های CSS را درون ویجت غیرفعال می‌سازد."
+],
+"correct_answer": "تضمین می‌کند تغییرات چیدمان داخلی این ویجت هیچ اثری بر موقعیت سایر عناصر کل صفحه ندارد و نقاشی آن از مرز جعبه‌اش بیرون نمی‌زند؛ بنابراین مرورگر هنگام تغییر ویجت، کل صفحه را Reflow نمی‌کند.",
+"ai_rubric": "بررسی درک دقیق CSS Containment برای مهار دامنه Reflow و Repaint در صفحات پیچیده."
+},
+{
+"id": "hc_exp_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "ثبت متغیرهای تایپ‌دار با CSS Houdini @property",
+"question": "چرا در CSS عادی نمی‌توان مستقیماً روی یک linear-gradient حاوی متغیر معمولی --angle: 0deg; انیمیشن نرم (transition) اجرا کرد و قانون @property چگونه این محدودیت را حل می‌کند؟",
+"code": "@property --angle {\n  syntax: "";\n  inherits: false;\n  initial-value: 0deg;\n}",
+"options": [
+"زیرا گرادیانت‌ها در مرورگر قابل تغییر رنگ نیستند.",
+"زیرا مرورگر متغیرهای عادی CSS را صرفاً رشته متنی می‌بیند و نمی‌تواند بین مقادیر آن‌ها درون‌یابی (Interpolate) کند؛ اما @property نوع دقیق (<angle>) را به مرورگر معرفی کرده و انیمیشن نرم آن را ممکن می‌سازد.",
+"زیرا @property انیمیشن را به کد جاوااسکریپت تبدیل می‌کند.",
+"زیرا بدون @property متغیرهای CSS اصلاً داخل linear-gradient کار نمی‌کنند."
+],
+"correct_answer": "زیرا مرورگر متغیرهای عادی CSS را صرفاً رشته متنی می‌بیند و نمی‌تواند بین مقادیر آن‌ها درون‌یابی (Interpolate) کند؛ اما @property نوع دقیق (<angle>) را به مرورگر معرفی کرده و انیمیشن نرم آن را ممکن می‌سازد.",
+"ai_rubric": "سنجش آشنایی با CSS Properties and Values API (Houdini @property) و مکانیزم Interpolation."
+},
+{
+"id": "hc_exp_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "مهار پرش چیدمان (Cumulative Layout Shift - CLS)",
+"question": "کدام ترکیب تکنیکی در HTML و CSS به بهترین شکل از بروز پرش ناگهانی چیدمان (CLS بالا) هنگام بارگذاری تصاویر واکنش‌گرا و وب‌فونت‌ها جلوگیری می‌کند؟",
+"code": null,
+"options": [
+"حذف ویژگی‌های width و height از تگ <img> و قرار دادن width: auto;.",
+"درج ویژگی‌های ذاتی width و height در HTML (تا مرورگر نسبت ابعاد aspect-ratio را پیش از دانلود تصویر رزرو کند) همراه با height: auto; در CSS، و تنظیم font-display: optional یا معیارهای جایگزین فونت (size-adjust).",
+"قرار دادن تمام تصاویر درون تگ <table> بدون تعیین ابعاد.",
+"استفاده از loading=\"lazy\" روی تصویر اصلی بخش Hero در بالای صفحه."
+],
+"correct_answer": "درج ویژگی‌های ذاتی width و height در HTML (تا مرورگر نسبت ابعاد aspect-ratio را پیش از دانلود تصویر رزرو کند) همراه با height: auto; در CSS، و تنظیم font-display: optional یا معیارهای جایگزین فونت (size-adjust).",
+"ai_rubric": "ارزیابی تسلط بر معیارهای Core Web Vitals و پیشگیری مهندسی از CLS."
+},
+{
+"id": "hc_exp_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "بهینه‌سازی LCP با Resource Hints و fetchpriority",
+"question": "برای کاهش زمان نمایش بزرگ‌ترین عنصر محتوایی صفحه (LCP Image) که از طریق پس‌زمینه CSS یا مسیر دیرکشف بارگذاری می‌شود، کدام اقدام در HTML بیشترین تاثیر را دارد؟",
+"code": null,
+"options": [
+"افزودن loading=\"lazy\" به تصویر LCP تا مرورگر اولویت آن را پایین بیاورد.",
+"استفاده از <link rel=\"preload\" as=\"image\" href=\"hero.webp\" fetchpriority=\"high\"> در <head> (و rel=\"preconnect\" در صورت قرارگیری روی CDN مجزا) تا مرورگر بلافاصله دانلود آن را با بالاترین اولویت آغاز کند.",
+"تبدیل تصویر به فایل GIF و قرار دادن آن در انتهای <footer>.",
+"استفاده از <link rel=\"prefetch\"> که برای منابع صفحات بعدی طراحی شده است."
+],
+"correct_answer": "استفاده از <link rel=\"preload\" as=\"image\" href=\"hero.webp\" fetchpriority=\"high\"> در <head> (و rel=\"preconnect\" در صورت قرارگیری روی CDN مجزا) تا مرورگر بلافاصله دانلود آن را با بالاترین اولویت آغاز کند.",
+"ai_rubric": "سنجش تسلط بر اولویت‌بندی شبکه مرورگر، Resource Hints و بهینه‌سازی LCP."
+},
+{
+"id": "hc_exp_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "کپسوله‌سازی CSS در Shadow DOM و Web Components",
+"question": "در یک Web Component که از Shadow DOM استفاده می‌کند، چگونه می‌توان به صفحه‌ای که از این کامپوننت استفاده می‌کند اجازه داد به صورت کنترل‌شده و ایمن بخشی داخلی از کامپوننت را استایل‌دهی کند؟",
+"code": null,
+"options": [
+"انتخاب‌گرهای عادی مثل .my-component button به صورت خودکار از مرز Shadow DOM عبور می‌کنند.",
+"توسعه‌دهنده کامپوننت می‌تواند روی المان داخلی ویژگی part=\"submit-btn\" بگذارد (تا بیرون با my-comp::part(submit-btn) استایل دهد) یا از CSS Custom Properties (--btn-bg) که از مرز Shadow DOM ارث‌بری می‌شوند استفاده کند.",
+"استفاده از !important در CSS بیرونی کپسوله‌سازی Shadow DOM را می‌شکند.",
+"هیچ راهی برای تغییر رنگ یا استایل درون Shadow DOM از بیرون وجود ندارد."
+],
+"correct_answer": "توسعه‌دهنده کامپوننت می‌تواند روی المان داخلی ویژگی part=\"submit-btn\" بگذارد (تا بیرون با my-comp::part(submit-btn) استایل دهد) یا از CSS Custom Properties (--btn-bg) که از مرز Shadow DOM ارث‌بری می‌شوند استفاده کند.",
+"ai_rubric": "بررسی شناخت عمیق مکانیزم‌های Shadow Parts (::part) و نفوذ ارثی Custom Properties در Shadow DOM."
+},
+{
+"id": "hc_exp_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "محصور شدن z-index درون زمینه پشته‌سازی جدید (Stacking Context)",
+"question": "در کد زیر، منوی کشویی .dropdown دارای z-index: 9999 است، اما همچنان زیر هدر .site-header با z-index: 10 قرار می‌گیرد و بریده می‌شود! علت دقیق در چیست؟",
+"code": ".site-header { position: relative; z-index: 10; }\n.toolbar { position: relative; isolation: isolate; z-index: 1; }\n.dropdown { position: absolute; z-index: 9999; }",
+"options": [
+"مقدار z-index: 9999 بیشتر از حداکثر عدد ۱۰۰۰ مجاز در مرورگرهاست.",
+"عنصر والد .toolbar با داشتن isolation: isolate و z-index: 1 یک Stacking Context جدید در سطح ۱ ساخته است؛ مقدار z-index: 9999 در .dropdown فقط نسبت به هم‌ترازهای درون .toolbar سنجیده می‌شود و هرگز نمی‌تواند از سطح z-index: 10 هدر بالاتر برود.",
+"ویژگی isolation: isolate باعث مخفی شدن عناصر position: absolute می‌شود.",
+"چون .site-header بالاتر از .dropdown در کد CSS نوشته شده، همیشه روی آن قرار می‌گیرد."
+],
+"correct_answer": "عنصر والد .toolbar با داشتن isolation: isolate و z-index: 1 یک Stacking Context جدید در سطح ۱ ساخته است؛ مقدار z-index: 9999 در .dropdown فقط نسبت به هم‌ترازهای درون .toolbar سنجیده می‌شود و هرگز نمی‌تواند از سطح z-index: 10 هدر بالاتر برود.",
+"ai_rubric": "تشخیص دقیق ساختار درختی Stacking Context و اثر ویژگی‌هایی مانند isolation: isolate بر z-index."
+},
+{
+"id": "hc_exp_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "انفجار لایه‌های گرافیکی (Layer Explosion) با will-change",
+"question": "توسعه‌دهنده‌ای برای «افزایش سرعت تمام انیمیشن‌های سایت» قانون زیر را در فایل CSS سراسری قرار داده است، اما صفحه در موبایل دچار افت شدید فریم و کرش حافظه می‌شود! علت چیست؟",
+"code": " {\n  will-change: transform, opacity;\n}",
+"options": [
+"ویژگی will-change فقط می‌تواند یک مقدار بگیرد و دو مقدار خطای نحوی دارد.",
+"اعمال سراسری will-change به مرورگر دستور می‌دهد برای تک‌تک عناصر DOM یک لایه بافت گرافیکی (Compositor Layer) جداگانه روی حافظه GPU بسازد که منجر به مصرف انفجاری VRAM (Layer Explosion) و افت شدید عملکرد می‌شود؛ باید فقط به صورت موقت و روی عنصر دقیق در حال انیمیشن اعمال شود.",
+"انتخاب‌گر * روی عناصر دارای انیمیشن اعمال نمی‌شود.",
+"ویژگی will-change باعث غیرفعال شدن شتاب‌دهی سخت‌افزاری GPU می‌شود."
+],
+"correct_answer": "اعمال سراسری will-change به مرورگر دستور می‌دهد برای تک‌تک عناصر DOM یک لایه بافت گرافیکی (Compositor Layer) جداگانه روی حافظه GPU بسازد که منجر به مصرف انفجاری VRAM (Layer Explosion) و افت شدید عملکرد می‌شود؛ باید فقط به صورت موقت و روی عنصر دقیق در حال انیمیشن اعمال شود.",
+"ai_rubric": "تشخیص ضدالگوی بسیار خطرناک سوءاستفاده از will-change و مدیریت حافظه لایه‌های Compositor."
+},
+{
+"id": "hc_exp_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "مراحل پایپ‌لاین رندر مرورگر و Layout Thrashing",
+"question": "چهار مرحله اصلی پایپ‌لاین رندر مرورگر (از Style تا Composite) را نام ببرید و توضیح دهید چرا انیمیت کردن transform و opacity روی Compositor Thread اجرا می‌شود در حالی که تغییر مداوم height یا top باعث Reflow سنگین می‌گردد؟",
+"code": null,
+"options": null,
+"correct_answer": "چهار مرحله اصلی عبارت‌اند از: ۱. Style (محاسبه استایل نهایی)، ۲. Layout/Reflow (محاسبه هندسه و موقعیت عناصر)، ۳. Paint (نقاشی پیکسل‌ها و لایه‌ها) و ۴. Composite (ترکیب لایه‌ها روی صفحه). تغییر height یا top هندسه صفحه را عوض کرده و کل مراحل Layout، Paint و Composite را روی ترد اصلی (Main Thread) مجدداً اجرا می‌کند؛ اما transform و opacity هندسه سایر عناصر را تغییر نمی‌دهند، بنابراین از Layout و Paint عبور کرده و مستقیماً روی Compositor Thread توسط GPU پردازش می‌شوند.",
+"ai_rubric": "ارزیابی درک معماری داخلی موتور رندر مرورگر (Blink/Gecko/WebKit) و بهینه‌سازی نرخ فریم ۶۰/۱۲۰Hz."
+},
+{
+"id": "hc_exp_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "هم‌ترازی گریدهای تودرتو با CSS Subgrid",
+"question": "ویژگی مدرن grid-template-rows: subgrid; در CSS Grid چه مشکل قدیمی را در چیدمان ردیفی از کارت‌ها (دارای تیتر، متن با طول متفاوت و فوتر) حل می‌کند و چرا استفاده از display: contents; همیشه جایگزین مناسبی برای آن نیست؟",
+"code": null,
+"options": null,
+"correct_answer": "وقتی کارت‌ها در یک گرید بیرونی قرار دارند، با تنظیم grid-row: span 3 و grid-template-rows: subgrid روی هر کارت، ردیف‌های داخلی تمام کارت‌ها مستقیماً از خطوط (Tracks) گرید والد تبعیت می‌کنند؛ در نتیجه تیترها، متن‌ها و دکمه‌های فوتر تمام کارت‌های یک ردیف با وجود طول متن متفاوت کاملاً هم‌تراز می‌شوند. در مقابل، display: contents خود جعبه کارت را از چیدمان حذف می‌کند (بنابراین پس‌زمینه، کادر، padding و سایه کارت از بین می‌رود)، در حالی که subgrid جعبه کارت را کاملاً حفظ می‌کند.",
+"ai_rubric": "سنجش تسلط ارشد بر CSS Grid Level 2 (Subgrid) و درک تفاوت ساختاری آن با display: contents."
+}
+]
+}
+}

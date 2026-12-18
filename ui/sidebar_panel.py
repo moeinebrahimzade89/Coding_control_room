@@ -5,23 +5,18 @@
 ۲. مرتب‌سازی سه‌گانه (زمان، رنگ، زبان) با استفاده از آیکون‌های پویا.
 ۳. مدیریت منوی راست‌کلیک و کلیک روی سه‌نقطه (تغییر نام، تغییر رنگ از پیش‌فرض‌ها و حذف چت).
 ۴. ارسال سیگنال به main.py برای انتخاب چت یا درخواست چت جدید.
+۵. پشتیبانی از حذف آنی آیتم چت‌های خالی و رهاشده (remove_chat_item) بدون بازسازی کل لیست.
 """
 
-import os
 from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QListWidget, QListWidgetItem, QMenu, QInputDialog, QLineEdit
+    QListWidget, QListWidgetItem, QInputDialog, QLineEdit
 )
-
-# تنظیم مسیر ریشه پروژه برای دسترسی به سایر پوشه‌ها
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 
 # ایمپورت‌ها بر اساس معماری جدید
 from data import storage
-from ui.widgets import RIGHT, ChatItemDelegate, ChatItemWidget, PROJECT_COLORS, create_color_icon, get_theme_icon
+from ui.widgets import RIGHT, ChatItemDelegate, ChatItemWidget, get_theme_icon
 
 
 class SidebarWidget(QWidget):
@@ -43,15 +38,16 @@ class SidebarWidget(QWidget):
         self._build_ui()
         self.refresh_list()
         
-        # بارگذاری اولیه رنگ آیکون‌ها بر اساس تم ذخیره شده
-        current_theme, _ = storage.get_theme_settings()
-        self.update_icons(current_theme)
+        # بارگذاری اولیه رنگ آیکون‌ها بر اساس تم نهایی محاسبه‌شده
+        effective_theme, _ = storage.get_effective_theme_settings()
+        self.update_icons(effective_theme)
 
     def update_icons(self, theme_mode: str):
         """رنگ آیکون‌های مرتب‌سازی سایدبار را بر اساس تم پویا به‌روز می‌کند."""
-        self.btn_sort_lang.setIcon(get_theme_icon("Code.svg", theme_mode))
-        self.btn_sort_color.setIcon(get_theme_icon("Color.svg", theme_mode))
-        self.btn_sort_time.setIcon(get_theme_icon("Clock.svg", theme_mode))
+        resolved_mode = storage.resolve_theme(theme_mode)
+        self.btn_sort_lang.setIcon(get_theme_icon("Code.svg", resolved_mode))
+        self.btn_sort_color.setIcon(get_theme_icon("Color.svg", resolved_mode))
+        self.btn_sort_time.setIcon(get_theme_icon("Clock.svg", resolved_mode))
 
     def _make_label(self, text: str, object_name: str) -> QLabel:
         label = QLabel(text)
@@ -183,41 +179,40 @@ class SidebarWidget(QWidget):
         return item
 
     def _on_item_clicked(self, item: QListWidgetItem):
+        """
+        واکشی آخرین وضعیت چت از دیتابیس هنگام کلیک روی آیتم.
+        این کار تضمین می‌کند پیام‌ها و مستنداتی که در پس‌زمینه (Multi-Session) ذخیره شده‌اند
+        همیشه به درستی نمایش داده شوند و حافظه داخلی نیز همگام بماند.
+        """
         chat_id = item.data(Qt.UserRole)
-        chat = next((c for c in self.chats if c["id"] == chat_id), None)
-        if chat:
-            self.chat_selected.emit(chat)
+        fresh_chat = storage.get_chat_by_id(chat_id)
+        
+        if fresh_chat:
+            # به‌روزرسانی نسخه موجود در حافظه داخلی سایدبار
+            for i, c in enumerate(self.chats):
+                if c["id"] == chat_id:
+                    self.chats[i] = fresh_chat
+                    break
+            self.chat_selected.emit(fresh_chat)
+        else:
+            # پشتیبان در صورت عدم دسترسی موقت
+            chat = next((c for c in self.chats if c["id"] == chat_id), None)
+            if chat:
+                self.chat_selected.emit(chat)
 
     def _on_context_menu(self, pos):
+        """استفاده مستقیم از منویِ ساخته شده در ChatItemWidget جهت حذف کدهای تکراری."""
         item = self.history_list.itemAt(pos)
         if item is None:
             return
 
-        chat_id = item.data(Qt.UserRole)
-
-        menu = QMenu(self)
-        menu.setLayoutDirection(Qt.RightToLeft)
-
-        rename_action = menu.addAction("تغییر عنوان")
-        
-        # ساخت زیرمنو برای رنگ‌ها در راست‌کلیک
-        color_menu = menu.addMenu("تغییر موضوع و رنگ")
-        color_menu.setLayoutDirection(Qt.RightToLeft)
-        for name, hex_code in PROJECT_COLORS.items():
-            act = color_menu.addAction(create_color_icon(hex_code), name)
-            act.triggered.connect(lambda checked=False, c_id=chat_id, h=hex_code: self.change_chat_color(c_id, h))
-
-        delete_action = menu.addAction("حذف گفتگو")
-
-        action = menu.exec(self.history_list.mapToGlobal(pos))
-
-        if action == rename_action:
-            self.rename_chat(chat_id)
-        elif action == delete_action:
-            self.delete_chat(chat_id)
+        widget = self.history_list.itemWidget(item)
+        if widget and hasattr(widget, "menu"):
+            widget.menu.exec(self.history_list.mapToGlobal(pos))
 
     def rename_chat(self, chat_id: str):
-        chat = next((c for c in self.chats if c["id"] == chat_id), None)
+        fresh_chat = storage.get_chat_by_id(chat_id)
+        chat = fresh_chat if fresh_chat else next((c for c in self.chats if c["id"] == chat_id), None)
         if not chat:
             return
 
@@ -235,7 +230,12 @@ class SidebarWidget(QWidget):
             new_title = dialog.textValue().strip()
             if new_title:
                 chat["title"] = new_title
-                storage.update_chat(chat) 
+                storage.update_chat(chat)
+                
+                for i, c in enumerate(self.chats):
+                    if c["id"] == chat_id:
+                        self.chats[i]["title"] = new_title
+                        break
                 
                 item = self._find_list_item(chat_id)
                 if item:
@@ -245,26 +245,48 @@ class SidebarWidget(QWidget):
 
     def change_chat_color(self, chat_id: str, new_color_hex: str):
         """ذخیره و اعمال رنگ انتخاب‌شده از زیرمنو"""
-        chat = next((c for c in self.chats if c["id"] == chat_id), None)
+        fresh_chat = storage.get_chat_by_id(chat_id)
+        chat = fresh_chat if fresh_chat else next((c for c in self.chats if c["id"] == chat_id), None)
         if not chat:
             return
 
         chat["color"] = new_color_hex
         storage.update_chat(chat)
         
+        for i, c in enumerate(self.chats):
+            if c["id"] == chat_id:
+                self.chats[i]["color"] = new_color_hex
+                break
+        
         item = self._find_list_item(chat_id)
         if item:
             item.setData(Qt.UserRole + 1, new_color_hex)
 
+    def remove_chat_item(self, chat_id: str):
+        """
+        حذف بصری و آنی یک آیتم از لیست سایدبار و حافظه داخلی (مخصوص گفتگوهای خالی و رهاشده).
+        با استفاده از takeItem و deleteLater فقط ویجت متناظر حذف می‌شود تا کل لیست بازسازی نشود
+        و وضعیت انتخاب سایر آیتم‌ها دست‌نخورده باقی بماند.
+        """
+        if not chat_id:
+            return
+
+        # ۱. حذف از حافظه داخلی سایدبار
+        self.chats = [c for c in self.chats if c.get("id") != chat_id]
+
+        # ۲. پیمایش آیتم‌های QListWidget و حذف ایمن ویجت متناظر
+        for i in range(self.history_list.count()):
+            item = self.history_list.item(i)
+            if item and item.data(Qt.UserRole) == chat_id:
+                widget = self.history_list.itemWidget(item)
+                self.history_list.takeItem(i)
+                if widget is not None:
+                    widget.deleteLater()
+                break
+
     def delete_chat(self, chat_id: str):
         storage.delete_chat(chat_id)
-        self.chats = [c for c in self.chats if c["id"] != chat_id]
-        
-        item = self._find_list_item(chat_id)
-        if item:
-            row = self.history_list.row(item)
-            self.history_list.takeItem(row)
-            
+        self.remove_chat_item(chat_id)
         self.chat_deleted.emit(chat_id)
 
     def _find_list_item(self, chat_id: str):
@@ -275,6 +297,12 @@ class SidebarWidget(QWidget):
         return None
 
     def add_new_chat(self, chat_dict: dict):
+        # جلوگیری از افزودن تکراری اگر قبلاً در لیست بوده است
+        chat_id = chat_dict.get("id")
+        if chat_id and self._find_list_item(chat_id) is not None:
+            self.select_chat(chat_id)
+            return
+
         self.chats.append(chat_dict)
         item = self._create_list_item(chat_dict, insert_at_top=True)
         self.history_list.setCurrentItem(item)
@@ -303,3 +331,7 @@ class SidebarWidget(QWidget):
 
     def deselect_all(self):
         self.history_list.clearSelection()
+
+
+# نام معادل برای سازگاری کامل با مستندات فنی (SidebarPanel / SidebarWidget)
+SidebarPanel = SidebarWidget

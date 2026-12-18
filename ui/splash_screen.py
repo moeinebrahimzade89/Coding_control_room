@@ -8,10 +8,9 @@
 """
 
 import os
-import datetime
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap, QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QApplication, QGraphicsDropShadowEffect
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QGraphicsDropShadowEffect
 
 from data import storage
 
@@ -94,29 +93,16 @@ class SplashScreen(QWidget):
 
     def _get_fast_theme_color(self) -> str:
         """
-        محاسبه فوق‌سریع رنگ پس‌زمینه بر اساس تنظیمات ذخیره شده.
+        محاسبه فوق‌سریع رنگ پس‌زمینه بر اساس تنظیمات ذخیره شده از طریق تابع متمرکز storage.
         این کار بدون درگیر کردن و لود کردن ماژول‌های سنگین و CSSها انجام می‌شود
         تا اسپلش اسکرین در میلی‌ثانیه اول باز شود.
         """
         try:
-            raw_mode, _ = storage.get_theme_settings()
+            effective_theme, _ = storage.get_effective_theme_settings()
+            if effective_theme == "light":
+                return "#f5f5f5"
         except Exception:
-            raw_mode = "dark"
-        
-        if raw_mode == "light":
-            return "#f5f5f5"
-        elif raw_mode == "adaptive":
-            hour = datetime.datetime.now().hour
-            return "#f5f5f5" if 6 <= hour < 18 else "#1e1e1e"
-        elif raw_mode == "system":
-            # برای حالت سیستم، به سرعت از استایل سیستمی کیوت می‌خوانیم
-            try:
-                app = QApplication.instance()
-                if app:
-                    scheme = app.styleHints().colorScheme()
-                    return "#1e1e1e" if scheme == Qt.ColorScheme.Dark else "#f5f5f5"
-            except Exception:
-                pass
+            pass
         
         # پیش‌فرض همیشه تم تاریک است
         return "#1e1e1e"

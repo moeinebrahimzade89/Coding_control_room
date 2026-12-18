@@ -1,0 +1,816 @@
+{
+"category": "java",
+"title_fa": "زبان برنامه‌نویسی Java",
+"levels": {
+"novice": [
+{
+"id": "java_nov_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "قانون نام‌گذاری فایل منبع و کلاس public در جاوا",
+"question": "در زبان جاوا، اگر در یک فایل منبع کلاسی با تعریف public class StudentManager نوشته شود، نام فایل ذخیره شده حتماً باید چه باشد؟",
+"code": null,
+"options": [
+"می‌توان هر نام دلخواهی با پسوند .java برای فایل انتخاب کرد.",
+"نام فایل باید دقیقاً StudentManager.java (حساس به حروف بزرگ و کوچک) باشد.",
+"نام فایل باید با حروف کوچک به شکل studentmanager.java ذخیره شود.",
+"نام فایل باید Main.java باشد تا کامپایلر javac آن را بشناسد."
+],
+"correct_answer": "نام فایل باید دقیقاً StudentManager.java (حساس به حروف بزرگ و کوچک) باشد.",
+"ai_rubric": "سنجش شناخت قانون اجباری تطابق نام کلاس public با نام فایل .java در کامپایلر جاوا."
+},
+{
+"id": "java_nov_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "پسوند ثوابت عددی (float و long) در جاوا",
+"question": "چرا نوشتن خط float rate = 3.14; در جاوا منجر به خطای کامپایل می‌شود و روش صحیح نوشتن آن چیست؟",
+"code": null,
+"options": [
+"در جاوا تمام اعداد اعشاری ثابت به صورت پیش‌فرض از نوع double هستند؛ برای ذخیره در float باید پسوند f نوشت: float rate = 3.14f;.",
+"نوع float در جاوا منسوخ شده و فقط می‌توان از decimal استفاده کرد.",
+"در جاوا به جای نقطه اعشار باید از کاما (3,14) استفاده شود.",
+"متغیرهای float فقط اعداد منفی را می‌پذیرند."
+],
+"correct_answer": "در جاوا تمام اعداد اعشاری ثابت به صورت پیش‌فرض از نوع double هستند؛ برای ذخیره در float باید پسوند f نوشت: float rate = 3.14f;.",
+"ai_rubric": "بررسی درک نوع پیش‌فرض ثوابت اعشاری (double) و اعداد صحیح بزرگ (L) در زبان جاوا."
+},
+{
+"id": "java_nov_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "مقداردهی پیش‌فرض متغیرهای محلی در برابر فیلدهای کلاس",
+"question": "در زبان جاوا، اگر یک متغیر محلی (Local Variable) داخل متد main به صورت int count; تعریف شود و بدون مقداردهی خوانده شود، چه اتفاقی می‌افتد؟",
+"code": null,
+"options": [
+"کامپایلر به صورت خودکار مقدار 0 درون آن قرار می‌دهد.",
+"مقدار تصادفی (Garbage) از حافظه رم چاپ می‌شود.",
+"کامپایلر خطا می‌دهد؛ زیرا متغیرهای محلی در جاوا برخلاف فیلدهای کلاس مقدار پیش‌فرض ندارند و پیش از خواندن باید صریحاً مقداردهی شوند.",
+"مقدار null درون آن قرار می‌گیرد."
+],
+"correct_answer": "کامپایلر خطا می‌دهد؛ زیرا متغیرهای محلی در جاوا برخلاف فیلدهای کلاس مقدار پیش‌فرض ندارند و پیش از خواندن باید صریحاً مقداردهی شوند.",
+"ai_rubric": "سنجش درک قانون Definite Assignment برای متغیرهای محلی در کامپایلر جاوا."
+},
+{
+"id": "java_nov_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "تفاوت print، println و printf در System.out",
+"question": "کدام دستور در جاوا عدد اعشاری double price = 19.567; را دقیقاً با دو رقم اعشار (19.57) چاپ کرده و به خط بعد می‌رود؟",
+"code": null,
+"options": [
+"System.out.println("%.2f", price);",
+"System.out.printf("%.2f%n", price);",
+"System.out.print(price, 2);",
+"System.out.format("%d\n", price);"
+],
+"correct_answer": "System.out.printf("%.2f%n", price);",
+"ai_rubric": "ارزیابی تسلط پایه بر فرمت‌دهی خروجی با System.out.printf و جداکننده خط مستقل از سیستم‌عامل %n."
+},
+{
+"id": "java_nov_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ارزیابی اتصال کوتاه (Short-Circuit) در عملگرهای منطقی جاوا",
+"question": "در شرط if (b != 0 && 10 / b > 2)، اگر b = 0 باشد چرا خطای تقسیم بر صفر (ArithmeticException) رخ نمی‌دهد و تفاوت && با & چیست؟",
+"code": null,
+"options": [
+"جاوا به صورت خودکار نتیجه تقسیم بر صفر اعداد صحیح را 0 برمی‌گرداند.",
+"عملگر && دارای ویژگی Short-Circuit است و با نادرست بودن سمت چپ (b != 0)، سمت راست را اصلاً ارزیابی نمی‌کند؛ اما & همیشه هر دو طرف را ارزیابی کرده و خطا می‌دهد.",
+"عملگر & فقط برای مقایسه رشته‌ها به کار می‌رود.",
+"هر دو عملگر && و & از ارزیابی سمت راست جلوگیری می‌کنند."
+],
+"correct_answer": "عملگر && دارای ویژگی Short-Circuit است و با نادرست بودن سمت چپ (b != 0)، سمت راست را اصلاً ارزیابی نمی‌کند؛ اما & همیشه هر دو طرف را ارزیابی کرده و خطا می‌دهد.",
+"ai_rubric": "سنجش درک رفتار اتصال کوتاه عملگرهای && و || در جلوگیری از خطاهای زمان اجرا در جاوا."
+},
+{
+"id": "java_nov_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ماهیت عددی نوع char و ارتقای عددی در جاوا",
+"question": "در جاوا نوع char یک عدد ۱۶ بیتی بدون علامت (UTF-16) است. اگر char ch = 'A'; (با کد ۶۵) باشد، خروجی System.out.println(ch + 1); کدام است؟",
+"code": null,
+"options": [
+"کاراکتر B چاپ می‌شود.",
+"رشته A1 چاپ می‌شود.",
+"عدد 66 چاپ می‌شود؛ زیرا هنگام جمع char با int، عمل ارتقای نوع عددی (Numeric Promotion) انجام شده و نتیجه از نوع int خواهد بود.",
+"خطای کامپایل رخ می‌دهد؛ زیرا نمی‌توان char را با int جمع کرد."
+],
+"correct_answer": "عدد 66 چاپ می‌شود؛ زیرا هنگام جمع char با int، عمل ارتقای نوع عددی (Numeric Promotion) انجام شده و نتیجه از نوع int خواهد بود.",
+"ai_rubric": "بررسی درک Numeric Promotion و ماهیت عددی کاراکترها در سیستم تایپ جاوا."
+},
+{
+"id": "java_nov_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "خطای Definite Assignment در شاخه‌های شرطی",
+"question": "چرا قطعه کد زیر توسط کامپایلر جاوا رد می‌شود و خطای کامپایل می‌دهد؟",
+"code": "boolean isMember = true;\nint discount;\nif (isMember) {\n    discount = 20;\n}\nSystem.out.println(discount);",
+"options": [
+"متغیر boolean در جاوا باید با حرف بزرگ True مقداردهی شود.",
+"کامپایلر در تحلیل ایستا فرض می‌کند ممکن است شرط if برقرار نباشد و شاخه else برای مقداردهی discount وجود ندارد؛ بنابراین خطای variable discount might not have been initialized می‌دهد.",
+"در جاوا نمی‌توان یک متغیر int را درون بلوک if مقداردهی کرد.",
+"نام متغیر discount یک کلمه کلیدی رزروشده در جاواست."
+],
+"correct_answer": "کامپایلر در تحلیل ایستا فرض می‌کند ممکن است شرط if برقرار نباشد و شاخه else برای مقداردهی discount وجود ندارد؛ بنابراین خطای variable discount might not have been initialized می‌دهد.",
+"ai_rubric": "تشخیص سخت‌گیری کامپایلر جاوا در تضمین مقداردهی متغیر محلی در تمام مسیرهای اجرا."
+},
+{
+"id": "java_nov_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "خطای دقت ممیز شناور در double و نقش BigDecimal",
+"question": "برنامه‌نویسی برای محاسبه دقیق مالی کد زیر را نوشته است، اما در خروجی false چاپ می‌شود! علت چیست و کلاس استاندارد جاوا برای محاسبات دقیق پولی کدام است؟",
+"code": "double total = 0.1 + 0.2;\nSystem.out.println(total == 0.3);",
+"options": [
+"نوع double در جاوا طبق استاندارد دودویی IEEE 754 نمی‌تواند اعدادی مثل 0.1 و 0.2 را دقیق نمایش دهد (0.30000000000000004)؛ برای محاسبات مالی باید از BigDecimal با سازنده رشته‌ای (new BigDecimal(\"0.1\")) استفاده کرد.",
+"عملگر == در جاوا روی اعداد اعشاری همیشه false برمی‌گرداند.",
+"باید به جای double از float استفاده شود تا خطای اعشار از بین برود.",
+"در جاوا جمع دو عدد اعشاری همیشه به نزدیک‌ترین عدد صحیح گرد می‌شود."
+],
+"correct_answer": "نوع double در جاوا طبق استاندارد دودویی IEEE 754 نمی‌تواند اعدادی مثل 0.1 و 0.2 را دقیق نمایش دهد (0.30000000000000004)؛ برای محاسبات مالی باید از BigDecimal با سازنده رشته‌ای (new BigDecimal(\"0.1\")) استفاده کرد.",
+"ai_rubric": "سنجش آگاهی از خطای ممیز شناور در double و انتخاب صحیح BigDecimal(String) در جاوا."
+},
+{
+"id": "java_nov_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تعریف ثوابت در جاوا (public static final)",
+"question": "تفاوت تعریف یک متغیر final محلی در داخل متد با یک ثابت سطح کلاس (public static final) در جاوا چیست و قرارداد استاندارد نام‌گذاری ثوابت در جاوا چگونه است؟",
+"code": null,
+"options": null,
+"correct_answer": "متغیر final محلی فقط در محدوده همان متد وجود دارد و پس از یک بار مقداردهی قابل تغییر نیست، اما ثابت public static final متعلق به خود کلاس است (تنها یک نسخه مشترک در حافظه دارد)، از همه جا قابل دسترسی است و قرارداد نام‌گذاری استاندارد آن حروف بزرگ همراه با زیرخط (UPPER_SNAKE_CASE مانند MAX_USERS) است.",
+"ai_rubric": "ارزیابی شناخت قراردادهای استاندارد کدنویسی جاوا و نقش ترکیب static final."
+},
+{
+"id": "java_nov_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "کنترل حلقه‌های تودرتو با برچسب (Labeled break و continue)",
+"question": "تفاوت عملکرد break و continue در حلقه‌های جاوا چیست و چگونه می‌توان در دو حلقه for تودرتو، با یک دستور از هر دو حلقه به طور همزمان خارج شد؟",
+"code": null,
+"options": null,
+"correct_answer": "دستور break اجرای حلقه جاری را کاملاً متوقف و از آن خارج می‌شود، اما continue باقی‌مانده کدهای دور فعلی را نادیده گرفته و به تکرار بعدی همان حلقه می‌رود. برای خروج همزمان از حلقه‌های تودرتو در جاوا می‌توان به حلقه بیرونی یک برچسب (مانند outer:) داد و درون حلقه داخلی دستور break outer; را اجرا کرد.",
+"ai_rubric": "سنجش درک کنترل جریان حلقه‌ها و قابلیت اختصاصی Labeled break/continue در جاوا."
+}
+],
+"beginner": [
+{
+"id": "java_beg_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "عبارات Switch مدرن در جاوا (Switch Expressions)",
+"question": "در عبارات switch مدرن جاوا (معرفی‌شده در جاوا ۱۴ به بعد) با سینتکس پیکانی (->)، کدام ویژگی نسبت به switch سنتی برقرار است؟",
+"code": "String type = switch (day) {\n    case "SAT", "SUN" -> "Weekend";\n    default -> "Weekday";\n};",
+"options": [
+"همچنان در انتهای هر شاخه باید دستور break; نوشت تا به شاخه بعدی سقوط نکند.",
+"پدیده سقوط به شاخه بعدی (Fall-through) به طور کامل حذف شده، نیازی به break نیست و خود switch می‌تواند مستقیماً یک مقدار برگرداند.",
+"این سینتکس فقط برای اعداد صحیح int کار می‌کند و String را پشتیبانی نمی‌کند.",
+"نیازی به پوشش تمام حالات (شاخه default) در هنگام بازگرداندن مقدار نیست."
+],
+"correct_answer": "پدیده سقوط به شاخه بعدی (Fall-through) به طور کامل حذف شده، نیازی به break نیست و خود switch می‌تواند مستقیماً یک مقدار برگرداند.",
+"ai_rubric": "سنجش آشنایی با سینتکس مدرن Switch Expressions در جاوای امروزی."
+},
+{
+"id": "java_beg_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "محدودیت متدهای static نسبت به اعضای نمونه",
+"question": "چرا در جاوا یک متد static نمی‌تواند به طور مستقیم به یک فیلد غیر-استاتیک (Instance Variable) یا کلمه کلیدی this دسترسی داشته باشد؟",
+"code": null,
+"options": [
+"زیرا متدهای static متعلق به خود کلاس هستند و بدون ساخته شدن هیچ نمونه‌ای (Object) از کلاس قابل فراخوانی هستند؛ بنابراین هیچ شیء this وجود ندارد.",
+"زیرا فیلدهای غیر-استاتیک همیشه private هستند.",
+"زیرا متدهای static قبل از کامپایل شدن کد حذف می‌شوند.",
+"زیرا در جاوا نمی‌توان درون یک کلاس هم متد static و هم فیلد عادی تعریف کرد."
+],
+"correct_answer": "زیرا متدهای static متعلق به خود کلاس هستند و بدون ساخته شدن هیچ نمونه‌ای (Object) از کلاس قابل فراخوانی هستند؛ بنابراین هیچ شیء this وجود ندارد.",
+"ai_rubric": "بررسی درک دقیق تفاوت اعضای سطح کلاس (static) و اعضای سطح نمونه (instance) در جاوا."
+},
+{
+"id": "java_beg_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "استنتاج نوع متغیر محلی با var (جاوا ۱۰+)",
+"question": "کدام‌یک از کاربردهای کلمه کلیدی var (Local Variable Type Inference) در جاوا کاملاً مجاز و بدون خطای کامپایل است؟",
+"code": null,
+"options": [
+"استفاده به عنوان نوع پارامتر ورودی یک متد: void process(var x)",
+"تعریف فیلد درون بدنه کلاس: class User { var name = \"Ali\"; }",
+"تعریف متغیر محلی درون متد همراه با مقداردهی اولیه: var names = new ArrayList<String>();",
+"تعریف متغیر محلی با مقدار اولیه تهی: var data = null;"
+],
+"correct_answer": "تعریف متغیر محلی درون متد همراه با مقداردهی اولیه: var names = new ArrayList<String>();",
+"ai_rubric": "سنجش شناخت قوانین و محدودیت‌های کلیدواژه var در کامپایلر جاوا."
+},
+{
+"id": "java_beg_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "آرگومان‌های با تعداد متغیر (Varargs)",
+"question": "در تعریف یک متد جاوا با پارامتر Varargs (مانند int sum(String label, int... nums)), کدام قانون کامپایلر الزامی است؟",
+"code": null,
+"options": [
+"پارامتر Varargs باید حتماً آخرین پارامتر در لیست پارامترهای متد باشد، حداکثر یک Varargs در هر متد مجاز است و در بدنه متد مانند یک آرایه (int[]) عمل می‌کند.",
+"می‌توان چندین پارامتر Varargs همزمان در یک متد تعریف کرد.",
+"پارامتر Varargs باید همیشه اولین پارامتر متد باشد.",
+"در زمان فراخوانی متد، ارسال صفر آرگومان برای بخش Varargs خطای کامپایل می‌دهد."
+],
+"correct_answer": "پارامتر Varargs باید حتماً آخرین پارامتر در لیست پارامترهای متد باشد، حداکثر یک Varargs در هر متد مجاز است و در بدنه متد مانند یک آرایه (int[]) عمل می‌کند.",
+"ai_rubric": "بررسی تسلط بر قوانین سینتکسی و نحوه کارکرد داخلی Varargs در جاوا."
+},
+{
+"id": "java_beg_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "استخر رشته‌ها (String Pool) و متد intern()",
+"question": "خروجی قطعه کد زیر در جاوا چیست و دلیل آن کدام است؟",
+"code": "String a = "CCR";\nString b = "CCR";\nString c = new String("CCR").intern();\nSystem.out.println((a == b) + " " + (a == c));",
+"options": [
+"false false",
+"true false",
+"true true؛ زیرا رشته‌های ثابت در String Pool ذخیره و بازاستفاده می‌شوند و متد intern() نیز مرجع همان رشته درون String Pool را برمی‌گرداند.",
+"false true"
+],
+"correct_answer": "true true؛ زیرا رشته‌های ثابت در String Pool ذخیره و بازاستفاده می‌شوند و متد intern() نیز مرجع همان رشته درون String Pool را برمی‌گرداند.",
+"ai_rubric": "سنجش درک مکانیزم اختصاصی String Constant Pool و کاربرد متد intern() در JVM."
+},
+{
+"id": "java_beg_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "زنجیره‌سازی سازنده‌ها با this(...)",
+"question": "در یک کلاس جاوا که دو سازنده (Constructor) دارد، برای فراخوانی یک سازنده از داخل سازنده دیگر با this(...)، کدام قاعده اجباری است؟",
+"code": null,
+"options": [
+"فراخوانی this(...) حتماً باید اولین دستور قابل اجرا درون بدنه سازنده باشد و نمی‌توان همزمان با super(...) در همان سازنده نوشت.",
+"می‌توان this(...) را در خط آخر سازنده قرار داد.",
+"یک سازنده می‌تواند دو بار پشت سر هم this(...) را صدا بزند.",
+"فراخوانی this(...) فقط در کلاس‌های abstract مجاز است."
+],
+"correct_answer": "فراخوانی this(...) حتماً باید اولین دستور قابل اجرا درون بدنه سازنده باشد و نمی‌توان همزمان با super(...) در همان سازنده نوشت.",
+"ai_rubric": "ارزیابی شناخت قوانین Constructor Chaining در زبان جاوا."
+},
+{
+"id": "java_beg_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "تله تغییرناپذیری String و نادیده گرفتن خروجی متد",
+"question": "چرا پس از اجرای قطعه کد زیر، همچنان عبارت با حروف کوچک \"hello java\" چاپ می‌شود و به حروف بزرگ تبدیل نمی‌شود؟",
+"code": "String title = "hello java";\ntitle.toUpperCase();\nSystem.out.println(title);",
+"options": [
+"متد toUpperCase() فقط حرف اول رشته را بزرگ می‌کند.",
+"کلاس String در جاوا تغییرناپذیر (Immutable) است؛ متد toUpperCase() یک شیء String جدید برمی‌گرداند و رشته اصلی را تغییر نمی‌دهد (باید نوشت title = title.toUpperCase();).",
+"برای تغییر حروف رشته در جاوا باید از title.capitalize() استفاده شود.",
+"وجود کاراکتر فاصله در رشته باعث غیرفعال شدن toUpperCase() می‌شود."
+],
+"correct_answer": "کلاس String در جاوا تغییرناپذیر (Immutable) است؛ متد toUpperCase() یک شیء String جدید برمی‌گرداند و رشته اصلی را تغییر نمی‌دهد (باید نوشت title = title.toUpperCase();).",
+"ai_rubric": "تشخیص باگ رایج فراموشی انتساب مقدار بازگشتی متدهای کلاس تغییرناپذیر String."
+},
+{
+"id": "java_beg_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تله لیست با اندازه ثابت در Arrays.asList()",
+"question": "اجرای قطعه کد زیر در خط دوم با کدام استثنای زمان اجرا متوقف می‌شود و علت آن چیست؟",
+"code": "List langs = Arrays.asList("Java", "Kotlin");\nlangs.add("Scala");",
+"options": [
+"خطای UnsupportedOperationException رخ می‌دهد؛ زیرا Arrays.asList() یک لیست با اندازه ثابت (Fixed-size) متصل به آرایه زیرین برمی‌گرداند که عملیات ساختاری add و remove را پشتیبانی نمی‌کند (باید در new ArrayList<>(...) کپی شود).",
+"خطای ArrayIndexOutOfBoundsException رخ می‌دهد.",
+"خطای کامپایل رخ می‌دهد؛ زیرا Arrays.asList آرایه برمی‌گرداند نه List.",
+"بدون هیچ خطایی اجرا شده و عنصر \"Scala\" را اضافه می‌کند."
+],
+"correct_answer": "خطای UnsupportedOperationException رخ می‌دهد؛ زیرا Arrays.asList() یک لیست با اندازه ثابت (Fixed-size) متصل به آرایه زیرین برمی‌گرداند که عملیات ساختاری add و remove را پشتیبانی نمی‌کند (باید در new ArrayList<>(...) کپی شود).",
+"ai_rubric": "تشخیص تفاوت لیست Fixed-size برگشتی از Arrays.asList با یک ArrayList قابل تغییر اندازه."
+},
+{
+"id": "java_beg_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "کپسوله‌سازی و کپی دفاعی (Defensive Copying)",
+"question": "اگر یک کلاس جاوا دارای فیلد خصوصی private List<String> roles = new ArrayList<>(); باشد و متد public List<String> getRoles() { return this.roles; } را ارائه دهد، چرا کپسوله‌سازی این کلاس همچنان شکسته است و چگونه باید آن را ایمن کرد؟",
+"code": null,
+"options": null,
+"correct_answer": "چون متد getter مرجع مستقیم لیست تغییرپذیر داخلی را به بیرون می‌دهد و کد فراخواننده می‌تواند با getRoles().clear() یا add() وضعیت داخلی شیء را بدون نظارت کلاس تغییر دهد. برای حفظ کپسوله‌سازی باید یک کپی دفاعی (return new ArrayList<>(this.roles)) یا یک نمای تغییرناپذیر (return List.copyOf(this.roles)) برگرداند.",
+"ai_rubric": "ارزیابی درک عملی از حفظ Encapsulation برای فیلدهای ارجاعی تغییرپذیر در جاوا."
+},
+{
+"id": "java_beg_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "قابلیت‌های کلاس Enum در جاوا",
+"question": "در جاوا enum چه تفاوت بنیادی با ثوابت عددی ساده (public static final int) دارد؟ دو قابلیت شیءگرا که می‌توان درون یک enum در جاوا تعریف کرد نام ببرید.",
+"code": null,
+"options": null,
+"correct_answer": "در جاوا enum یک کلاس کامل (از نوع امن و زیرکلاس java.lang.Enum) است که Type-Safety ایجاد می‌کند و از ارسال اعداد نامعتبر جلوگیری می‌نماید. درون یک enum می‌توان فیلدهای private final، سازنده خصوصی (private constructor)، متدهای عادی یا حتی متدهای abstract اختصاصی برای هر ثابت enum تعریف کرد.",
+"ai_rubric": "سنجش درک ماهیت شیءگرای enum در جاوا نسبت به زبان‌های سنتی."
+}
+],
+"intermediate": [
+{
+"id": "java_int_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "قوانین بازنویسی متدها (Method Overriding) و Covariant Return Types",
+"question": "هنگام بازنویسی (@Override) یک متد protected Number compute() از کلاس والد در کلاس فرزند، کدام امضای متد در کلاس فرزند از نظر کامپایلر جاوا مجاز و صحیح است؟",
+"code": null,
+"options": [
+"private Number compute() (محدودتر کردن سطح دسترسی)",
+"public Integer compute() (گسترش سطح دسترسی و استفاده از زیرنوع Integer به عنوان Covariant Return Type)",
+"protected Object compute() (بازگرداندن ابرنوع Object)",
+"public Number compute() throws IOException (اضافه کردن یک Checked Exception جدید که در والد نیست)"
+],
+"correct_answer": "public Integer compute() (گسترش سطح دسترسی و استفاده از زیرنوع Integer به عنوان Covariant Return Type)",
+"ai_rubric": "سنجش تسلط بر قوانین رسمی JLS در بازنویسی متدها (سطح دسترسی، نوع بازگشتی هم‌وردا و استثناها)."
+},
+{
+"id": "java_int_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "پکیج مدرن java.time در برابر کلاس قدیمی Date",
+"question": "دو مزیت اصلی کلاس‌های پکیج مدرن java.time (مانند LocalDate، Instant و ZonedDateTime از جاوا ۸ به بعد) نسبت به کلاس‌های قدیمی java.util.Date و SimpleDateFormat چیست؟",
+"code": null,
+"options": [
+"کلاس‌های java.time تغییرناپذیر (Immutable) و کاملاً ایمن در برابر چندنخی (Thread-Safe) هستند و جداسازی روشنی میان زمان محلی و منطقه زمانی دارند.",
+"کلاس‌های java.time بدون نیاز به حافظه Heap کار می‌کنند.",
+"کلاس LocalDate به صورت خودکار منطقه زمانی (TimeZone) سرور را درون خود ذخیره می‌کند.",
+"کلاس SimpleDateFormat تغییرناپذیر است اما DateTimeFormatter تغییرپذیر است."
+],
+"correct_answer": "کلاس‌های java.time تغییرناپذیر (Immutable) و کاملاً ایمن در برابر چندنخی (Thread-Safe) هستند و جداسازی روشنی میان زمان محلی و منطقه زمانی دارند.",
+"ai_rubric": "بررسی آشنایی با API استاندارد تاریخ و زمان جاوا و علت کنار گذاشتن Date/SimpleDateFormat."
+},
+{
+"id": "java_int_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "تطبیق الگو در instanceof (Pattern Matching - جاوا ۱۶+)",
+"question": "در کد if (obj instanceof String text && text.length() > 5)، کاربرد سینتکس مدرن Pattern Matching در جاوا چیست؟",
+"code": null,
+"options": [
+"نوع شیء را بررسی کرده و در صورت تطابق، متغیر text را به صورت خودکار به String تبدیل (Cast) و در همان محدوده شرطی تعریف می‌کند بدون نیاز به کست دستی اضافی.",
+"هر شیء غیررشته‌ای را با فراخوانی toString() به رشته تبدیل می‌کند.",
+"باعث می‌شود متغیر text در تمام کلاس به صورت سراسری در دسترس باشد.",
+"در صورت null بودن obj خطای NullPointerException پرتاب می‌کند."
+],
+"correct_answer": "نوع شیء را بررسی کرده و در صورت تطابق، متغیر text را به صورت خودکار به String تبدیل (Cast) و در همان محدوده شرطی تعریف می‌کند بدون نیاز به کست دستی اضافی.",
+"ai_rubric": "سنجش آشنایی با ویژگی‌های مدرن زبان جاوا (Pattern Matching for instanceof و Flow Scoping)."
+},
+{
+"id": "java_int_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ترتیب اجرای بلوک‌های static، نمونه‌ای و سازنده‌ها در وراثت",
+"question": "هنگام ساخت اولین نمونه از کلاس Child که از Parent ارث‌بری می‌کند (new Child()), ترتیب دقیق اجرای بلوک‌ها و سازنده‌ها در JVM کدام است؟",
+"code": null,
+"options": [
+"ابتدا سازنده Child، سپس سازنده Parent و در نهایت بلوک‌های static.",
+"ابتدا بلوک‌های static کلاس Parent، سپس بلوک‌های static کلاس Child، سپس بلوک نمونه‌ای و سازنده Parent، و در نهایت بلوک نمونه‌ای و سازنده Child.",
+"ابتدا بلوک‌های static و سازنده Parent با هم، سپس بلوک‌های static و سازنده Child.",
+"ترتیب اجرای بلوک‌های static تصادفی است و به سیستم‌عامل بستگی دارد."
+],
+"correct_answer": "ابتدا بلوک‌های static کلاس Parent، سپس بلوک‌های static کلاس Child، سپس بلوک نمونه‌ای و سازنده Parent، و در نهایت بلوک نمونه‌ای و سازنده Child.",
+"ai_rubric": "ارزیابی درک دقیق چرخه بارگذاری کلاس (Class Initialization) و ساخت شیء در JVM."
+},
+{
+"id": "java_int_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "حل مسئله الماس در متدهای default اینترفیس‌ها",
+"question": "اگر یک کلاس جاوا همزمان دو رابط InterfaceA و InterfaceB را implements کند و هر دو رابط یک متد default void log() با امضای یکسان داشته باشند، چه اتفاقی می‌افتد؟",
+"code": null,
+"options": [
+"کامپایلر به صورت خودکار نسخه اولین رابط (InterfaceA) را انتخاب می‌کند.",
+"خطای کامپایل (تعارض متدهای default) رخ می‌دهد؛ کلاس پیاده‌سازنده موظف است متد log() را بازنویسی کند و در صورت نیاز با سینتکس InterfaceA.super.log() نسخه دلخواه را صدا بزند.",
+"در زمان اجرا یکی از دو متد به صورت تصادفی اجرا می‌شود.",
+"در جاوا یک کلاس نمی‌تواند دو رابط را همزمان پیاده‌سازی کند."
+],
+"correct_answer": "خطای کامپایل (تعارض متدهای default) رخ می‌دهد؛ کلاس پیاده‌سازنده موظف است متد log() را بازنویسی کند و در صورت نیاز با سینتکس InterfaceA.super.log() نسخه دلخواه را صدا بزند.",
+"ai_rubric": "بررسی تسلط بر قوانین حل تعارض Multiple Inheritance of Behavior در اینترفیس‌های جاوا."
+},
+{
+"id": "java_int_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "مقایسه پیاده‌سازی‌های Set (HashSet، LinkedHashSet، TreeSet)",
+"question": "کدام مقایسه درباره سه پیاده‌سازی اصلی رابط Set در جاوا (HashSet، LinkedHashSet و TreeSet) کاملاً صحیح است؟",
+"code": null,
+"options": [
+"HashSet ترتیب را حفظ نمی‌کند (O(1))، LinkedHashSet ترتیب درج عناصر را حفظ می‌کند (O(1)) و TreeSet عناصر را مرتب نگه می‌دارد (O(log n)) و بدون Comparator سفارشی، درج null در آن باعث NullPointerException می‌شود.",
+"TreeSet سریع‌تر از HashSet است و چندین مقدار null می‌پذیرد.",
+"LinkedHashSet عناصر را بر اساس حروف الفبا مرتب می‌کند.",
+"هر سه پیاده‌سازی از درخت دودویی متوازن استفاده می‌کنند."
+],
+"correct_answer": "HashSet ترتیب را حفظ نمی‌کند (O(1))، LinkedHashSet ترتیب درج عناصر را حفظ می‌کند (O(1)) و TreeSet عناصر را مرتب نگه می‌دارد (O(log n)) و بدون Comparator سفارشی، درج null در آن باعث NullPointerException می‌شود.",
+"ai_rubric": "سنجش شناخت دقیق ساختار داده، ترتیب‌دهی و رفتار null در پیاده‌سازی‌های Java Set."
+},
+{
+"id": "java_int_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "تله نوشتن return درون بلوک finally",
+"question": "خروجی فراخوانی متد زیر در جاوا چیست و چرا قرار دادن return در بلوک finally یک ضدالگوی بسیار خطرناک است؟",
+"code": "static int compute() {\n    try {\n        return 10;\n    } finally {\n        return 20;\n    }\n}",
+"options": [
+"عدد 10 برمی‌گردد؛ زیرا دستور return اول متد را فوراً می‌بندد و finally اجرا نمی‌شود.",
+"خطای کامپایل رخ می‌دهد؛ زیرا در بلوک finally نمی‌توان return نوشت.",
+"عدد 20 برمی‌گردد؛ بلوک finally پیش از خروج کامل اجرا شده و return داخل آن نه تنها مقدار بازگشتی try را بازنویسی می‌کند، بلکه حتی می‌تواند استثناهای پرتاب‌شده در try را نیز بی‌صدا ببلعد و مخفی کند.",
+"هر دو عدد 10 و 20 به صورت آرایه برمی‌گردند."
+],
+"correct_answer": "عدد 20 برمی‌گردد؛ بلوک finally پیش از خروج کامل اجرا شده و return داخل آن نه تنها مقدار بازگشتی try را بازنویسی می‌کند، بلکه حتی می‌تواند استثناهای پرتاب‌شده در try را نیز بی‌صدا ببلعد و مخفی کند.",
+"ai_rubric": "تشخیص یکی از معروف‌ترین تله‌های مدیریت استثنا در جاوا (بلعیده شدن return و Exception توسط finally)."
+},
+{
+"id": "java_int_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تغییر فیلد کلیدی شیء پس از درج در HashSet یا HashMap",
+"question": "فرض کنید User متدهای equals و hashCode را بر اساس فیلد name پیاده‌سازی کرده است. چرا خط آخر کد زیر مقدار false چاپ می‌کند با اینکه شیء u در مجموعه وجود دارد؟",
+"code": "Set set = new HashSet<>();\nUser u = new User("Ali");\nset.add(u);\nu.setName("Reza");\nSystem.out.println(set.contains(u));",
+"options": [
+"متد setName شیء u را به صورت خودکار از تمام مجموعه‌ها حذف می‌کند.",
+"با تغییر name، کد هش جدید شیء تغییر کرده است؛ contains(u) در سطل (Bucket) متناظر با هش \"Reza\" جستجو می‌کند در حالی که شیء همچنان در سطل قدیمی \"Ali\" گیر افتاده است (کلیدهای Map/Set باید تغییرناپذیر باشند).",
+"در جاوا نمی‌توان اشیاء سفارشی را در HashSet قرار داد.",
+"کلاس HashSet پس از تغییر هر فیلدی اندازه خود را صفر می‌کند."
+],
+"correct_answer": "با تغییر name، کد هش جدید شیء تغییر کرده است؛ contains(u) در سطل (Bucket) متناظر با هش \"Reza\" جستجو می‌کند در حالی که شیء همچنان در سطل قدیمی \"Ali\" گیر افتاده است (کلیدهای Map/Set باید تغییرناپذیر باشند).",
+"ai_rubric": "تشخیص باگ خطرناک کلیدهای تغییرپذیر (Mutable Keys) در ساختارهای مبتنی بر هش جاوا."
+},
+{
+"id": "java_int_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تمایز Error و Exception در سلسله‌مراتب Throwable",
+"question": "در سلسله‌مراتب java.lang.Throwable، تفاوت فلسفی و کاربردی میان Error (مانند OutOfMemoryError یا StackOverflowError) و Exception چیست و چرا کدهای عادی برنامه نباید Error را catch کنند؟",
+"code": null,
+"options": null,
+"correct_answer": "کلاس Exception نشان‌دهنده شرایط خطایی است که برنامه منطقی می‌تواند و باید آن‌ها را مدیریت یا بازیابی کند (مثل خطای فایل یا ورودی کاربر). اما Error نشان‌دهنده مشکلات جدی و بحرانی در سطح محیط اجرا و JVM است (مانند اتمام حافظه Heap یا پر شدن Stack) که برنامه معمولاً قادر به بازیابی ایمن از آن‌ها نیست و گرفتن آن‌ها باعث مخفی شدن خرابی بحرانی سیستم می‌شود.",
+"ai_rubric": "ارزیابی درک عمیق معماری استثناها در جاوا و مرز میان Error و Exception."
+},
+{
+"id": "java_int_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تفاوت Static Nested Class و Non-static Inner Class در جاوا",
+"question": "تفاوت کلیدی میان یک کلاس تودرتوی ایستا (static class Helper) و یک کلاس داخلی غیرایستا (class Helper) در جاوا چیست و چرا در کتاب Effective Java توصیه می‌شود در صورت عدم نیاز به شیء بیرونی، همیشه کلاس تودرتو را static تعریف کنیم؟",
+"code": null,
+"options": null,
+"correct_answer": "یک Non-static Inner Class به صورت پنهان یک ارجاع (Reference) به نمونه کلاس بیرونی (Outer.this) در خود نگه می‌دارد و فقط از طریق یک نمونه از کلاس بیرونی قابل ساخت است؛ در مقابل، Static Nested Class این ارجاع پنهان را ندارد و مستقل ساخته می‌شود. بدون static بودن، نگه داشتن نمونه کلاس داخلی می‌تواند مانع از جمع‌آوری شیء بزرگ بیرونی توسط Garbage Collector شده و باعث نشت حافظه شود.",
+"ai_rubric": "سنجش آگاهی از ارجاع ضمنی Outer.this و بهترین رویه‌های Effective Java در کلاس‌های تودرتو."
+}
+],
+"advanced": [
+{
+"id": "java_adv_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "رابط‌های تابعی (@FunctionalInterface) و قانون Effectively Final",
+"question": "چرا در جاوا اگر یک متغیر محلی درون متد (مانند int count = 0;) داخل یک عبارت Lambda تغییر داده شود (count++), کامپایلر خطا می‌دهد و قانون Effectively Final به چه معناست؟",
+"code": null,
+"options": [
+"متغیرهای محلی روی Stack متد قرار دارند و با پایان متد از بین می‌روند؛ لامبدا کپی مقدار آن‌ها را تسخیر می‌کند، بنابراین متغیر محلی تسخیرشده باید final یا Effectively Final (بدون تغییر پس از مقداردهی اولیه) باشد تا ناسازگاری داده ایجاد نشود.",
+"لامبداها در جاوا اصلاً اجازه خواندن هیچ متغیر محلی بیرونی را ندارند.",
+"عبارات لامبدا فقط روی فیلدهای static کار می‌کنند.",
+"عملگر ++ در داخل بلوک لامبدا سینتکس نامعتبری دارد."
+],
+"correct_answer": "متغیرهای محلی روی Stack متد قرار دارند و با پایان متد از بین می‌روند؛ لامبدا کپی مقدار آن‌ها را تسخیر می‌کند، بنابراین متغیر محلی تسخیرشده باید final یا Effectively Final (بدون تغییر پس از مقداردهی اولیه) باشد تا ناسازگاری داده ایجاد نشود.",
+"ai_rubric": "سنجش درک چرایی قانون Effectively Final در تسخیر متغیرهای Stack توسط لامبداهای جاوا."
+},
+{
+"id": "java_adv_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "کلاس‌های مهروموم‌شده (Sealed Classes) در جاوا ۱۷+",
+"question": "هدف اصلی تعریف public sealed interface Shape permits Circle, Rectangle {} در جاوا ۱۷ به بعد چیست و هر کلاس فرزند مجاز (Circle) چه محدودیتی دارد؟",
+"code": null,
+"options": [
+"کنترل دقیق سلسله‌مراتب ارث‌بری (فقط کلاس‌های ذکرشده در permits حق پیاده‌سازی دارند) که امکان Pattern Matching کامل (Exhaustive Switch) بدون شاخه default را فراهم می‌کند؛ هر فرزند باید final، sealed یا non-sealed باشد.",
+"مانع از ساخت نمونه (new) از کلاس‌های Circle و Rectangle می‌شود.",
+"تمام متدهای رابط را به صورت خودکار synchronized می‌کند.",
+"کلاس‌های فرزند را به صورت خودکار به record تبدیل می‌کند."
+],
+"correct_answer": "کنترل دقیق سلسله‌مراتب ارث‌بری (فقط کلاس‌های ذکرشده در permits حق پیاده‌سازی دارند) که امکان Pattern Matching کامل (Exhaustive Switch) بدون شاخه default را فراهم می‌کند؛ هر فرزند باید final، sealed یا non-sealed باشد.",
+"ai_rubric": "بررسی تسلط بر ویژگی‌های مدرن جاوا ۱۷/۲۱ (Algebraic Data Types با Sealed Classes و Switch)."
+},
+{
+"id": "java_adv_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "تفاوت map() و flatMap() در Java Streams",
+"question": "فرض کنید لیستی از سفارش‌ها (List<Order>) دارید و هر Order متد List<Item> getItems() دارد. برای ساخت یک جریان تک‌سطحی از تمام کالاها (Stream<Item>) کدام متد Stream باید استفاده شود؟",
+"code": null,
+"options": [
+"orders.stream().map(o -> o.getItems().stream())",
+"orders.stream().flatMap(o -> o.getItems().stream())؛ زیرا flatMap هر عنصر را به یک Stream تبدیل کرده و سپس همه جریان‌های تودرتو را در یک جریان واحد تخت (Flatten) می‌کند.",
+"orders.stream().filter(Order::getItems)",
+"orders.stream().reduce(Order::getItems)"
+],
+"correct_answer": "orders.stream().flatMap(o -> o.getItems().stream())؛ زیرا flatMap هر عنصر را به یک Stream تبدیل کرده و سپس همه جریان‌های تودرتو را در یک جریان واحد تخت (Flatten) می‌کند.",
+"ai_rubric": "سنجش درک تفاوت نگاشت یک‌به‌یک (map) با نگاشت یک‌به‌چند و تخت‌سازی (flatMap) در جاوا."
+},
+{
+"id": "java_adv_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ناوردایی جنریک‌ها (Invariant Generics) در برابر هم‌وردایی آرایه‌ها",
+"question": "چرا خط Object[] arr = new String[5]; در جاوا کامپایل می‌شود (و درج arr[0] = 42; در زمان اجرا ArrayStoreException می‌دهد)، اما خط List<Object> list = new ArrayList<String>(); همین در زمان کامپایل رد می‌شود؟",
+"code": null,
+"options": [
+"زیرا آرایه‌ها در جاوا هم‌وردا (Covariant) و Reified هستند و نوع خود را در زمان اجرا چک می‌کنند، اما Generics ناوردای نوع (Invariant) هستند تا ایمنی تایپ در زمان کامپایل تضمین شود.",
+"زیرا String در جاوا از Object ارث‌بری نمی‌کند.",
+"زیرا ArrayList رابط List را پیاده‌سازی نکرده است.",
+"زیرا آرایه‌ها فقط انواع اولیه را نگه می‌دارند."
+],
+"correct_answer": "زیرا آرایه‌ها در جاوا هم‌وردا (Covariant) و Reified هستند و نوع خود را در زمان اجرا چک می‌کنند، اما Generics ناوردای نوع (Invariant) هستند تا ایمنی تایپ در زمان کامپایل تضمین شود.",
+"ai_rubric": "ارزیابی درک عمیق سیستم تایپ جاوا و تفاوت اساسی آرایه‌ها با کالکشن‌های جنریک."
+},
+{
+"id": "java_adv_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "ترکیب عملیات ناهمگام در CompletableFuture (thenApply vs thenCompose)",
+"question": "اگر تابع fetchProfile(userId) خودش یک CompletableFuture<Profile> برگرداند، برای زنجیره‌سازی آن بعد از getUserIdAsync() و جلوگیری از تولید نوع تودرتوی CompletableFuture<CompletableFuture<Profile>> از کدام متد استفاده می‌شود؟",
+"code": null,
+"options": [
+"thenApply(id -> fetchProfile(id))",
+"thenCompose(id -> fetchProfile(id))",
+"thenAccept(id -> fetchProfile(id))",
+"thenRun(() -> fetchProfile(0))"
+],
+"correct_answer": "thenCompose(id -> fetchProfile(id))",
+"ai_rubric": "سنجش تسلط بر الگوی مونادیک flatMap در CompletableFuture با متد thenCompose."
+},
+{
+"id": "java_adv_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "سریال‌سازی در جاوا (transient و serialVersionUID)",
+"question": "در یک کلاس پیاده‌سازنده Serializable، نقش کلمه کلیدی transient روی یک فیلد و نقش تعریف صریح private static final long serialVersionUID چیست؟",
+"code": null,
+"options": [
+"transient باعث می‌شود آن فیلد (مثلاً رمز عبور یا کش موقت) در زمان سریال‌سازی نادیده گرفته شود و serialVersionUID شناسه نسخه کلاس برای جلوگیری از خطای InvalidClassException هنگام بازیابی (Deserialization) پس از تغییرات جزئی کلاس است.",
+"transient فیلد را به صورت خودکار رمزنگاری می‌کند و serialVersionUID سرعت نوشتن روی دیسک را افزایش می‌دهد.",
+"transient فیلد را به static تبدیل می‌کند و serialVersionUID فقط برای XML کاربرد دارد.",
+"بدون تعریف transient هیچ کلاسی در جاوا سریال‌سازی نمی‌شود."
+],
+"correct_answer": "transient باعث می‌شود آن فیلد (مثلاً رمز عبور یا کش موقت) در زمان سریال‌سازی نادیده گرفته شود و serialVersionUID شناسه نسخه کلاس برای جلوگیری از خطای InvalidClassException هنگام بازیابی (Deserialization) پس از تغییرات جزئی کلاس است.",
+"ai_rubric": "بررسی تسلط بر مکانیزم Java Object Serialization و کنترل سازگاری نسخه‌ها."
+},
+{
+"id": "java_adv_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "شرایط مسابقه در parallelStream با کالکشن غیرهمگام",
+"question": "چرا قطعه کد زیر که از parallelStream() برای دو برابر کردن اعداد استفاده می‌کند، گاهی اوقات تعداد کمتری عنصر برمی‌گرداند، مقادیر null درج می‌کند یا خطای ArrayIndexOutOfBoundsException پرتاب می‌کند؟",
+"code": "List result = new ArrayList<>();\nIntStream.range(0, 10_000).parallel()\n    .map(n -> n * 2)\n    .forEach(result::add);",
+"options": [
+"ArrayList ایمن در برابر چندنخی (Thread-Safe) نیست و افزودن همزمان چند ترد به آن درون forEach باعث Race Condition و خرابی آرایه داخلی می‌شود؛ باید از عملیات جمع‌آوری ایمن مانند .boxed().toList() استفاده کرد.",
+"IntStream.range نمی‌تواند با .parallel() ترکیب شود.",
+"متد map(n -> n * 2) باعث سرریز int در عدد ۱۰ هزار می‌شود.",
+"در جاوا لیست‌های ArrayList حداکثر ۱۰۰۰ عنصر می‌پذیرند."
+],
+"correct_answer": "ArrayList ایمن در برابر چندنخی (Thread-Safe) نیست و افزودن همزمان چند ترد به آن درون forEach باعث Race Condition و خرابی آرایه داخلی می‌شود؛ باید از عملیات جمع‌آوری ایمن مانند .boxed().toList() استفاده کرد.",
+"ai_rubric": "تشخیص خطای بسیار رایج تغییر وضعیت مشترک غیرایمن (Side-Effects) در Parallel Streams."
+},
+{
+"id": "java_adv_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "تله کلید تکراری در Collectors.toMap()",
+"question": "در کد زیر دو کارمند دپارتمان یکسان \"IT\" دارند؛ اجرای خط جمع‌آوری با Collectors.toMap چه نتیجه‌ای دارد و چگونه باید آن را ایمن کرد؟",
+"code": "List list = List.of(\n    new Employee("IT", "Ali"),\n    new Employee("IT", "Sara")\n);\nMap<String, String> map = list.stream()\n    .collect(Collectors.toMap(Employee::dept, Employee::name));",
+"options": [
+"مقدار دوم (\"Sara\") بدون خطا جایگزین \"Ali\" می‌شود.",
+"استثنای IllegalStateException: Duplicate key IT پرتاب می‌شود؛ برای رفع آن باید آرگومان سوم یعنی تابع ادغام ((existing, replacement) -> replacement) به toMap داد یا از Collectors.groupingBy استفاده کرد.",
+"یک لیست از هر دو نام را به صورت خودکار درون Map قرار می‌دهد.",
+"خطای کامپایل رخ می‌دهد؛ زیرا toMap فقط با Integer کار می‌کند."
+],
+"correct_answer": "استثنای IllegalStateException: Duplicate key IT پرتاب می‌شود؛ برای رفع آن باید آرگومان سوم یعنی تابع ادغام ((existing, replacement) -> replacement) به toMap داد یا از Collectors.groupingBy استفاده کرد.",
+"ai_rubric": "تشخیص رفتار پیش‌فرض پرتاب خطای Collectors.toMap در برخورد کلیدهای تکراری."
+},
+{
+"id": "java_adv_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "آلودگی حافظه هیپ (Heap Pollution) و حاشیه‌نویسی @SafeVarargs",
+"question": "مفهوم «آلودگی هیپ (Heap Pollution)» در جنریک‌های جاوا (مثلاً در ترکیب Varargs با نوع پارامتری مانند List<String>... lists) به چه معناست و حاشیه‌نویسی @SafeVarargs چه تضمینی به کامپایلر می‌دهد؟",
+"code": null,
+"options": null,
+"correct_answer": "Heap Pollution زمانی رخ می‌دهد که یک متغیر از نوع پارامتری (مثل List) در زمان اجرا به شیئی اشاره کند که واقعاً از آن نوع نیست (مثلاً List) و منجر به ClassCastException غیرمنتظره شود؛ این مشکل در generic varargs پیش می‌آید چون آرایه پنهان Object[] ساخته می‌شود. حاشیه‌نویسی @SafeVarargs (فقط روی متدهای static، final یا private) به کامپایلر اعلام می‌کند که بدنه متد عملیات ناامن (مثل ذخیره نوع دیگر در آرایه varargs یا افشای مرجع آن به بیرون) انجام نمی‌دهد و هشدار کامپایلر را حذف می‌کند.",
+"ai_rubric": "ارزیابی درک عمیق تعامل Type Erasure با آرایه‌های Varargs در زبان جاوا."
+},
+{
+"id": "java_adv_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "مقایسه ReentrantLock با بلوک synchronized",
+"question": "سه قابلیت عملی که کلاس java.util.concurrent.locks.ReentrantLock فراهم می‌کند اما بلوک بومی synchronized فاقد آن‌هاست را نام ببرید.",
+"code": null,
+"options": null,
+"correct_answer": "۱. امکان تلاش غیرمسدودکننده یا زمان‌دار برای گرفتن قفل با tryLock() و tryLock(timeout) جهت پیشگیری از Deadlock. ۲. قابلیت قطع شدن انتظار ترد در صف قفل با lockInterruptibly(). ۳. پشتیبانی از سیاست عدالت (Fairness Policy) برای تحویل قفل به ترتیب انتظار و امکان تعریف چندین صف انتظار مجزا (Condition objects) روی یک قفل واحد.",
+"ai_rubric": "سنجش تسلط بر ابزارهای قفل‌گذاری پیشرفته در پکیج java.util.concurrent.locks."
+}
+],
+"expert": [
+{
+"id": "java_exp_01",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "کامپایلر JIT و تحلیل فرار (Escape Analysis) در HotSpot JVM",
+"question": "هنگامی که کامپایلر JIT سطح بالا (C2) در HotSpot JVM با تکنیک Escape Analysis تشخیص دهد که یک شیء ساخته‌شده با new هرگز از محدوده یک متد خارج نمی‌شود (NoEscape)، کدام دو بهینه‌سازی سطح پایین را می‌تواند انجام دهد؟",
+"code": null,
+"options": [
+"Scalar Replacement (تبدیل فیلدهای شیء به متغیرهای محلی روی رجیستر/Stack بدون تخصیص واقعی روی Heap) و Lock Elision (حذف قفل‌های synchronized بی‌اثر روی آن شیء محلی).",
+"تبدیل کلاس به یک فایل .dll و ذخیره آن در پوشه سیستم‌عامل.",
+"جلوگیری از اجرای Garbage Collector در کل برنامه.",
+"تبدیل تمام فیلدهای شیء به volatile."
+],
+"correct_answer": "Scalar Replacement (تبدیل فیلدهای شیء به متغیرهای محلی روی رجیستر/Stack بدون تخصیص واقعی روی Heap) و Lock Elision (حذف قفل‌های synchronized بی‌اثر روی آن شیء محلی).",
+"ai_rubric": "سنجش درک عمیق بهینه‌سازی‌های کامپایلر C2 JIT در ماشین مجازی HotSpot."
+},
+{
+"id": "java_exp_02",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "الگوریتم Work-Stealing و خطر مسدودسازی ForkJoinPool.commonPool()",
+"question": "چرا انجام عملیات مسدودکننده شبکه یا دیتابیس (Blocking I/O) درون parallelStream() در یک سرور جاوا خطرناک است؟",
+"code": null,
+"options": [
+"چون parallelStream() در جاوا نمی‌تواند استثناهای شبکه را پرتاب کند.",
+"چون تمام فراخوانی‌های parallelStream() و بسیاری از وظایف ناهمگام، استخر سراسری مشترک ForkJoinPool.commonPool() (با تعداد ترد محدود به هسته‌های CPU) را به اشتراک می‌گذارند؛ مسدود کردن این تردها باعث قحطی (Starvation) سایر بخش‌های کل JVM می‌شود.",
+"چون ForkJoinPool فقط یک ترد دارد و اصلاً موازی نیست.",
+"چون parallelStream() اتصال‌های TCP را به صورت خودکار می‌بندد."
+],
+"correct_answer": "چون تمام فراخوانی‌های parallelStream() و بسیاری از وظایف ناهمگام، استخر سراسری مشترک ForkJoinPool.commonPool() (با تعداد ترد محدود به هسته‌های CPU) را به اشتراک می‌گذارند؛ مسدود کردن این تردها باعث قحطی (Starvation) سایر بخش‌های کل JVM می‌شود.",
+"ai_rubric": "بررسی شناخت معماری Work-Stealing و مدیریت صحیح استخر مشترک ForkJoinPool در محیط Production."
+},
+{
+"id": "java_exp_03",
+"type": "mcq",
+"sub_difficulty": "easy",
+"weight": 1.0,
+"topic": "خواندن خوش‌بینانه در StampedLock",
+"question": "مزیت کلیدی حالت خواندن خوش‌بینانه (tryOptimisticRead()) در کلاس StampedLock نسبت به ReentrantReadWriteLock در بارهای کاری با نسبت خواندن بسیار بالا چیست و چه محدودیت مهمی دارد؟",
+"code": null,
+"options": [
+"هیچ قفل واقعی یا عملیات نوشتن اتمیک روی حافظه مشترک برای خواننده ایجاد نمی‌کند و فقط در پایان با validate(stamp) تداخل نویسنده را چک می‌کند (بسیار سریع‌تر)، اما بر خلاف ReentrantReadWriteLock بازورودپذیر (Reentrant) نیست.",
+"StampedLock از بازورودپذیری (Reentrancy) کامل پشتیبانی می‌کند و نیازی به آزادسازی قفل نوشتن ندارد.",
+"در حالت tryOptimisticRead() تمام تردهای نویسنده برای همیشه مسدود می‌شوند.",
+"StampedLock فقط برای متغیرهای String کاربرد دارد."
+],
+"correct_answer": "هیچ قفل واقعی یا عملیات نوشتن اتمیک روی حافظه مشترک برای خواننده ایجاد نمی‌کند و فقط در پایان با validate(stamp) تداخل نویسنده را چک می‌کند (بسیار سریع‌تر)، اما بر خلاف ReentrantReadWriteLock بازورودپذیر (Reentrant) نیست.",
+"ai_rubric": "سنجش تسلط بر مکانیزم‌های همگام‌سازی پیشرفته و تمایز Reentrancy در StampedLock."
+},
+{
+"id": "java_exp_04",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "دستور بایت‌کد invokedynamic و پیاده‌سازی لامبداها در JVM",
+"question": "چرا در جاوا ۸ به بعد، استفاده از عبارات Lambda برخلاف کلاس‌های بی‌نام داخلی (Anonymous Inner Classes) منجر به تولید فایل‌های متعدد MyClass$1.class روی دیسک در زمان کامپایل نمی‌شود؟",
+"code": null,
+"options": [
+"زیرا کامپایلر به جای ساخت کلاس مجزا، دستور بایت‌کد invokedynamic را تولید می‌کند و در زمان اجرا (Runtime) کلاس LambdaMetafactory پیاده‌سازی بهینه را پویا می‌سازد و برای لامبداهای بدون وضعیت (Stateless) یک نمونه Singleton بازاستفاده می‌کند.",
+"زیرا JVM عبارات لامبدا را در زمان اجرا به صورت متن تفسیر می‌کند و به بایت‌کد تبدیل نمی‌شود.",
+"زیرا تمام لامبداهای پروژه در فایل Object.class ادغام می‌شوند.",
+"زیرا لامبداها در جاوا صرفاً ماکروی پیش‌پردازنده هستند."
+],
+"correct_answer": "زیرا کامپایلر به جای ساخت کلاس مجزا، دستور بایت‌کد invokedynamic را تولید می‌کند و در زمان اجرا (Runtime) کلاس LambdaMetafactory پیاده‌سازی بهینه را پویا می‌سازد و برای لامبداهای بدون وضعیت (Stateless) یک نمونه Singleton بازاستفاده می‌کند.",
+"ai_rubric": "بررسی دانش سطح بایت‌کد از invokedynamic و تفاوت هزینه بارگذاری کلاس میان Lambda و Anonymous Class."
+},
+{
+"id": "java_exp_05",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "حافظه Off-Heap در NIO (Direct ByteBuffer) و مدیریت آن",
+"question": "تفاوت اصلی میان ByteBuffer.allocateDirect(n) و ByteBuffer.allocate(n) در Java NIO چیست و چه ریسک حافظه‌ای هنگام ساخت مکرر بافرهای Direct وجود دارد؟",
+"code": null,
+"options": [
+"allocateDirect حافظه را خارج از Java Heap (در حافظه بومی سیستم‌عامل / Off-Heap) تخصیص می‌دهد تا در عملیات I/O سیستم‌عامل کپی میانی حذف شود؛ اما هزینه ساخت آن بالاست و آزادسازی آن وابسته به Cleaner/GC بوده و در صورت مدیریت نادرست باعث OutOfMemoryError: Direct buffer memory می‌شود.",
+"allocateDirect حافظه را روی Stack ترد می‌سازد و پس از خروج از متد فوراً پاک می‌شود.",
+"بافرهای Direct توسط Garbage Collector در هر میلی‌ثانیه فشرده‌سازی و جابه‌جا می‌شوند.",
+"allocate(n) برای شبکه‌های پرسرعت سریع‌تر از allocateDirect(n) است زیرا نیاز به کپی به حافظه بومی ندارد."
+],
+"correct_answer": "allocateDirect حافظه را خارج از Java Heap (در حافظه بومی سیستم‌عامل / Off-Heap) تخصیص می‌دهد تا در عملیات I/O سیستم‌عامل کپی میانی حذف شود؛ اما هزینه ساخت آن بالاست و آزادسازی آن وابسته به Cleaner/GC بوده و در صورت مدیریت نادرست باعث OutOfMemoryError: Direct buffer memory می‌شود.",
+"ai_rubric": "ارزیابی شناخت حافظه بومی Off-Heap، کپی صفر (Zero-Copy) و مخاطرات مدیریت DirectByteBuffer."
+},
+{
+"id": "java_exp_06",
+"type": "mcq",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "مقایسه ScopedValue و ThreadLocal در عصر Virtual Threads",
+"question": "چرا در معماری‌های مبتنی بر میلیون‌ها Virtual Thread در جاوای مدرن، استفاده از ScopedValue بر ThreadLocal ترجیح داده می‌شود؟",
+"code": null,
+"options": [
+"ScopedValue تغییرناپذیر (Immutable) است، طول عمر محدود به یک بلوک اجرایی مشخص دارد (نشت حافظه و فراموشی remove() غیرممکن است) و هنگام ارث‌بری به تردهای فرزند در Structured Concurrency بدون کپی کردن نقشه سنگین به اشتراک گذاشته می‌شود.",
+"ThreadLocal در تردهای مجازی کار نمی‌کند و استثنا پرتاب می‌کند.",
+"ScopedValue داده‌ها را به صورت خودکار در پایگاه داده SQLite ذخیره می‌کند.",
+"ScopedValue قابل تغییر توسط تمام تردهای دیگر در همان لحظه است."
+],
+"correct_answer": "ScopedValue تغییرناپذیر (Immutable) است، طول عمر محدود به یک بلوک اجرایی مشخص دارد (نشت حافظه و فراموشی remove() غیرممکن است) و هنگام ارث‌بری به تردهای فرزند در Structured Concurrency بدون کپی کردن نقشه سنگین به اشتراک گذاشته می‌شود.",
+"ai_rubric": "سنجش آشنایی با تحولات مدرن همزمانی جاوا (Scoped Values و Structured Concurrency)."
+},
+{
+"id": "java_exp_07",
+"type": "bug_trap",
+"sub_difficulty": "medium",
+"weight": 1.5,
+"topic": "پدیده اشتراک کاذب کش پردازنده (False Sharing)",
+"question": "در کلاس زیر، ترد ۱ فقط counterA و ترد ۲ فقط counterB را میلیون‌ها بار در ثانیه افزایش می‌دهند (هیچ داده مشترکی ندارند)، اما کارایی به شدت افت می‌کند! علت سخت‌افزاری این گلوگاه چیست و چگونه در JVM برطرف می‌شود؟",
+"code": "class Metrics {\n    public volatile long counterA = 0L;\n    public volatile long counterB = 0L;\n}",
+"options": [
+"هر دو فیلد ۸ بایتی در یک خط کش ۶۴ بایتی پردازنده (CPU Cache Line) قرار می‌گیرند و نوشتن یک هسته مدام خط کش هسته دیگر را باطل می‌کند (False Sharing)؛ راه‌حل ایجاد فاصله بایت (Cache Line Padding) یا استفاده از @Contended است.",
+"در جاوا نمی‌توان دو فیلد volatile همزمان در یک کلاس تعریف کرد.",
+"کلمه کلیدی volatile روی نوع long به صورت پیش‌فرض کل کلاس را قفل می‌کند.",
+"متغیرهای long در JVM ۶۴ بیتی به صورت غیر-اتمیک خوانده می‌شوند."
+],
+"correct_answer": "هر دو فیلد ۸ بایتی در یک خط کش ۶۴ بایتی پردازنده (CPU Cache Line) قرار می‌گیرند و نوشتن یک هسته مدام خط کش هسته دیگر را باطل می‌کند (False Sharing)؛ راه‌حل ایجاد فاصله بایت (Cache Line Padding) یا استفاده از @Contended است.",
+"ai_rubric": "تشخیص پدیده تخصصی False Sharing در مهندسی کارایی بالا (Mechanical Sympathy) در جاوا."
+},
+{
+"id": "java_exp_08",
+"type": "bug_trap",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "بیدار شدن کاذب (Spurious Wakeup) در Object.wait()",
+"question": "چرا نوشتن شرط if به جای حلقه while در پیاده‌سازی مصرف‌کننده (Consumer) زیر یک باگ بحرانی همزمانی در جاوا محسوب می‌شود؟",
+"code": "synchronized (queue) {\n    if (queue.isEmpty()) {\n        queue.wait();\n    }\n    return queue.remove();\n}",
+"options": [
+"متد queue.wait() به دلیل پدیده بیدار شدن کاذب (Spurious Wakeup) در سیستم‌عامل یا ربوده شدن آیتم توسط یک ترد مصرف‌کننده دیگر پیش از بازپس‌گیری قفل، ممکن است در حالی بازگردد که صف همچنان خالی است؛ شرط حتماً باید در حلقه while (queue.isEmpty()) بررسی شود.",
+"متد wait() را نباید داخل بلوک synchronized فراخوانی کرد.",
+"کلمه کلیدی if باعث آزاد نشدن قفل مانیتور هنگام wait() می‌شود.",
+"پس از فراخوانی wait()، دستور return دیگر اجرا نمی‌شود."
+],
+"correct_answer": "متد queue.wait() به دلیل پدیده بیدار شدن کاذب (Spurious Wakeup) در سیستم‌عامل یا ربوده شدن آیتم توسط یک ترد مصرف‌کننده دیگر پیش از بازپس‌گیری قفل، ممکن است در حالی بازگردد که صف همچنان خالی است؛ شرط حتماً باید در حلقه while (queue.isEmpty()) بررسی شود.",
+"ai_rubric": "تشخیص قاعده حیاتی Guarded Block با حلقه while در همگام‌سازی سطح پایین جاوا."
+},
+{
+"id": "java_exp_09",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "معماری AbstractQueuedSynchronizer (AQS) در java.util.concurrent",
+"question": "کلاس AbstractQueuedSynchronizer (AQS) چگونه زیربنای ابزارهایی مانند ReentrantLock، Semaphore و CountDownLatch را در جاوا تشکیل می‌دهد؟ نقش فیلد volatile int state و صف انتظار آن را توضیح دهید.",
+"code": null,
+"options": null,
+"correct_answer": "کلاس AQS یک فریم‌ورک پایه برای ساخت قفل‌ها و همگام‌سازهاست که وضعیت قفل را در یک فیلد volatile int state نگهداری کرده و با عملیات اتمیک CAS آن را تغییر می‌دهد (مثلاً تعداد ورودهای ReentrantLock یا شمارنده Semaphore/CountDownLatch). هر تردی که موفق به کسب state نشود، درون یک گره در صف پیوندی FIFO (نسخه بهینه‌شده CLH Queue) قرار گرفته و با LockSupport.park() به خواب می‌رود تا هنگام آزادسازی توسط ترد دارنده قفل، با unpark() بیدار شود.",
+"ai_rubric": "ارزیابی تسلط در سطح ارشد بر معماری داخلی پکیج java.util.concurrent و AQS."
+},
+{
+"id": "java_exp_10",
+"type": "short_answer",
+"sub_difficulty": "hard",
+"weight": 2.0,
+"topic": "نقاط امن JVM (Safepoints) و تاخیر Time-To-Safepoint (TTSP)",
+"question": "مفهوم JVM Safepoint چیست و چرا در HotSpot JVM اجرای یک حلقه شمارشی فشرده (Counted Loop) با شمارنده int و چند میلیارد تکرار می‌تواند باعث تاخیر شدید در رسیدن به Safepoint (TTSP) و توقف طولانی سایر تردها پیش از شروع GC شود؟",
+"code": null,
+"options": null,
+"correct_answer": "Safepoint نقطه‌ای در اجرای کد است که وضعیت حافظه و ریشه‌های شیء تردها کاملاً مشخص بوده و JVM می‌تواند عملیات سراسری (مثل شروع مکث GC یا Deoptimization) را ایمن انجام دهد. کامپایلر C2 برای بهینه‌سازی، بررسی Safepoint Poll را از داخل حلقه‌های شمارشی با شمارنده int (Counted Loops) حذف می‌کند و فقط در خروج حلقه می‌گذارد؛ بنابراین اگر یک ترد در چنین حلقه سنگینی گیر کند، تمام تردهای دیگر که به Safepoint رسیده‌اند مجبورند تا پایان آن حلقه منتظر بمانند (پدیده TTSP بالا).",
+"ai_rubric": "سنجش درک عمیق مهندسی عملکرد JVM، مکانیزم Safepoint Polling و عیب‌یابی مکث‌های پنهان."
+}
+]
+}
+}

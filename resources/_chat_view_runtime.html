@@ -1,0 +1,2310 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <link rel="stylesheet" href="assets/atom-one-dark.min.css">
+    <script src="assets/highlight.min.js"></script>
+    <script src="assets/chart.umd.min.js"></script>
+    <style>
+        :root {
+            /* این مقادیر پیش‌فرض هستند و با تغییر تم برنامه، بازنویسی می‌شوند */
+            --chat-font: Tahoma, sans-serif;
+            --chat-size: 15px;
+            --bg-color: transparent;
+            --text-color: #f1f1f1;
+            --panel-color: #212128;
+            --border-color: #33333d;
+            --muted-color: #9a9aa5;
+            --accent-color: #e5383b;
+
+            /* متغیرهای پیشرفته Glassmorphism، RGB و انیمیشن‌های نسل جدید برای کامپوننت‌های تعاملی و تحلیلی */
+            --panel-rgb: 33, 33, 40;
+            --text-rgb: 241, 241, 241;
+            --border-rgb: 51, 51, 61;
+            --muted-rgb: 154, 154, 165;
+            --accent-rgb: 229, 56, 59;
+            --glass-bg: rgba(var(--panel-rgb), 0.68);
+            --glass-border: rgba(var(--text-rgb), 0.08);
+            --glass-highlight: rgba(255, 255, 255, 0.04);
+            --card-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.35), 0 4px 12px -2px rgba(0, 0, 0, 0.2);
+            --card-hover-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.42), 0 0 20px -4px rgba(var(--accent-rgb), 0.22);
+            --accent-glow: rgba(var(--accent-rgb), 0.16);
+            --accent-soft: rgba(var(--accent-rgb), 0.12);
+            --chart-grid: rgba(var(--text-rgb), 0.07);
+            --radar-alt-fill: rgba(var(--muted-rgb), 0.18);
+            --radar-alt-border: rgba(var(--muted-rgb), 0.65);
+            --status-success: #10b981;
+            --status-warning: #f59e0b;
+            --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+            --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        body {
+            background-color: transparent; 
+            margin: 0;
+            padding: 0;
+            overflow: hidden; 
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: var(--chat-size) !important;
+        }
+        
+        #chat-content, table, th, td, p, div, span, li, ul, ol, h1, h2, h3, h4, h5, h6 {
+            font-family: var(--chat-font), Tahoma, sans-serif;
+        }
+
+        #scroll-container {
+            height: 100vh;
+            overflow-y: auto;
+            overflow-x: hidden;
+            direction: rtl; 
+            padding: 20px 25px; 
+            box-sizing: border-box;
+        }
+
+        #loading-indicator {
+            text-align: center;
+            color: var(--muted-color);
+            font-size: 13px;
+            padding: 10px 0;
+            display: none;
+        }
+
+        #chat-content {
+            color: var(--text-color);
+            line-height: 1.7;
+        }
+        
+        table {
+            border-collapse: separate;
+            border-spacing: 0;
+            width: 100%;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            overflow: hidden;
+            margin: 20px 0;
+        }
+        th, td {
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border-color);
+            border-left: 1px solid var(--border-color);
+        }
+        th:last-child, td:last-child {
+            border-left: none;
+        }
+        tr:last-child td {
+            border-bottom: none;
+        }
+        th {
+            background-color: var(--panel-color);
+            font-weight: bold;
+            text-align: right;
+        }
+
+        pre, code, pre *, code * {
+            font-family: Consolas, "Courier New", monospace !important;
+        }
+        
+        pre {
+            background-color: var(--panel-color);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 15px;
+            direction: ltr; 
+            text-align: left;
+            overflow-x: auto;
+        }
+        code {
+            background-color: rgba(128, 128, 128, 0.15);
+            padding: 2px 5px;
+            border-radius: 4px;
+        }
+        pre code {
+            background-color: transparent;
+            padding: 0;
+        }
+
+        ul, ol {
+            padding-right: 25px;
+        }
+        
+        ::-webkit-scrollbar {
+            width: 6px;
+            background-color: transparent;
+        }
+        ::-webkit-scrollbar-track {
+            background-color: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background-color: var(--accent-color);
+            border-radius: 3px;
+            min-height: 30px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            opacity: 0.8;
+        }
+
+        /* --- استایل حبابی پیام کاربر --- */
+        .user-msg-container {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            margin-bottom: 30px;
+        }
+        
+        .user-msg-bubble {
+            background-color: var(--accent-color);
+            color: #ffffff;
+            padding: 12px 20px;
+            border-radius: 16px;
+            border-top-right-radius: 4px;
+            max-width: 85%;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+        }
+        
+        .user-msg-bubble p:first-child { margin-top: 0; }
+        .user-msg-bubble p:last-child { margin-bottom: 0; }
+
+        /* --- کارت‌های فایل پیوست در بالای حباب پیام کاربر (In-Chat File Badges) --- */
+        .msg-attachments-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 8px;
+            max-width: 85%;
+        }
+
+        .msg-attachment-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 7px 13px;
+            border-radius: 12px;
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.88) 0%,
+                rgba(var(--panel-rgb), 0.65) 100%
+            );
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16), inset 0 1px 0 var(--glass-highlight);
+            transition: transform 0.22s var(--ease-smooth), border-color 0.22s ease, box-shadow 0.22s ease;
+            user-select: none;
+        }
+
+        .msg-attachment-badge:hover {
+            transform: translateY(-2px);
+            border-color: rgba(var(--accent-rgb), 0.45);
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22), 0 0 10px rgba(var(--accent-rgb), 0.16);
+        }
+
+        .msg-attachment-thumb {
+            width: 34px;
+            height: 34px;
+            border-radius: 7px;
+            object-fit: cover;
+            border: 1px solid rgba(var(--text-rgb), 0.18);
+            flex-shrink: 0;
+            background-color: rgba(0, 0, 0, 0.2);
+        }
+
+        .msg-attachment-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background: rgba(var(--accent-rgb), 0.14);
+            border: 1px solid rgba(var(--accent-rgb), 0.28);
+            font-size: 16px;
+            line-height: 1;
+            flex-shrink: 0;
+        }
+
+        .msg-attachment-info {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+        }
+
+        .msg-attachment-name {
+            font-family: Consolas, "Courier New", var(--chat-font), monospace !important;
+            font-size: 12.5px;
+            font-weight: 700;
+            color: var(--text-color);
+            direction: ltr;
+            text-align: left;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 220px;
+        }
+
+        .msg-attachment-meta {
+            font-size: 10.5px;
+            color: var(--muted-color);
+            direction: ltr;
+            text-align: left;
+            font-weight: 600;
+        }
+
+        /* --- استایل پیام هوش مصنوعی --- */
+        .ai-msg-container {
+            margin-bottom: 40px;
+        }
+
+        /* --- انیمیشن در حال نوشتن (Typing Indicator) --- */
+        .typing-indicator {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 16px 20px;
+            background-color: var(--panel-color);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            border-top-right-radius: 4px;
+            width: fit-content;
+            margin-bottom: 40px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.05);
+        }
+        
+        .typing-indicator span {
+            display: block;
+            width: 8px;
+            height: 8px;
+            background-color: var(--muted-color);
+            border-radius: 50%;
+            animation: typing 1.4s infinite ease-in-out both;
+        }
+        
+        .typing-indicator span:nth-child(1) { animation-delay: -0.32s; }
+        .typing-indicator span:nth-child(2) { animation-delay: -0.16s; }
+        
+        @keyframes typing {
+            0%, 80%, 100% { transform: scale(0); opacity: 0.4; }
+            40% { transform: scale(1); opacity: 1; }
+        }
+
+        /* --- استایل دکمه‌های آیکون‌دار نوار ابزار پیام --- */
+        .actions {
+            margin-top: 15px;
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            font-size: 13px;
+            font-family: Tahoma, sans-serif; 
+        }
+        
+        .actions a {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            color: var(--muted-color);
+            text-decoration: none;
+            font-weight: bold;
+            padding: 6px 12px;
+            border-radius: 6px;
+            background-color: transparent;
+            transition: all 0.2s ease;
+            outline: none !important;
+            -webkit-user-drag: none;
+            user-select: none;
+        }
+        
+        .actions a:hover {
+            color: var(--text-color);
+            background-color: rgba(128, 128, 128, 0.1);
+        }
+        
+        .action-icon {
+            width: 16px;
+            height: 16px;
+            background-color: var(--muted-color);
+            -webkit-mask-size: contain;
+            -webkit-mask-repeat: no-repeat;
+            -webkit-mask-position: center;
+            mask-size: contain;
+            mask-repeat: no-repeat;
+            mask-position: center;
+            transition: background-color 0.2s ease;
+        }
+        
+        .actions a:hover .action-icon {
+            background-color: var(--text-color);
+        }
+        
+        .icon-copy   { -webkit-mask-image: url('icons/Copy.svg'); mask-image: url('icons/Copy.svg'); }
+        .icon-regen  { -webkit-mask-image: url('icons/Reprocessing.svg'); mask-image: url('icons/Reprocessing.svg'); }
+        .icon-pdf    { -webkit-mask-image: url('icons/File-down.svg'); mask-image: url('icons/File-down.svg'); }
+        .icon-branch { -webkit-mask-image: url('icons/branch.svg'); mask-image: url('icons/branch.svg'); }
+
+        /* ========================================================================= */
+        /* --- استایل دکمه ترکیبی و منوی شناور شیشه‌ای بازتولید ۵ حالته (Split Regen) --- */
+        /* ========================================================================= */
+
+        .regen-split-group {
+            position: relative;
+            display: inline-flex;
+            align-items: stretch;
+            border-radius: 8px;
+            border: 1px solid transparent;
+            transition: border-color 0.2s ease, background-color 0.2s ease;
+        }
+        .regen-split-group:hover,
+        .regen-split-group.open {
+            background-color: rgba(var(--text-rgb), 0.05);
+            border-color: var(--glass-border);
+        }
+
+        .actions a.regen-main-btn {
+            border-top-right-radius: 7px;
+            border-bottom-right-radius: 7px;
+            border-top-left-radius: 0;
+            border-bottom-left-radius: 0;
+            padding: 6px 10px 6px 8px;
+            margin: 0;
+        }
+        .actions a.regen-main-btn:hover {
+            background-color: rgba(var(--text-rgb), 0.08);
+        }
+
+        .regen-dropdown-toggle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 7px;
+            background: transparent;
+            border: none;
+            border-right: 1px solid rgba(var(--text-rgb), 0.1);
+            border-top-left-radius: 7px;
+            border-bottom-left-radius: 7px;
+            color: var(--muted-color);
+            cursor: pointer;
+            outline: none;
+            transition: background-color 0.2s ease, color 0.2s ease;
+        }
+        .regen-dropdown-toggle:hover,
+        .regen-split-group.open .regen-dropdown-toggle {
+            color: var(--text-color);
+            background-color: rgba(var(--text-rgb), 0.1);
+        }
+
+        .regen-caret-svg {
+            width: 12px;
+            height: 12px;
+            stroke: currentColor;
+            stroke-width: 2.4;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            transition: transform 0.24s var(--ease-smooth);
+        }
+        .regen-split-group.open .regen-caret-svg {
+            transform: rotate(180deg);
+            color: var(--accent-color);
+        }
+
+        /* منوی بازشوی شیشه‌ای (Glassmorphic Popover) */
+        .regen-popover {
+            position: absolute;
+            right: 0;
+            top: calc(100% + 8px);
+            min-width: 215px;
+            padding: 6px;
+            border-radius: 12px;
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.96) 0%,
+                rgba(var(--panel-rgb), 0.86) 100%
+            );
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 14px 34px -6px rgba(0, 0, 0, 0.48), 0 4px 14px -2px rgba(0, 0, 0, 0.26), inset 0 1px 0 var(--glass-highlight);
+            z-index: 9500;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            transform: translateY(-6px) scale(0.96);
+            transform-origin: top right;
+            transition: opacity 0.2s var(--ease-smooth), transform 0.22s var(--ease-spring), visibility 0.2s;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        /* باز شدن به سمت بالا برای آخرین پیام چت جهت جلوگیری از بریده شدن در لبه پایین صفحه */
+        .regen-popover.drop-up {
+            top: auto;
+            bottom: calc(100% + 8px);
+            transform: translateY(6px) scale(0.96);
+            transform-origin: bottom right;
+        }
+
+        .regen-split-group.open .regen-popover {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            transform: translateY(0) scale(1);
+        }
+
+        .regen-popover-header {
+            font-size: 11px;
+            font-weight: 700;
+            color: var(--muted-color);
+            padding: 5px 10px 4px 10px;
+            border-bottom: 1px solid rgba(var(--text-rgb), 0.07);
+            margin-bottom: 3px;
+            user-select: none;
+        }
+
+        .actions .regen-popover a.regen-menu-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--text-color);
+            background: transparent;
+            text-decoration: none !important;
+            transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+            white-space: nowrap;
+        }
+        .actions .regen-popover a.regen-menu-item:hover {
+            background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.14) 0%, rgba(var(--accent-rgb), 0.24) 100%);
+            color: var(--text-color);
+            transform: translateX(-2px);
+        }
+
+        .regen-item-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            background: rgba(var(--text-rgb), 0.06);
+            border: 1px solid rgba(var(--text-rgb), 0.08);
+            color: var(--accent-color);
+            flex-shrink: 0;
+            transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+        }
+        .actions .regen-popover a.regen-menu-item:hover .regen-item-icon {
+            background: var(--accent-color);
+            border-color: var(--accent-color);
+            color: #ffffff;
+        }
+        .regen-item-icon svg {
+            width: 14px;
+            height: 14px;
+            stroke: currentColor;
+            stroke-width: 2.1;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .regen-item-text {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            line-height: 1.3;
+        }
+        .regen-item-sub {
+            font-size: 10.5px;
+            color: var(--muted-color);
+            font-weight: 500;
+        }
+
+        /* ========================================================= */
+        /* --- استایل‌های مربوط به کارت‌های مستندات ساب‌ایجنت --- */
+        /* ========================================================= */
+
+        .docs-container {
+            margin-top: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            border-top: 1px dashed var(--border-color);
+            padding-top: 15px;
+        }
+        .docs-header {
+            font-size: 14px;
+            color: var(--text-color);
+            font-weight: bold;
+            margin-bottom: 5px;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .doc-card {
+            background-color: rgba(128, 128, 128, 0.05);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 12px 15px;
+            text-decoration: none;
+            transition: all 0.2s ease;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .doc-card:hover {
+            background-color: rgba(128, 128, 128, 0.1);
+            border-color: var(--accent-color);
+            transform: translateY(-2px);
+        }
+        .doc-title {
+            color: var(--accent-color);
+            font-weight: bold;
+            font-size: 15px;
+        }
+        .doc-body {
+            color: var(--muted-color);
+            font-size: 13px;
+            line-height: 1.6;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        .doc-link {
+            color: var(--text-color);
+            font-size: 11px;
+            opacity: 0.6;
+            direction: ltr;
+            text-align: left;
+            margin-top: 4px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* ========================================================================= */
+        /* --- استایل‌های نسل جدید Generative UI (Glassmorphism & Interactive UI) --- */
+        /* ========================================================================= */
+
+        .gen-ui-wrapper {
+            margin-top: 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        /* ۱. کارت‌های شیشه‌ای چندلایه (Glassmorphic Copilot Cards & Callouts) */
+        .copilot-card, .gen-card {
+            position: relative;
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.85) 0%,
+                rgba(var(--panel-rgb), 0.55) 100%
+            );
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--glass-border);
+            border-right: 4px solid var(--accent-color);
+            border-radius: 14px;
+            padding: 16px 20px;
+            box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-highlight);
+            transition: transform 0.28s var(--ease-smooth), box-shadow 0.28s var(--ease-smooth), border-color 0.28s var(--ease-smooth);
+            overflow: hidden;
+        }
+        .copilot-card::before, .gen-card::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 120px;
+            height: 120px;
+            background: radial-gradient(circle at top right, var(--accent-glow), transparent 70%);
+            pointer-events: none;
+            opacity: 0.7;
+        }
+        .copilot-card:hover, .gen-card:hover {
+            transform: translateY(-2px);
+            box-shadow: var(--card-hover-shadow), inset 0 1px 0 var(--glass-highlight);
+            border-color: rgba(var(--accent-rgb), 0.35);
+        }
+
+        .copilot-card.hint-card, .gen-card.hint-card {
+            border-right-color: #f59e0b;
+            --accent-glow: rgba(245, 158, 11, 0.14);
+        }
+        .copilot-card.challenge-card, .gen-card.challenge-card {
+            border-right-color: #ef4444;
+            --accent-glow: rgba(239, 68, 68, 0.14);
+        }
+        .copilot-card.skill-card, .gen-card.skill-card {
+            border-right-color: #10b981;
+            --accent-glow: rgba(16, 185, 129, 0.14);
+        }
+        .copilot-card.arch-card, .gen-card.arch-card {
+            border-right-color: #3b82f6;
+            --accent-glow: rgba(59, 130, 246, 0.14);
+        }
+
+        .copilot-card-header, .gen-card-header {
+            font-weight: 700;
+            font-size: 15px;
+            color: var(--text-color);
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            position: relative;
+            z-index: 1;
+        }
+        .copilot-card-title-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .copilot-card-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            border-radius: 8px;
+            background: rgba(var(--text-rgb), 0.06);
+            border: 1px solid var(--glass-border);
+            font-size: 14px;
+        }
+
+        /* برچسب‌های وضعیت متالیک (Metallic Status Badges) */
+        .copilot-badge, .gen-card-badge {
+            font-size: 11px;
+            font-weight: 600;
+            padding: 3px 10px;
+            border-radius: 9999px;
+            background: linear-gradient(135deg, rgba(var(--text-rgb), 0.12) 0%, rgba(var(--text-rgb), 0.04) 100%);
+            border: 1px solid rgba(var(--text-rgb), 0.14);
+            color: var(--text-color);
+            letter-spacing: 0.2px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            white-space: nowrap;
+        }
+        .copilot-card.hint-card .copilot-badge, .gen-card.hint-card .gen-card-badge {
+            color: #fbbf24;
+            border-color: rgba(245, 158, 11, 0.35);
+            background: rgba(245, 158, 11, 0.12);
+        }
+        .copilot-card.challenge-card .copilot-badge, .gen-card.challenge-card .gen-card-badge {
+            color: #f87171;
+            border-color: rgba(239, 68, 68, 0.35);
+            background: rgba(239, 68, 68, 0.12);
+        }
+        .copilot-card.skill-card .copilot-badge, .gen-card.skill-card .gen-card-badge {
+            color: #34d399;
+            border-color: rgba(16, 185, 129, 0.35);
+            background: rgba(16, 185, 129, 0.12);
+        }
+        .copilot-card.arch-card .copilot-badge, .gen-card.arch-card .gen-card-badge {
+            color: #60a5fa;
+            border-color: rgba(59, 130, 246, 0.35);
+            background: rgba(59, 130, 246, 0.12);
+        }
+
+        .copilot-card-body, .gen-card-body {
+            font-size: 14px;
+            color: var(--text-color);
+            opacity: 0.92;
+            line-height: 1.75;
+            position: relative;
+            z-index: 1;
+        }
+        .copilot-card-body p:first-child, .gen-card-body p:first-child { margin-top: 0; }
+        .copilot-card-body p:last-child, .gen-card-body p:last-child { margin-bottom: 0; }
+
+        /* ۲. چک‌لیست تعاملی پروژه با چک‌باکس برداری (SVG) و نوار پیشرفت زنده */
+        .gen-checklist {
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.88) 0%,
+                rgba(var(--panel-rgb), 0.62) 100%
+            );
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--glass-border);
+            border-radius: 14px;
+            padding: 18px 20px;
+            box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-highlight);
+        }
+        .gen-checklist-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            font-weight: 700;
+            font-size: 14px;
+            color: var(--text-color);
+        }
+        .gen-progress-text {
+            font-size: 12px;
+            color: var(--accent-color);
+            font-weight: 700;
+            direction: ltr;
+            padding: 2px 10px;
+            border-radius: 9999px;
+            background: var(--accent-soft);
+            border: 1px solid rgba(var(--accent-rgb), 0.25);
+            transition: transform 0.25s var(--ease-spring), background-color 0.25s ease;
+        }
+        .gen-progress-text.pulse {
+            transform: scale(1.08);
+        }
+
+        /* نوار پیشرفت مدرن (Progress Bar) */
+        .progress-bar, .gen-progress-bar-bg {
+            width: 100%;
+            height: 7px;
+            background-color: rgba(var(--text-rgb), 0.08);
+            border-radius: 9999px;
+            overflow: hidden;
+            margin-bottom: 16px;
+            position: relative;
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+        }
+        .progress-bar-fill, .gen-progress-bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent-color) 0%, rgba(var(--accent-rgb), 0.75) 100%);
+            border-radius: 9999px;
+            width: 0%;
+            transition: width 0.55s var(--ease-smooth);
+            box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.55);
+        }
+
+        .gen-task-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            padding: 10px 12px;
+            margin-bottom: 4px;
+            border-radius: 10px;
+            border: 1px solid transparent;
+            cursor: pointer;
+            transition: background-color 0.2s var(--ease-smooth), border-color 0.2s var(--ease-smooth), transform 0.15s ease;
+            user-select: none;
+            position: relative;
+        }
+        .gen-task-item:last-child {
+            margin-bottom: 0;
+        }
+        .gen-task-item:hover {
+            background-color: rgba(var(--text-rgb), 0.04);
+            border-color: rgba(var(--text-rgb), 0.06);
+        }
+        .gen-task-item:active {
+            transform: scale(0.995);
+        }
+
+        /* چک‌باکس سفارشی برداری (Custom Vector SVG Checkbox) با انیمیشن فنری */
+        .gen-task-item input[type="checkbox"] {
+            appearance: none;
+            -webkit-appearance: none;
+            width: 20px;
+            height: 20px;
+            border: 2px solid rgba(var(--text-rgb), 0.28);
+            border-radius: 6px;
+            margin-top: 2px;
+            cursor: pointer;
+            position: relative;
+            flex-shrink: 0;
+            background-color: rgba(var(--panel-rgb), 0.5);
+            transition: background-color 0.25s var(--ease-smooth), border-color 0.25s var(--ease-smooth), transform 0.3s var(--ease-spring), box-shadow 0.25s ease;
+        }
+        .gen-task-item:hover input[type="checkbox"]:not(:checked) {
+            border-color: var(--accent-color);
+            box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
+        }
+        .gen-task-item input[type="checkbox"]:checked {
+            background-color: var(--accent-color);
+            border-color: var(--accent-color);
+            transform: scale(1.06);
+            box-shadow: 0 3px 10px rgba(var(--accent-rgb), 0.4);
+        }
+        .gen-task-item input[type="checkbox"]::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'%3E%3C/polyline%3E%3C/svg%3E");
+            background-size: 13px 13px;
+            background-position: center;
+            background-repeat: no-repeat;
+            transform: scale(0) rotate(-12deg);
+            opacity: 0;
+            transition: transform 0.28s var(--ease-spring), opacity 0.2s ease;
+        }
+        .gen-task-item input[type="checkbox"]:checked::after {
+            transform: scale(1) rotate(0deg);
+            opacity: 1;
+        }
+
+        /* پشتیبانی از المان SVG صریح در صورت رندر از سمت chat_panel */
+        .custom-checkbox {
+            width: 20px;
+            height: 20px;
+            border: 2px solid rgba(var(--text-rgb), 0.28);
+            border-radius: 6px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            margin-top: 2px;
+            background-color: rgba(var(--panel-rgb), 0.5);
+            transition: all 0.28s var(--ease-spring);
+            pointer-events: none;
+        }
+        .custom-checkbox svg {
+            width: 13px;
+            height: 13px;
+            stroke: #ffffff;
+            stroke-width: 3.2;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            transform: scale(0);
+            opacity: 0;
+            transition: transform 0.28s var(--ease-spring), opacity 0.2s ease;
+        }
+        .gen-task-item.completed .custom-checkbox,
+        .gen-task-item input[type="checkbox"]:checked + .custom-checkbox {
+            background-color: var(--accent-color);
+            border-color: var(--accent-color);
+            box-shadow: 0 3px 10px rgba(var(--accent-rgb), 0.4);
+        }
+        .gen-task-item.completed .custom-checkbox svg,
+        .gen-task-item input[type="checkbox"]:checked + .custom-checkbox svg {
+            transform: scale(1);
+            opacity: 1;
+        }
+
+        .gen-task-label {
+            font-size: 14px;
+            color: var(--text-color);
+            line-height: 1.65;
+            transition: color 0.28s ease, opacity 0.28s ease, transform 0.28s ease;
+            flex: 1;
+        }
+        .gen-task-item.completed .gen-task-label {
+            text-decoration: line-through;
+            color: var(--muted-color);
+            opacity: 0.55;
+        }
+
+        /* ۳. فرم‌های تعاملی انتخاب تکنولوژی (Modern Interactive Tech Stack Form) */
+        .gen-form-card {
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.88) 0%,
+                rgba(var(--panel-rgb), 0.62) 100%
+            );
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid var(--glass-border);
+            border-radius: 14px;
+            padding: 18px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-highlight);
+        }
+        .gen-form-title {
+            font-weight: 700;
+            font-size: 15px;
+            color: var(--text-color);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid var(--glass-border);
+        }
+        .gen-form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .gen-form-label {
+            font-size: 13px;
+            color: var(--muted-color);
+            font-weight: 600;
+        }
+        .gen-form-select, .gen-form-input {
+            background-color: rgba(var(--text-rgb), 0.05);
+            color: var(--text-color);
+            border: 1px solid rgba(var(--text-rgb), 0.12);
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-family: var(--chat-font), Tahoma, sans-serif;
+            font-size: 13px;
+            outline: none;
+            transition: border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
+        }
+        .gen-form-select option {
+            background-color: var(--panel-color);
+            color: var(--text-color);
+        }
+        .gen-form-select:hover:not(:disabled), .gen-form-input:hover:not(:disabled) {
+            border-color: rgba(var(--text-rgb), 0.24);
+        }
+        .gen-form-select:focus, .gen-form-input:focus {
+            border-color: var(--accent-color);
+            box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
+            background-color: rgba(var(--panel-rgb), 0.9);
+        }
+        .gen-form-options {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        /* چیپ‌های گزینش مدرن (Tag/Chip Selectors) */
+        .gen-option-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 14px;
+            background-color: rgba(var(--text-rgb), 0.04);
+            color: var(--text-color);
+            border: 1px solid rgba(var(--text-rgb), 0.12);
+            border-radius: 9999px;
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+            transition: all 0.22s var(--ease-spring);
+        }
+        .gen-option-pill:hover {
+            border-color: rgba(var(--accent-rgb), 0.5);
+            background-color: rgba(var(--accent-rgb), 0.08);
+            transform: translateY(-1px);
+        }
+        .gen-option-pill.selected {
+            background: linear-gradient(135deg, var(--accent-color) 0%, rgba(var(--accent-rgb), 0.82) 100%);
+            color: #ffffff;
+            border-color: var(--accent-color);
+            box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.32);
+            transform: translateY(-1px);
+        }
+
+        /* دکمه ارسال فرم با گرادیانت ظریف و ترنزیشن پویا */
+        .gen-form-submit {
+            align-self: flex-start;
+            background: linear-gradient(135deg, var(--accent-color) 0%, rgba(var(--accent-rgb), 0.82) 100%);
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 10px;
+            padding: 9px 22px;
+            font-family: var(--chat-font), Tahoma, sans-serif;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(var(--accent-rgb), 0.3);
+            transition: transform 0.2s var(--ease-spring), box-shadow 0.2s ease, opacity 0.2s ease;
+            margin-top: 6px;
+        }
+        .gen-form-submit:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(var(--accent-rgb), 0.45);
+        }
+        .gen-form-submit:active:not(:disabled) {
+            transform: translateY(0) scale(0.97);
+        }
+        .gen-form-submit:disabled {
+            opacity: 0.65;
+            cursor: default;
+            box-shadow: none;
+        }
+
+        /* ۴. دکمه‌های پیشنهاد هوشمند کپسولی (Capsule Action Chips with Accent Glow) */
+        .gen-chips-container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 14px;
+        }
+        .action-chip, .gen-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            background: linear-gradient(
+                135deg,
+                rgba(var(--panel-rgb), 0.85) 0%,
+                rgba(var(--panel-rgb), 0.6) 100%
+            );
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            color: var(--text-color);
+            border: 1px solid rgba(var(--text-rgb), 0.12);
+            border-radius: 9999px;
+            padding: 7px 16px;
+            font-family: var(--chat-font), Tahoma, sans-serif;
+            font-size: 12.5px;
+            font-weight: 600;
+            text-decoration: none !important;
+            cursor: pointer;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12), inset 0 1px 0 var(--glass-highlight);
+            transition: transform 0.24s var(--ease-spring), box-shadow 0.24s var(--ease-smooth), background 0.24s ease, border-color 0.24s ease, color 0.2s ease;
+            user-select: none;
+        }
+        .action-chip:hover, .gen-chip:hover {
+            background: linear-gradient(135deg, var(--accent-color) 0%, rgba(var(--accent-rgb), 0.85) 100%);
+            color: #ffffff !important;
+            border-color: var(--accent-color);
+            transform: translateY(-2px);
+            box-shadow: 0 6px 18px rgba(var(--accent-rgb), 0.38), 0 0 12px rgba(var(--accent-rgb), 0.25);
+        }
+        .action-chip:active, .gen-chip:active {
+            transform: translateY(0) scale(0.96);
+            box-shadow: 0 2px 6px rgba(var(--accent-rgb), 0.25);
+        }
+
+        /* ========================================================================= */
+        /* --- استایل‌های ۵ کامپوننت تحلیلی و بصری جدید (Analytical & Visual UI) --- */
+        /* ========================================================================= */
+
+        /* ۵. درخت بصری و تعاملی معماری پروژه (.tree-card) */
+        .tree-card {
+            border-right-color: #3b82f6;
+            --accent-glow: rgba(59, 130, 246, 0.16);
+        }
+        .tree-copy-all-btn {
+            padding: 5px 14px !important;
+            font-size: 12px !important;
+        }
+        .tree-canvas-container {
+            direction: ltr;
+            text-align: left;
+            background: rgba(0, 0, 0, 0.16);
+            border: 1px solid var(--glass-border);
+            border-radius: 10px;
+            padding: 12px 14px;
+            margin-top: 8px;
+            overflow-x: auto;
+            font-family: Consolas, "Courier New", monospace !important;
+        }
+        .tree-node {
+            position: relative;
+        }
+        .tree-children {
+            margin-left: 19px;
+            padding-left: 12px;
+            border-left: 1px dashed rgba(var(--text-rgb), 0.15);
+            overflow: hidden;
+            transition: max-height 0.25s var(--ease-smooth), opacity 0.2s ease;
+        }
+        .folder-node.collapsed > .tree-children {
+            display: none;
+        }
+        .tree-item-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 5px 8px;
+            border-radius: 7px;
+            cursor: pointer;
+            transition: background-color 0.18s ease;
+            position: relative;
+        }
+        .tree-item-row:hover {
+            background-color: rgba(var(--text-rgb), 0.06);
+        }
+        .tree-caret {
+            display: inline-block;
+            width: 14px;
+            text-align: center;
+            color: var(--muted-color);
+            font-size: 12px;
+            transition: transform 0.2s ease;
+            user-select: none;
+        }
+        .folder-node.collapsed > .tree-item-row .tree-caret {
+            transform: rotate(-90deg);
+        }
+        .tree-caret-placeholder {
+            display: inline-block;
+            width: 14px;
+        }
+        .tree-folder-icon {
+            color: #fbbf24;
+            flex-shrink: 0;
+        }
+        .tree-file-badge {
+            font-size: 10px;
+            font-weight: 700;
+            padding: 1px 6px;
+            border-radius: 4px;
+            border: 1px solid;
+            font-family: Consolas, monospace !important;
+            flex-shrink: 0;
+        }
+        .tree-item-name {
+            font-family: Consolas, "Courier New", monospace !important;
+            font-size: 13px;
+            color: var(--text-color);
+            font-weight: 600;
+        }
+        .folder-name {
+            color: #60a5fa;
+        }
+        .tree-item-desc {
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: 11.5px;
+            color: var(--muted-color);
+            margin-left: 8px;
+            direction: rtl;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 280px;
+        }
+        .tree-path-copy-btn {
+            margin-left: auto;
+            opacity: 0;
+            background: rgba(var(--accent-rgb), 0.15);
+            color: var(--text-color);
+            border: 1px solid rgba(var(--accent-rgb), 0.35);
+            border-radius: 9999px;
+            padding: 2px 10px;
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: 11px;
+            cursor: pointer;
+            transition: opacity 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+        }
+        .tree-item-row:hover .tree-path-copy-btn {
+            opacity: 1;
+        }
+        .tree-path-copy-btn:hover {
+            background: var(--accent-color);
+            color: #ffffff;
+            transform: scale(1.04);
+        }
+
+        /* ۶ و ۷. بوم‌های نمودار Chart.js (Benchmark Bar Chart & Security Radar Chart) */
+        .chart-canvas-wrap {
+            position: relative;
+            width: 100%;
+            margin: 10px 0 6px 0;
+            padding: 8px;
+            box-sizing: border-box;
+            background: rgba(0, 0, 0, 0.1);
+            border: 1px solid var(--glass-border);
+            border-radius: 12px;
+        }
+        .benchmark-bars-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 8px;
+        }
+        .benchmark-bars-list.chart-js-active {
+            display: none;
+        }
+        .benchmark-row {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            padding: 6px 8px;
+            border-radius: 8px;
+            transition: background-color 0.2s ease;
+        }
+        .benchmark-row:hover {
+            background-color: rgba(var(--text-rgb), 0.04);
+        }
+        .benchmark-row-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 13px;
+        }
+        .benchmark-label {
+            font-weight: 600;
+            color: var(--text-color);
+            font-family: Consolas, var(--chat-font), monospace;
+        }
+        .benchmark-val {
+            font-size: 12px;
+            color: var(--accent-color);
+            font-weight: 700;
+            direction: ltr;
+        }
+        .benchmark-track {
+            width: 100%;
+            height: 10px;
+            background: rgba(var(--text-rgb), 0.07);
+            border-radius: 6px;
+            overflow: hidden;
+        }
+        .benchmark-fill {
+            height: 100%;
+            border-radius: 6px;
+            background: linear-gradient(90deg, var(--accent-color) 0%, rgba(var(--accent-rgb), 0.65) 100%);
+            box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.35);
+            transition: width 0.6s var(--ease-smooth);
+        }
+
+        .radar-summary-table {
+            margin: 10px 0 0 0 !important;
+            font-size: 12.5px;
+            border-radius: 10px;
+        }
+        .radar-summary-table th, .radar-summary-table td {
+            padding: 8px 12px !important;
+        }
+        .radar-score-rec {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            background: var(--accent-soft);
+            color: var(--accent-color);
+            border: 1px solid rgba(var(--accent-rgb), 0.3);
+            font-weight: 700;
+            direction: ltr;
+        }
+        .radar-score-alt {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            background: rgba(var(--muted-rgb), 0.14);
+            color: var(--muted-color);
+            font-weight: 600;
+            direction: ltr;
+        }
+
+        /* ۸. ماتریس تعاملی ارزیابی مزایا و معایب (.matrix-table) */
+        .matrix-table-wrapper {
+            overflow-x: auto;
+            margin-top: 8px;
+            border-radius: 10px;
+        }
+        .matrix-table {
+            margin: 0 !important;
+            border: 1px solid var(--glass-border) !important;
+            background: rgba(0, 0, 0, 0.12);
+        }
+        .matrix-table tbody tr:nth-child(even) {
+            background-color: rgba(var(--text-rgb), 0.025);
+        }
+        .matrix-table tbody tr:hover {
+            background-color: rgba(var(--text-rgb), 0.05);
+        }
+        .matrix-th-inner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .matrix-winner-head {
+            background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.18) 0%, rgba(var(--panel-rgb), 0.9) 100%) !important;
+            border-bottom: 2px solid var(--accent-color) !important;
+        }
+        .matrix-winner-col {
+            background-color: rgba(var(--accent-rgb), 0.045);
+        }
+        .matrix-recommended-badge {
+            font-size: 10.5px;
+            font-weight: 700;
+            padding: 2px 9px;
+            border-radius: 9999px;
+            background: linear-gradient(135deg, var(--accent-color) 0%, rgba(var(--accent-rgb), 0.8) 100%);
+            color: #ffffff;
+            box-shadow: 0 2px 8px rgba(var(--accent-rgb), 0.35);
+            white-space: nowrap;
+        }
+        .matrix-mono {
+            font-family: Consolas, "Courier New", var(--chat-font), monospace !important;
+            font-weight: 700;
+            font-size: 13px;
+        }
+        .status-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-left: 8px;
+            vertical-align: middle;
+        }
+        .status-dot-neon {
+            background-color: var(--status-success);
+            box-shadow: 0 0 8px var(--status-success);
+        }
+        .status-dot-amber {
+            background-color: var(--status-warning);
+            box-shadow: 0 0 6px rgba(245, 158, 11, 0.45);
+        }
+
+        /* ۹. کارنامه کیفیت و استاندارد کد (.scorecard-widget) */
+        .scorecard-widget {
+            border-right-color: #10b981;
+        }
+        .scorecard-main-grid {
+            display: flex;
+            align-items: center;
+            gap: 22px;
+            margin-top: 8px;
+            flex-wrap: wrap;
+        }
+        .scorecard-gauge-box {
+            position: relative;
+            width: 104px;
+            height: 104px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .scorecard-circular-svg {
+            width: 104px;
+            height: 104px;
+            transform: rotate(-90deg);
+        }
+        .scorecard-circle-bg {
+            fill: none;
+            stroke: rgba(var(--text-rgb), 0.1);
+            stroke-width: 8;
+        }
+        .scorecard-circle-fg {
+            fill: none;
+            stroke-width: 8;
+            stroke-linecap: round;
+            transition: stroke-dashoffset 0.8s var(--ease-smooth);
+            filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.35));
+        }
+        .scorecard-gauge-Number {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            direction: ltr;
+        }
+        .scorecard-big-num {
+            font-size: 22px;
+            font-weight: 800;
+            color: var(--text-color);
+            line-height: 1.1;
+        }
+        .scorecard-num-sub {
+            font-size: 10px;
+            color: var(--muted-color);
+        }
+        .scorecard-metrics-col {
+            flex: 1;
+            min-width: 220px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .scorecard-summary-text {
+            font-size: 13.5px;
+            color: var(--text-color);
+            opacity: 0.9;
+            margin-bottom: 2px;
+        }
+        .scorecard-metric-row {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .scorecard-metric-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12.5px;
+            font-weight: 600;
+        }
+        .scorecard-metric-val {
+            color: var(--accent-color);
+            direction: ltr;
+            font-weight: 700;
+        }
+        .scorecard-bar-bg {
+            margin-bottom: 0 !important;
+            height: 6px !important;
+        }
+
+        /* جعبه‌های راهنمایی آکاردئونی تاشو (Spoiler Hints) در کارنامه کد */
+        .scorecard-spoilers-wrap {
+            margin-top: 16px;
+            padding-top: 12px;
+            border-top: 1px dashed var(--glass-border);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .scorecard-spoilers-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--muted-color);
+            margin-bottom: 2px;
+        }
+        .scorecard-spoiler {
+            background: rgba(var(--text-rgb), 0.035);
+            border: 1px solid var(--glass-border);
+            border-radius: 10px;
+            padding: 10px 14px;
+            cursor: pointer;
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+            user-select: none;
+        }
+        .scorecard-spoiler:hover {
+            background: rgba(var(--text-rgb), 0.06);
+            border-color: rgba(var(--accent-rgb), 0.35);
+        }
+        .scorecard-spoiler-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--text-color);
+        }
+        .scorecard-spoiler-chevron {
+            font-size: 11px;
+            color: var(--muted-color);
+            transition: transform 0.25s var(--ease-smooth);
+        }
+        .scorecard-spoiler.open .scorecard-spoiler-chevron {
+            transform: rotate(-90deg);
+            color: var(--accent-color);
+        }
+        .scorecard-spoiler-body {
+            display: none;
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(var(--text-rgb), 0.06);
+            font-size: 13px;
+            color: var(--text-color);
+            opacity: 0.9;
+            line-height: 1.7;
+        }
+        .scorecard-spoiler.open .scorecard-spoiler-body {
+            display: block;
+        }
+
+        /* پنجره اطلاعاتی شناور سفارشی (Floating Glass Tooltip) */
+        #ccr-floating-tooltip {
+            position: fixed;
+            z-index: 9999;
+            pointer-events: none;
+            background: rgba(18, 18, 24, 0.94);
+            color: #f8fafc;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 8px;
+            padding: 6px 12px;
+            font-size: 12px;
+            line-height: 1.5;
+            max-width: 300px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            opacity: 0;
+            transform: translateY(4px);
+            transition: opacity 0.15s ease, transform 0.15s ease;
+        }
+        #ccr-floating-tooltip.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+    
+        .actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .actions a {
+            outline: none !important;
+            -webkit-user-drag: none;
+            user-select: none;
+        }
+        .actions a:focus {
+            outline: none !important;
+        }
+        .var-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+            background-color: transparent;
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            font-size: 11px;
+            transition: all 0.2s ease;
+            text-decoration: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+        .var-btn:hover {
+            background-color: var(--accent-color) !important;
+            color: #ffffff !important;
+            border-color: var(--accent-color) !important;
+        }
+        .var-text {
+            font-size: 12px;
+            color: var(--muted-color);
+            font-weight: 600;
+            user-select: none;
+            min-width: 35px;
+            text-align: center;
+        }
+        /* استایل کارت‌های فایل پیوست در بالای حباب پیام کاربر */
+        .msg-attachments-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 8px;
+            max-width: 85%;
+        }
+        .msg-attachment-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            border-radius: 12px;
+            background: rgba(var(--panel-rgb), 0.78);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+        }
+        .msg-attachment-thumb {
+            width: 32px;
+            height: 32px;
+            border-radius: 6px;
+            object-fit: cover;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+        .msg-attachment-icon {
+            font-size: 18px;
+            line-height: 1;
+        }
+        .msg-attachment-info {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .msg-attachment-name {
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-color);
+            direction: ltr;
+            text-align: left;
+        }
+        .msg-attachment-meta {
+            font-size: 10.5px;
+            color: var(--muted-color);
+            direction: ltr;
+            text-align: left;
+        }
+        </style>
+        
+    
+    <!-- متغیرهای پویای پایتون در اینجا تزریق می‌شوند تا اولویت بالاتری داشته باشند -->
+    <style id="dynamic-font">
+        
+            :root {
+                --chat-font: "B Koodak";
+                --chat-size: 13px;
+                --bg-color: transparent;
+                --text-color: #f1f1f1;
+                --panel-color: #212128;
+                --border-color: #33333d;
+                --muted-color: #9a9aa5;
+                --accent-color: #ec4899;
+                --panel-rgb: 33, 33, 40;
+                --text-rgb: 241, 241, 241;
+                --border-rgb: 51, 51, 61;
+                --muted-rgb: 154, 154, 165;
+                --accent-rgb: 236, 72, 153;
+                --glass-bg: rgba(33, 33, 40, 0.72);
+                --glass-border: rgba(255, 255, 255, 0.08);
+                --glass-highlight: rgba(255, 255, 255, 0.05);
+                --card-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.45), 0 4px 12px -2px rgba(0, 0, 0, 0.28);
+                --accent-glow: rgba(236, 72, 153, 0.16);
+                --accent-soft: rgba(236, 72, 153, 0.12);
+                --chart-grid: rgba(241, 241, 241, 0.07);
+                --radar-alt-fill: rgba(154, 154, 165, 0.18);
+                --radar-alt-border: rgba(154, 154, 165, 0.72);
+                --status-success: #10b981;
+                --status-warning: #f59e0b;
+            }
+        
+    
+        .actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .actions a {
+            outline: none !important;
+            -webkit-user-drag: none;
+            user-select: none;
+        }
+        .actions a:focus {
+            outline: none !important;
+        }
+        .var-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+            background-color: transparent;
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            font-size: 11px;
+            transition: all 0.2s ease;
+            text-decoration: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+        .var-btn:hover {
+            background-color: var(--accent-color) !important;
+            color: #ffffff !important;
+            border-color: var(--accent-color) !important;
+        }
+        .var-text {
+            font-size: 12px;
+            color: var(--muted-color);
+            font-weight: 600;
+            user-select: none;
+            min-width: 35px;
+            text-align: center;
+        }
+        /* استایل کارت‌های فایل پیوست در بالای حباب پیام کاربر */
+        .msg-attachments-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 8px;
+            max-width: 85%;
+        }
+        .msg-attachment-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            border-radius: 12px;
+            background: rgba(var(--panel-rgb), 0.78);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+        }
+        .msg-attachment-thumb {
+            width: 32px;
+            height: 32px;
+            border-radius: 6px;
+            object-fit: cover;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+        .msg-attachment-icon {
+            font-size: 18px;
+            line-height: 1;
+        }
+        .msg-attachment-info {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .msg-attachment-name {
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-color);
+            direction: ltr;
+            text-align: left;
+        }
+        .msg-attachment-meta {
+            font-size: 10.5px;
+            color: var(--muted-color);
+            direction: ltr;
+            text-align: left;
+        }
+        </style>
+        
+</head>
+<body>
+    <div id="scroll-container">
+        <div id="loading-indicator">⏳ در حال بارگذاری پیام‌های قدیمی...</div>
+        <div id="chat-content"></div>
+    </div>
+    <div id="ccr-floating-tooltip"></div>
+
+    <script>
+        let allMessages = [];
+        let renderIndex = 0;
+        const BATCH_SIZE = 10;
+        let scrollContainer = document.getElementById('scroll-container');
+        let chatContent = document.getElementById('chat-content');
+        let floatingTooltip = document.getElementById('ccr-floating-tooltip');
+        let isLoading = false;
+        window._ccrChartInstances = {};
+
+        function highlightAll() {
+            if (typeof hljs !== 'undefined') {
+                document.querySelectorAll('pre code').forEach((block) => {
+                    hljs.highlightElement(block);
+                });
+            }
+        }
+
+        // =================================================================
+        // ساخت و مدیریت دکمه ترکیبی بازتولید ۵ حالته (Split Dropdown Button)
+        // =================================================================
+
+        function buildSplitRegenMarkup(msgIdx) {
+            return `
+                <div class="regen-split-group" data-msg-idx="${msgIdx}">
+                    <a href="http://app.action/regenerate?idx=${msgIdx}&mode=normal"
+                       class="regen-main-btn"
+                       onclick="onRegenOptionSelect(event, ${msgIdx}, 'normal')"
+                       title="پردازش مجدد استاندارد (Normal)">
+                        <div class="action-icon icon-regen"></div> پردازش مجدد
+                    </a>
+                    <button type="button"
+                            class="regen-dropdown-toggle"
+                            onclick="toggleRegenMenu(event, ${msgIdx})"
+                            title="گزینه‌های پیشرفته بازتولید پاسخ">
+                        <svg class="regen-caret-svg" viewBox="0 0 24 24">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </button>
+                    <div class="regen-popover" id="regen-popover-${msgIdx}">
+                        <div class="regen-popover-header">حالت بازتولید پاسخ را انتخاب کنید:</div>
+                        <a href="http://app.action/regenerate?idx=${msgIdx}&mode=longer"
+                           class="regen-menu-item"
+                           onclick="onRegenOptionSelect(event, ${msgIdx}, 'longer')">
+                            <span class="regen-item-icon">
+                                <svg viewBox="0 0 24 24">
+                                    <line x1="21" y1="10" x2="3" y2="10"></line>
+                                    <line x1="21" y1="6" x2="3" y2="6"></line>
+                                    <line x1="21" y1="14" x2="3" y2="14"></line>
+                                    <line x1="21" y1="18" x2="3" y2="18"></line>
+                                </svg>
+                            </span>
+                            <span class="regen-item-text">
+                                <span>طول بیشتر (مفصل‌تر)</span>
+                                <span class="regen-item-sub">کالبدشکافی عمیق و بررسی Edge Caseها</span>
+                            </span>
+                        </a>
+                        <a href="http://app.action/regenerate?idx=${msgIdx}&mode=shorter"
+                           class="regen-menu-item"
+                           onclick="onRegenOptionSelect(event, ${msgIdx}, 'shorter')">
+                            <span class="regen-item-icon">
+                                <svg viewBox="0 0 24 24">
+                                    <polyline points="4 14 10 14 10 20"></polyline>
+                                    <polyline points="20 10 14 10 14 4"></polyline>
+                                    <line x1="14" y1="10" x2="21" y2="3"></line>
+                                    <line x1="3" y1="21" x2="10" y2="14"></line>
+                                </svg>
+                            </span>
+                            <span class="regen-item-text">
+                                <span>طول کمتر (خلاصه و تیتروار)</span>
+                                <span class="regen-item-sub">حذف حواشی و تمرکز بر نکات کلیدی</span>
+                            </span>
+                        </a>
+                        <a href="http://app.action/regenerate?idx=${msgIdx}&mode=creative"
+                           class="regen-menu-item"
+                           onclick="onRegenOptionSelect(event, ${msgIdx}, 'creative')">
+                            <span class="regen-item-icon">
+                                <svg viewBox="0 0 24 24">
+                                    <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
+                                </svg>
+                            </span>
+                            <span class="regen-item-text">
+                                <span>خلاقیت بیشتر (نوآورانه)</span>
+                                <span class="regen-item-sub">معماری‌ها و ایده‌های غیرکلیشه‌ای</span>
+                            </span>
+                        </a>
+                        <a href="http://app.action/regenerate?idx=${msgIdx}&mode=focused"
+                           class="regen-menu-item"
+                           onclick="onRegenOptionSelect(event, ${msgIdx}, 'focused')">
+                            <span class="regen-item-icon">
+                                <svg viewBox="0 0 24 24">
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <circle cx="12" cy="12" r="6"></circle>
+                                    <circle cx="12" cy="12" r="2"></circle>
+                                </svg>
+                            </span>
+                            <span class="regen-item-text">
+                                <span>خلاقیت کمتر (دقیق و استاندارد)</span>
+                                <span class="regen-item-sub">پایبندی سخت‌گیرانه به Best Practices</span>
+                            </span>
+                        </a>
+                    </div>
+                </div>
+            `;
+        }
+
+        function upgradeRegenButtons() {
+            // تبدیل خودکار لینک‌های ساده regen به دکمه ترکیبی بازشو (اگر از قبل تبدیل نشده باشند)
+            document.querySelectorAll('.ai-msg-container').forEach(container => {
+                let idx = container.getAttribute('data-idx');
+                if (idx === null || idx === undefined) return;
+                let actionsDiv = container.querySelector('.actions');
+                if (!actionsDiv || actionsDiv.querySelector('.regen-split-group')) return;
+
+                let oldRegenLink = actionsDiv.querySelector(`a[href*="/regen/${idx}"], a[href*="regenerate"]`);
+                if (oldRegenLink) {
+                    oldRegenLink.outerHTML = buildSplitRegenMarkup(idx);
+                }
+            });
+        }
+
+        function closeAllRegenMenus() {
+            document.querySelectorAll('.regen-split-group.open').forEach(grp => {
+                grp.classList.remove('open');
+            });
+        }
+
+        function toggleRegenMenu(event, msgIdx) {
+            if (event) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+
+            let group = document.querySelector(`.regen-split-group[data-msg-idx="${msgIdx}"]`);
+            if (!group) return;
+
+            let wasOpen = group.classList.contains('open');
+            closeAllRegenMenus();
+
+            if (!wasOpen) {
+                let popover = group.querySelector('.regen-popover');
+                if (popover) {
+                    popover.classList.remove('drop-up');
+                    let rect = group.getBoundingClientRect();
+                    let spaceBelow = window.innerHeight - rect.bottom;
+                    let allAiMsgs = document.querySelectorAll('.ai-msg-container');
+                    let isLastAiMsg = (
+                        allAiMsgs.length > 0 &&
+                        allAiMsgs[allAiMsgs.length - 1].contains(group)
+                    );
+                    // باز شدن به سمت بالا برای آخرین پیام چت یا زمانی که فضای پایین کمتر از ۲۳۵ پیکسل است
+                    if (isLastAiMsg || spaceBelow < 235) {
+                        popover.classList.add('drop-up');
+                    }
+                }
+                group.classList.add('open');
+            }
+        }
+
+        function onRegenOptionSelect(event, msgIdx, mode) {
+            if (event) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            closeAllRegenMenus();
+            let selectedMode = mode || 'normal';
+            window.location.href = `http://app.action/regenerate?idx=${msgIdx}&mode=${encodeURIComponent(selectedMode)}`;
+        }
+
+        // بستن منوی شناور هنگام کلیک در هر نقطه خارج از منو یا هنگام اسکرول صفحه
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('.regen-split-group')) {
+                closeAllRegenMenus();
+            }
+        });
+
+        function initChat(messagesHtmlArray) {
+            allMessages = messagesHtmlArray;
+            renderIndex = Math.max(0, allMessages.length - BATCH_SIZE);
+            
+            chatContent.innerHTML = allMessages.slice(renderIndex).join('');
+            upgradeRegenButtons();
+            highlightAll();
+            window.renderAllAnalyticalCharts();
+            
+            setTimeout(() => {
+                scrollContainer.scrollTop = scrollContainer.scrollHeight;
+            }, 50);
+        }
+
+        function loadOlderMessages() {
+            if (renderIndex <= 0 || isLoading) return; 
+            
+            isLoading = true;
+            let indicator = document.getElementById('loading-indicator');
+            indicator.style.display = 'block';
+            
+            setTimeout(() => {
+                let oldScrollHeight = scrollContainer.scrollHeight;
+                let newRenderIndex = Math.max(0, renderIndex - BATCH_SIZE);
+                let htmlToPrepend = allMessages.slice(newRenderIndex, renderIndex).join('');
+                renderIndex = newRenderIndex;
+                
+                chatContent.insertAdjacentHTML('afterbegin', htmlToPrepend);
+                upgradeRegenButtons();
+                highlightAll();
+                window.renderAllAnalyticalCharts();
+                
+                let newScrollHeight = scrollContainer.scrollHeight;
+                scrollContainer.scrollTop = newScrollHeight - oldScrollHeight;
+                
+                indicator.style.display = 'none';
+                isLoading = false;
+            }, 300);
+        }
+
+        scrollContainer.addEventListener('scroll', function() {
+            closeAllRegenMenus();
+            if (this.scrollTop === 0) {
+                loadOlderMessages();
+            }
+        });
+
+        // =================================================================
+        // مدیریت پنجره کوچک اطلاعاتی شناور (Tooltip) برای درخت فایل و میله‌ها
+        // =================================================================
+        document.addEventListener('mouseover', function(e) {
+            let target = e.target.closest('[data-tooltip]');
+            if (target && floatingTooltip) {
+                let text = target.getAttribute('data-tooltip');
+                if (text) {
+                    floatingTooltip.textContent = text;
+                    floatingTooltip.classList.add('visible');
+                }
+            }
+        });
+        document.addEventListener('mousemove', function(e) {
+            if (floatingTooltip && floatingTooltip.classList.contains('visible')) {
+                let x = Math.min(window.innerWidth - 320, Math.max(12, e.clientX + 14));
+                let y = Math.min(window.innerHeight - 60, Math.max(12, e.clientY + 14));
+                floatingTooltip.style.left = x + 'px';
+                floatingTooltip.style.top = y + 'px';
+            }
+        });
+        document.addEventListener('mouseout', function(e) {
+            let target = e.target.closest('[data-tooltip]');
+            if (target && floatingTooltip) {
+                floatingTooltip.classList.remove('visible');
+            }
+        });
+
+        // =================================================================
+        // تابع جاوااسکریپت برای افزودن پویا و زنده کارت‌های مستندات (Sub-Agent)
+        // =================================================================
+
+        function appendDocsToMessage(idx, docs) {
+            let loadingEl = document.getElementById(`subagent-loading-${idx}`);
+            if (loadingEl) loadingEl.remove();
+
+            if (!docs || docs.length === 0) return;
+            let contentDiv = document.querySelector(`.ai-msg-container[data-idx="${idx}"] .ai-msg-content`);
+            if (!contentDiv) return;
+
+            if (contentDiv.querySelector('.docs-container')) return;
+
+            let docsHtml = `<div class="docs-container" id="docs-container-${idx}">
+                <div class="docs-header">📚 مستندات پیشنهادی برای مطالعه بیشتر:</div>`;
+            
+            docs.forEach(doc => {
+                if (doc.error) return;
+                docsHtml += `
+                    <a href="${doc.href}" class="doc-card">
+                        <div class="doc-title">${doc.title}</div>
+                        <div class="doc-body">${doc.body}</div>
+                        <div class="doc-link">${doc.href}</div>
+                    </a>
+                `;
+            });
+            docsHtml += `</div>`;
+
+            contentDiv.insertAdjacentHTML('beforeend', docsHtml);
+            
+            setTimeout(() => {
+                scrollContainer.scrollTop = scrollContainer.scrollHeight;
+            }, 50);
+        }
+
+        // =================================================================
+        // توابع جاوااسکریپت برای مدیریت رویدادهای Generative UI و تعامل با پایتون
+        // =================================================================
+
+        function triggerPythonAction(actionType, msgIdx, payloadObj) {
+            let encodedPayload = encodeURIComponent(JSON.stringify(payloadObj));
+            window.location.href = `http://app.action/${actionType}/${msgIdx}/${encodedPayload}`;
+        }
+
+        function onChecklistToggle(msgIdx, taskId, checkboxEl) {
+            let itemDiv = checkboxEl.closest('.gen-task-item');
+            let isChecked = checkboxEl.checked;
+            
+            if (itemDiv) {
+                if (isChecked) {
+                    itemDiv.classList.add('completed');
+                } else {
+                    itemDiv.classList.remove('completed');
+                }
+            }
+
+            let checklistContainer = checkboxEl.closest('.gen-checklist');
+            if (checklistContainer) {
+                let allBoxes = checklistContainer.querySelectorAll('input[type="checkbox"]');
+                let checkedBoxes = checklistContainer.querySelectorAll('input[type="checkbox"]:checked');
+                let total = allBoxes.length;
+                let done = checkedBoxes.length;
+                let percent = total > 0 ? Math.round((done / total) * 100) : 0;
+
+                let fillBar = checklistContainer.querySelector('.progress-bar-fill, .gen-progress-bar-fill');
+                if (fillBar) {
+                    requestAnimationFrame(() => {
+                        fillBar.style.width = percent + '%';
+                    });
+                }
+
+                let progText = checklistContainer.querySelector('.gen-progress-text');
+                if (progText) {
+                    progText.textContent = `${done} / ${total} (${percent}%)`;
+                    progText.classList.add('pulse');
+                    setTimeout(() => progText.classList.remove('pulse'), 280);
+                }
+            }
+
+            triggerPythonAction('toggle_task', msgIdx, {
+                task_id: taskId,
+                checked: isChecked
+            });
+        }
+
+        function onTechPillToggle(pillEl) {
+            let formCard = pillEl.closest('.gen-form-card');
+            if (formCard && formCard.getAttribute('data-submitted') === 'true') return;
+            pillEl.classList.toggle('selected');
+        }
+
+        function onInteractiveFormSubmit(msgIdx, formId, btnEl) {
+            let formCard = btnEl.closest('.gen-form-card');
+            if (!formCard) return;
+
+            let selections = {};
+
+            formCard.querySelectorAll('[data-field-name]').forEach(el => {
+                let fieldName = el.getAttribute('data-field-name');
+                selections[fieldName] = el.value;
+                el.disabled = true;
+            });
+
+            formCard.querySelectorAll('[data-pill-group]').forEach(groupEl => {
+                let groupName = groupEl.getAttribute('data-pill-group');
+                let selectedPills = [];
+                groupEl.querySelectorAll('.gen-option-pill.selected').forEach(pill => {
+                    selectedPills.push(pill.getAttribute('data-value') || pill.textContent.trim());
+                });
+                selections[groupName] = selectedPills;
+            });
+
+            formCard.setAttribute('data-submitted', 'true');
+            btnEl.disabled = true;
+            btnEl.textContent = '✅ انتخاب‌ها ثبت و ارسال شد';
+
+            triggerPythonAction('submit_form', msgIdx, {
+                form_id: formId,
+                values: selections
+            });
+        }
+
+        function onActionChipClick(msgIdx, chipLabel, chipPrompt) {
+            triggerPythonAction('chip_click', msgIdx, {
+                label: chipLabel,
+                prompt: chipPrompt || chipLabel
+            });
+        }
+
+        // =================================================================
+        // توابع تعاملی ۵ کامپوننت تحلیلی جدید (درخت معماری، اسپویلر و Chart.js)
+        // =================================================================
+
+        function toggleTreeFolder(rowEl) {
+            let folderNode = rowEl.closest('.folder-node');
+            if (folderNode) {
+                folderNode.classList.toggle('collapsed');
+                folderNode.classList.toggle('expanded');
+            }
+        }
+
+        function copyArchitectureText(msgIdx, textToCopy, btnEl) {
+            if (btnEl) {
+                let oldText = btnEl.textContent;
+                btnEl.textContent = '✓ کپی شد';
+                setTimeout(() => { btnEl.textContent = oldText; }, 1600);
+            }
+            triggerPythonAction('copy_text', msgIdx, { text: textToCopy });
+        }
+
+        function toggleScorecardSpoiler(spoilerEl) {
+            if (spoilerEl) {
+                spoilerEl.classList.toggle('open');
+            }
+        }
+
+        function _getThemeTokensForChart() {
+            let rootStyles = getComputedStyle(document.documentElement);
+            return {
+                fontFamily: (rootStyles.getPropertyValue('--chat-font') || 'Tahoma').trim().replace(/['"]/g, ''),
+                textColor: (rootStyles.getPropertyValue('--text-color') || '#f1f1f1').trim(),
+                mutedColor: (rootStyles.getPropertyValue('--muted-color') || '#9a9aa5').trim(),
+                accentColor: (rootStyles.getPropertyValue('--accent-color') || '#e5383b').trim(),
+                accentRgb: (rootStyles.getPropertyValue('--accent-rgb') || '229, 56, 59').trim(),
+                mutedRgb: (rootStyles.getPropertyValue('--muted-rgb') || '154, 154, 165').trim(),
+                gridColor: (rootStyles.getPropertyValue('--chart-grid') || 'rgba(255,255,255,0.08)').trim()
+            };
+        }
+
+        window.renderAllAnalyticalCharts = function(forceRebuild = false) {
+            if (typeof Chart === 'undefined') {
+                document.querySelectorAll('.chart-canvas-wrap').forEach(w => { w.style.display = 'none'; });
+                return;
+            }
+
+            let tokens = _getThemeTokensForChart();
+            document.querySelectorAll('canvas.ccr-chart-canvas').forEach(canvas => {
+                let chartId = canvas.id;
+                if (window._ccrChartInstances[chartId]) {
+                    if (!forceRebuild) return;
+                    try { window._ccrChartInstances[chartId].destroy(); } catch (e) {}
+                    delete window._ccrChartInstances[chartId];
+                }
+
+                let chartType = canvas.getAttribute('data-chart-type');
+                let rawCfg = canvas.getAttribute('data-chart-config');
+                if (!rawCfg) return;
+
+                let cfg = {};
+                try { cfg = JSON.parse(rawCfg); } catch (e) { return; }
+
+                let ctx = canvas.getContext('2d');
+                if (chartType === 'benchmark') {
+                    let items = cfg.items || [];
+                    let metric = cfg.metric || 'ms';
+                    let labels = items.map(it => it.label);
+                    let values = items.map(it => it.value);
+                    let notes = items.map(it => it.note || '');
+
+                    let grad = ctx.createLinearGradient(0, 0, 420, 0);
+                    grad.addColorStop(0, `rgba(${tokens.accentRgb}, 0.45)`);
+                    grad.addColorStop(1, `rgba(${tokens.accentRgb}, 0.95)`);
+
+                    window._ccrChartInstances[chartId] = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                label: metric,
+                                data: values,
+                                backgroundColor: grad,
+                                borderColor: tokens.accentColor,
+                                borderWidth: 1,
+                                borderRadius: 6,
+                                barThickness: 20
+                            }]
+                        },
+                        options: {
+                            indexAxis: 'y',
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: {
+                                    backgroundColor: 'rgba(18, 18, 24, 0.95)',
+                                    titleColor: '#ffffff',
+                                    bodyColor: '#e2e8f0',
+                                    borderColor: `rgba(${tokens.accentRgb}, 0.45)`,
+                                    borderWidth: 1,
+                                    padding: 10,
+                                    callbacks: {
+                                        label: function(context) {
+                                            let idx = context.dataIndex;
+                                            let base = `${context.parsed.x} ${metric}`;
+                                            return notes[idx] ? `${base} — ${notes[idx]}` : base;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    grid: { color: tokens.gridColor },
+                                    ticks: { color: tokens.mutedColor, font: { family: tokens.fontFamily, size: 11 } }
+                                },
+                                y: {
+                                    grid: { display: false },
+                                    ticks: { color: tokens.textColor, font: { family: 'Consolas, ' + tokens.fontFamily, size: 12, weight: 'bold' } }
+                                }
+                            }
+                        }
+                    });
+
+                    let parentCard = canvas.closest('.benchmark-card');
+                    if (parentCard) {
+                        let fallbackBars = parentCard.querySelector('.benchmark-bars-list');
+                        if (fallbackBars) fallbackBars.classList.add('chart-js-active');
+                    }
+                } else if (chartType === 'radar') {
+                    let labels = cfg.labels || [];
+                    let datasets = (cfg.datasets || []).map((ds, idx) => {
+                        let isRec = (idx === 0 || ds.role === 'recommended');
+                        return {
+                            label: ds.label,
+                            data: ds.data,
+                            backgroundColor: isRec ? `rgba(${tokens.accentRgb}, 0.24)` : `rgba(${tokens.mutedRgb}, 0.16)`,
+                            borderColor: isRec ? tokens.accentColor : `rgba(${tokens.mutedRgb}, 0.75)`,
+                            pointBackgroundColor: isRec ? tokens.accentColor : tokens.mutedColor,
+                            pointBorderColor: '#ffffff',
+                            pointHoverRadius: 5,
+                            borderWidth: 2
+                        };
+                    });
+
+                    window._ccrChartInstances[chartId] = new Chart(ctx, {
+                        type: 'radar',
+                        data: { labels: labels, datasets: datasets },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: {
+                                    position: 'top',
+                                    labels: { color: tokens.textColor, font: { family: tokens.fontFamily, size: 12 } }
+                                },
+                                tooltip: {
+                                    backgroundColor: 'rgba(18, 18, 24, 0.95)',
+                                    titleColor: '#ffffff',
+                                    bodyColor: '#e2e8f0',
+                                    borderColor: `rgba(${tokens.accentRgb}, 0.45)`,
+                                    borderWidth: 1
+                                }
+                            },
+                            scales: {
+                                r: {
+                                    min: 0,
+                                    max: 100,
+                                    angleLines: { color: tokens.gridColor },
+                                    grid: { color: tokens.gridColor },
+                                    pointLabels: {
+                                        color: tokens.textColor,
+                                        font: { family: tokens.fontFamily, size: 12, weight: 'bold' }
+                                    },
+                                    ticks: { display: false, stepSize: 20 }
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        };
+
+        window.refreshAllChartsTheme = function() {
+            window.renderAllAnalyticalCharts(true);
+        };
+    </script>
+</body>
+</html>
