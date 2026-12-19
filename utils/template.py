@@ -2,6 +2,8 @@
 لایه ابزارهای کمکی (Utils Layer) - معماری لایه‌بندی شده (مسیر: utils/template.py)
 
 مسئولیت: نگهداری قالب‌های پایه HTML، CSS و جاوا اسکریپت برای رندر کردن محیط گفتگو،
+پشتیبانی از دکمه ویرایش درون‌خطی پیام‌های کاربر (Edit & Resend با هاور نرم و حفظ متن خام)،
+پشتیبانی از دکمه خروجی مارک‌داون غنی‌شده (دانلود MD با آیکون Markdown.svg کنار دانلود PDF)،
 داشبورد نموداری کارنامه آزمون تعیین سطح ۵ سطحی با رندر واکنش‌گرا برای ۱ تا ۴ دسته (build_assessment_results_html)
 و خروجی فایل‌های PDF.
 با این کار، فایل‌های منطقی پایتون از کدهای طولانی سمت وب پاکسازی می‌شوند.
@@ -162,12 +164,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             opacity: 0.8;
         }
 
-        /* --- استایل حبابی پیام کاربر --- */
+        /* --- استایل حبابی پیام کاربر و اکشن ویرایش درون‌خطی (Inline Edit) --- */
         .user-msg-container {
             display: flex;
             flex-direction: column;
             align-items: flex-start;
             margin-bottom: 30px;
+            width: 100%;
+        }
+
+        .user-msg-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .user-msg-container.is-editing .user-msg-row {
+            display: none;
         }
         
         .user-msg-bubble {
@@ -176,12 +192,226 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             padding: 12px 20px;
             border-radius: 16px;
             border-top-right-radius: 4px;
-            max-width: 85%;
+            max-width: min(85%, calc(100% - 40px));
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+            overflow-wrap: break-word;
+            word-break: break-word;
         }
         
         .user-msg-bubble p:first-child { margin-top: 0; }
         .user-msg-bubble p:last-child { margin-bottom: 0; }
+
+        /* نوار اکشن ثابت در سمت چپ حباب کاربر (بدون پرش چیدمان هنگام هاور) */
+        .user-msg-actions {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .user-edit-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 30px;
+            padding: 0;
+            border-radius: 50%;
+            border: 1px solid transparent;
+            background-color: transparent;
+            color: var(--muted-color);
+            cursor: pointer;
+            outline: none;
+            opacity: 0;
+            pointer-events: none;
+            transform: translateX(4px);
+            transition: opacity 0.18s ease, transform 0.18s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .user-edit-btn svg {
+            width: 15px;
+            height: 15px;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .user-msg-container:hover .user-edit-btn,
+        .user-msg-container:focus-within .user-edit-btn {
+            opacity: 1;
+            pointer-events: auto;
+            transform: translateX(0);
+        }
+
+        .user-edit-btn:hover,
+        .user-edit-btn:focus-visible {
+            background-color: rgba(var(--text-rgb), 0.10);
+            border-color: rgba(var(--accent-rgb), 0.42);
+            color: var(--accent-color);
+        }
+
+        .user-edit-btn:active {
+            transform: scale(0.92);
+            background-color: rgba(var(--accent-rgb), 0.18);
+        }
+
+        /* مخفی‌سازی و غیرفعال‌سازی قطعی دکمه‌های ویرایش هنگام استریم یا تولید پاسخ مدل */
+        body.is-generating .user-edit-btn,
+        body.is-generating .user-msg-actions {
+            opacity: 0 !important;
+            pointer-events: none !important;
+            visibility: hidden !important;
+        }
+
+        /* کارت ویرایش درون‌خطی پیام کاربر (Inline Edit Card) */
+        @keyframes inlineEditFadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(-3px) scale(0.99);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
+        .user-inline-edit-card {
+            width: min(100%, 720px);
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.96) 0%,
+                rgba(var(--panel-rgb), 0.86) 100%
+            );
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1.5px solid var(--accent-color);
+            border-radius: 14px;
+            padding: 12px 14px;
+            box-sizing: border-box;
+            box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(var(--accent-rgb), 0.12);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            animation: inlineEditFadeIn 0.18s var(--ease-smooth);
+        }
+
+        .user-inline-edit-card.is-submitting {
+            opacity: 0.72;
+            pointer-events: none;
+        }
+
+        .inline-edit-textarea {
+            width: 100%;
+            min-height: 52px;
+            max-height: 260px;
+            box-sizing: border-box;
+            background-color: rgba(var(--text-rgb), 0.04);
+            color: var(--text-color);
+            border: 1px solid rgba(var(--text-rgb), 0.10);
+            border-radius: 10px;
+            padding: 10px 12px;
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: var(--chat-size) !important;
+            line-height: 1.7;
+            direction: rtl;
+            resize: none;
+            overflow-x: hidden;
+            overflow-y: hidden;
+            outline: none;
+            transition: border-color 0.18s ease, background-color 0.18s ease;
+        }
+
+        .inline-edit-textarea:focus {
+            border-color: rgba(var(--accent-rgb), 0.65);
+            background-color: rgba(var(--text-rgb), 0.06);
+        }
+
+        .inline-edit-attachment-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            align-self: flex-start;
+            padding: 4px 10px;
+            border-radius: 9999px;
+            background-color: rgba(var(--accent-rgb), 0.12);
+            border: 1px solid rgba(var(--accent-rgb), 0.32);
+            color: var(--text-color);
+            font-size: 11.5px;
+            font-weight: 600;
+            user-select: none;
+        }
+
+        .inline-edit-footer {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .inline-edit-hint {
+            font-size: 11.5px;
+            color: var(--muted-color);
+            opacity: 0.85;
+            user-select: none;
+        }
+
+        .inline-edit-buttons {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .inline-edit-cancel-btn,
+        .inline-edit-submit-btn {
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: 12.5px;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 8px;
+            cursor: pointer;
+            outline: none;
+            transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease, transform 0.14s ease;
+        }
+
+        .inline-edit-cancel-btn {
+            background-color: transparent;
+            color: var(--muted-color);
+            border: 1px solid var(--border-color);
+        }
+
+        .inline-edit-cancel-btn:hover:not(:disabled) {
+            background-color: rgba(var(--text-rgb), 0.08);
+            color: var(--text-color);
+            border-color: rgba(var(--text-rgb), 0.25);
+        }
+
+        .inline-edit-submit-btn {
+            background-color: var(--accent-color);
+            color: #ffffff;
+            border: 1px solid var(--accent-color);
+            box-shadow: 0 3px 10px rgba(var(--accent-rgb), 0.28);
+        }
+
+        .inline-edit-submit-btn:hover:not(:disabled) {
+            filter: brightness(1.08);
+            transform: translateY(-1px);
+        }
+
+        .inline-edit-submit-btn:active:not(:disabled) {
+            transform: translateY(0) scale(0.97);
+        }
+
+        .inline-edit-submit-btn:disabled,
+        .inline-edit-cancel-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            box-shadow: none;
+            transform: none;
+        }
 
         /* --- کارت‌های فایل پیوست در بالای حباب پیام کاربر (In-Chat File Badges) --- */
         .msg-attachments-row {
@@ -312,7 +542,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             display: flex;
             align-items: center;
             flex-wrap: wrap;
-            gap: 15px;
+            gap: 10px 14px;
             font-size: 13px;
             font-family: Tahoma, sans-serif; 
         }
@@ -358,250 +588,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .icon-copy   { -webkit-mask-image: url('icons/Copy.svg'); mask-image: url('icons/Copy.svg'); }
         .icon-regen  { -webkit-mask-image: url('icons/Reprocessing.svg'); mask-image: url('icons/Reprocessing.svg'); }
         .icon-pdf    { -webkit-mask-image: url('icons/File-down.svg'); mask-image: url('icons/File-down.svg'); }
+        .icon-md     { -webkit-mask-image: url('icons/Markdown.svg'); mask-image: url('icons/Markdown.svg'); }
         .icon-branch { -webkit-mask-image: url('icons/branch.svg'); mask-image: url('icons/branch.svg'); }
 
-        /* ========================================================================= */
-        /* --- استایل دکمه ترکیبی و منوی شناور شیشه‌ای بازتولید ۵ حالته (Split Regen) --- */
-        /* ========================================================================= */
-
-        .regen-split-group {
-            position: relative;
-            display: inline-flex;
-            align-items: stretch;
-            border-radius: 8px;
-            border: 1px solid transparent;
-            transition: border-color 0.2s ease, background-color 0.2s ease;
-        }
-        .regen-split-group:hover,
-        .regen-split-group.open {
-            background-color: rgba(var(--text-rgb), 0.05);
-            border-color: var(--glass-border);
-        }
-
-        .actions a.regen-main-btn {
-            border-top-right-radius: 7px;
-            border-bottom-right-radius: 7px;
-            border-top-left-radius: 0;
-            border-bottom-left-radius: 0;
-            padding: 6px 10px 6px 8px;
-            margin: 0;
-        }
-        .actions a.regen-main-btn:hover {
-            background-color: rgba(var(--text-rgb), 0.08);
-        }
-
-        .regen-dropdown-toggle {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0 7px;
-            background: transparent;
-            border: none;
-            border-right: 1px solid rgba(var(--text-rgb), 0.1);
-            border-top-left-radius: 7px;
-            border-bottom-left-radius: 7px;
-            color: var(--muted-color);
-            cursor: pointer;
-            outline: none;
-            transition: background-color 0.2s ease, color 0.2s ease;
-        }
-        .regen-dropdown-toggle:hover,
-        .regen-split-group.open .regen-dropdown-toggle {
-            color: var(--text-color);
-            background-color: rgba(var(--text-rgb), 0.1);
-        }
-
-        .regen-caret-svg {
-            width: 12px;
-            height: 12px;
-            stroke: currentColor;
-            stroke-width: 2.4;
-            fill: none;
-            stroke-linecap: round;
-            stroke-linejoin: round;
-            transition: transform 0.24s var(--ease-smooth);
-        }
-        .regen-split-group.open .regen-caret-svg {
-            transform: rotate(180deg);
-            color: var(--accent-color);
-        }
-
-        /* منوی بازشوی شیشه‌ای (Glassmorphic Popover) */
-        .regen-popover {
-            position: absolute;
-            right: 0;
-            top: calc(100% + 8px);
-            min-width: 215px;
-            padding: 6px;
-            border-radius: 12px;
-            background: linear-gradient(
-                145deg,
-                rgba(var(--panel-rgb), 0.96) 0%,
-                rgba(var(--panel-rgb), 0.86) 100%
-            );
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid var(--glass-border);
-            box-shadow: 0 14px 34px -6px rgba(0, 0, 0, 0.48), 0 4px 14px -2px rgba(0, 0, 0, 0.26), inset 0 1px 0 var(--glass-highlight);
-            z-index: 9500;
-            opacity: 0;
-            visibility: hidden;
+        /* غیرفعال‌سازی دکمه‌های خروجی PDF و Markdown در حین تولید پاسخ مدل */
+        body.is-generating .actions a.md-export-btn,
+        body.is-generating .actions a[href*="/markdown/"],
+        body.is-generating .actions a[href*="/pdf/"] {
+            opacity: 0.42;
             pointer-events: none;
-            transform: translateY(-6px) scale(0.96);
-            transform-origin: top right;
-            transition: opacity 0.2s var(--ease-smooth), transform 0.22s var(--ease-spring), visibility 0.2s;
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-        }
-
-        /* باز شدن به سمت بالا برای آخرین پیام چت جهت جلوگیری از بریده شدن در لبه پایین صفحه */
-        .regen-popover.drop-up {
-            top: auto;
-            bottom: calc(100% + 8px);
-            transform: translateY(6px) scale(0.96);
-            transform-origin: bottom right;
-        }
-
-        .regen-split-group.open .regen-popover {
-            opacity: 1;
-            visibility: visible;
-            pointer-events: auto;
-            transform: translateY(0) scale(1);
-        }
-
-        .regen-popover-header {
-            font-size: 11px;
-            font-weight: 700;
-            color: var(--muted-color);
-            padding: 5px 10px 4px 10px;
-            border-bottom: 1px solid rgba(var(--text-rgb), 0.07);
-            margin-bottom: 3px;
-            user-select: none;
-        }
-
-        .actions .regen-popover a.regen-menu-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 8px 10px;
-            border-radius: 8px;
-            font-family: var(--chat-font), Tahoma, sans-serif !important;
-            font-size: 12.5px;
-            font-weight: 600;
-            color: var(--text-color);
-            background: transparent;
-            text-decoration: none !important;
-            transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
-            white-space: nowrap;
-        }
-        .actions .regen-popover a.regen-menu-item:hover {
-            background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.14) 0%, rgba(var(--accent-rgb), 0.24) 100%);
-            color: var(--text-color);
-            transform: translateX(-2px);
-        }
-
-        .regen-item-icon {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 24px;
-            height: 24px;
-            border-radius: 6px;
-            background: rgba(var(--text-rgb), 0.06);
-            border: 1px solid rgba(var(--text-rgb), 0.08);
-            color: var(--accent-color);
-            flex-shrink: 0;
-            transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
-        }
-        .actions .regen-popover a.regen-menu-item:hover .regen-item-icon {
-            background: var(--accent-color);
-            border-color: var(--accent-color);
-            color: #ffffff;
-        }
-        .regen-item-icon svg {
-            width: 14px;
-            height: 14px;
-            stroke: currentColor;
-            stroke-width: 2.1;
-            fill: none;
-            stroke-linecap: round;
-            stroke-linejoin: round;
-        }
-
-        .regen-item-text {
-            display: flex;
-            flex-direction: column;
-            gap: 1px;
-            line-height: 1.3;
-        }
-        .regen-item-sub {
-            font-size: 10.5px;
-            color: var(--muted-color);
-            font-weight: 500;
-        }
-
-        /* ========================================================= */
-        /* --- استایل‌های مربوط به کارت‌های مستندات ساب‌ایجنت --- */
-        /* ========================================================= */
-
-        .docs-container {
-            margin-top: 20px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            border-top: 1px dashed var(--border-color);
-            padding-top: 15px;
-        }
-        .docs-header {
-            font-size: 14px;
-            color: var(--text-color);
-            font-weight: bold;
-            margin-bottom: 5px;
-            display: flex;
-            align-items: center;
-            gap: 5px;
-        }
-        .doc-card {
-            background-color: rgba(128, 128, 128, 0.05);
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            padding: 12px 15px;
-            text-decoration: none;
-            transition: all 0.2s ease;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-        }
-        .doc-card:hover {
-            background-color: rgba(128, 128, 128, 0.1);
-            border-color: var(--accent-color);
-            transform: translateY(-2px);
-        }
-        .doc-title {
-            color: var(--accent-color);
-            font-weight: bold;
-            font-size: 15px;
-        }
-        .doc-body {
-            color: var(--muted-color);
-            font-size: 13px;
-            line-height: 1.6;
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
-            overflow: hidden;
-        }
-        .doc-link {
-            color: var(--text-color);
-            font-size: 11px;
-            opacity: 0.6;
-            direction: ltr;
-            text-align: left;
-            margin-top: 4px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
         }
 
         /* ========================================================================= */
@@ -1555,6 +1550,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         let isLoading = false;
         window._ccrChartInstances = {};
 
+        // مخزن امن نگهداری متن خام اصلی و وضعیت پیوست پیام‌های کاربر (بدون خواندن از innerText)
+        window.__ccrUserMessages = new Map();
+        let activeEditMsgId = null;
+
         function highlightAll() {
             if (typeof hljs !== 'undefined') {
                 document.querySelectorAll('pre code').forEach((block) => {
@@ -1666,6 +1665,51 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             });
         }
 
+        function buildMarkdownExportMarkup(msgIdx) {
+            return `
+                <a href="http://app.action/markdown/${msgIdx}"
+                   class="md-export-btn"
+                   title="ذخیره پیام به فرمت Markdown (.md)"
+                   onclick="onExportMarkdownClick(event, ${msgIdx})">
+                    <div class="action-icon icon-md"></div> دانلود MD
+                </a>
+            `;
+        }
+
+        function upgradeMarkdownExportButtons() {
+            // افزودن خودکار دکمه «دانلود MD» دقیقاً میان «دانلود PDF» و «شاخه جدید» (در صورت نبود قبلی)
+            document.querySelectorAll('.ai-msg-container').forEach(container => {
+                let idx = container.getAttribute('data-idx');
+                if (idx === null || idx === undefined) return;
+                let actionsDiv = container.querySelector('.actions');
+                if (!actionsDiv || actionsDiv.querySelector('.md-export-btn, a[href*="/markdown/"]')) return;
+
+                let pdfLink = actionsDiv.querySelector(`a[href*="/pdf/${idx}"], a[href*="/pdf/"]`);
+                if (pdfLink) {
+                    pdfLink.insertAdjacentHTML('afterend', buildMarkdownExportMarkup(idx));
+                }
+            });
+        }
+
+        function onExportMarkdownClick(event, msgIdx) {
+            if (event) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            if (document.body.classList.contains('is-generating')) {
+                return;
+            }
+            const idxNum = Number(msgIdx);
+            if (!Number.isFinite(idxNum) || idxNum < 0) {
+                return;
+            }
+            if (window.ccrBridge && typeof window.ccrBridge.exportMarkdown === 'function') {
+                window.ccrBridge.exportMarkdown(idxNum);
+            } else {
+                window.location.href = `http://app.action/markdown/${idxNum}`;
+            }
+        }
+
         function closeAllRegenMenus() {
             document.querySelectorAll('.regen-split-group.open').forEach(grp => {
                 grp.classList.remove('open');
@@ -1721,12 +1765,283 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             }
         });
 
-        function initChat(messagesHtmlArray) {
+        // =================================================================
+        // مدیریت وضعیت در حال تولید و ویرایش درون‌خطی پیام‌های کاربر (Edit & Resend)
+        // =================================================================
+
+        window.setGeneratingState = function(isGenerating) {
+            const active = Boolean(isGenerating);
+            document.body.classList.toggle('is-generating', active);
+            if (active) {
+                window.cancelActiveUserEdit();
+            }
+        };
+
+        window.setUserMessagesStore = function(entries) {
+            window.__ccrUserMessages = new Map();
+            if (!entries) return;
+
+            if (Array.isArray(entries)) {
+                entries.forEach(item => {
+                    if (!item) return;
+                    const idNum = Number(item.id ?? item.message_id);
+                    if (!Number.isFinite(idNum) || idNum <= 0) return;
+                    window.__ccrUserMessages.set(idNum, {
+                        rawText: String(item.rawText ?? item.raw_text ?? ''),
+                        hasAttachment: Boolean(item.hasAttachment ?? item.has_attachment ?? false)
+                    });
+                });
+            } else if (typeof entries === 'object') {
+                Object.keys(entries).forEach(key => {
+                    const idNum = Number(key);
+                    const item = entries[key];
+                    if (!Number.isFinite(idNum) || idNum <= 0 || !item) return;
+                    window.__ccrUserMessages.set(idNum, {
+                        rawText: String(item.rawText ?? item.raw_text ?? ''),
+                        hasAttachment: Boolean(item.hasAttachment ?? item.has_attachment ?? false)
+                    });
+                });
+            }
+        };
+
+        window.registerUserMessageMeta = function(msgId, rawText, hasAttachment) {
+            const idNum = Number(msgId);
+            if (!Number.isFinite(idNum) || idNum <= 0) return;
+            window.__ccrUserMessages.set(idNum, {
+                rawText: String(rawText ?? ''),
+                hasAttachment: Boolean(hasAttachment)
+            });
+        };
+
+        function buildUserEditButtonMarkup(msgId) {
+            const idNum = Number(msgId);
+            return `
+                <div class="user-msg-actions">
+                    <button type="button"
+                            class="user-edit-btn"
+                            title="ویرایش پیام"
+                            aria-label="ویرایش پیام"
+                            onclick="startUserMessageEdit(event, ${idNum})">
+                        <svg viewBox="0 0 24 24">
+                            <path d="M12 20h9"></path>
+                            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                        </svg>
+                    </button>
+                </div>
+            `;
+        }
+
+        function upgradeUserEditButtons() {
+            document.querySelectorAll('.user-msg-container').forEach(container => {
+                const rawId = container.getAttribute('data-msg-id');
+                if (!rawId) return;
+                const msgId = Number(rawId);
+                if (!Number.isFinite(msgId) || msgId <= 0) return;
+                if (container.querySelector('.user-edit-btn')) return;
+
+                let row = container.querySelector('.user-msg-row');
+                const bubble = container.querySelector('.user-msg-bubble');
+                if (!bubble) return;
+
+                if (!row) {
+                    row = document.createElement('div');
+                    row.className = 'user-msg-row';
+                    bubble.parentNode.insertBefore(row, bubble);
+                    row.appendChild(bubble);
+                }
+                row.insertAdjacentHTML('beforeend', buildUserEditButtonMarkup(msgId));
+            });
+        }
+
+        function _autoResizeInlineEditTextarea(textareaEl) {
+            if (!textareaEl) return;
+            textareaEl.style.height = 'auto';
+            const minH = 52;
+            const maxH = 260;
+            const scrollH = textareaEl.scrollHeight || minH;
+            const targetH = Math.max(minH, Math.min(scrollH, maxH));
+            textareaEl.style.height = targetH + 'px';
+            textareaEl.style.overflowY = (scrollH > maxH) ? 'auto' : 'hidden';
+        }
+
+        window.cancelActiveUserEdit = function() {
+            document.querySelectorAll('.user-inline-edit-card').forEach(card => card.remove());
+            document.querySelectorAll('.user-msg-container.is-editing').forEach(c => c.classList.remove('is-editing'));
+            activeEditMsgId = null;
+        };
+
+        window.restoreUserMessageEditState = function() {
+            window.cancelActiveUserEdit();
+        };
+
+        function startUserMessageEdit(event, msgId) {
+            if (event) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            if (document.body.classList.contains('is-generating')) {
+                return;
+            }
+
+            const idNum = Number(msgId);
+            if (!Number.isFinite(idNum) || idNum <= 0) {
+                return;
+            }
+
+            // قانون یک ویرایشگر فعال در هر لحظه
+            window.cancelActiveUserEdit();
+
+            const container = document.querySelector(`.user-msg-container[data-msg-id="${idNum}"]`);
+            if (!container) return;
+
+            const meta = window.__ccrUserMessages.get(idNum);
+            if (!meta) return;
+
+            const originalRawText = String(meta.rawText ?? '');
+            const hasAttachment = Boolean(meta.hasAttachment);
+
+            activeEditMsgId = idNum;
+            container.classList.add('is-editing');
+
+            // ساخت کارت ویرایش درون‌خطی با DOM API جهت حفظ ۱۰۰٪ کاراکترهای کد و Markdown
+            const card = document.createElement('div');
+            card.className = 'user-inline-edit-card';
+            card.setAttribute('data-edit-msg-id', String(idNum));
+
+            const textarea = document.createElement('textarea');
+            textarea.className = 'inline-edit-textarea';
+            textarea.setAttribute('dir', 'auto');
+            textarea.setAttribute('rows', '2');
+            textarea.setAttribute('placeholder', 'متن پیام خود را ویرایش کنید...');
+            textarea.value = originalRawText;
+            card.appendChild(textarea);
+
+            if (hasAttachment) {
+                const attChip = document.createElement('div');
+                attChip.className = 'inline-edit-attachment-chip';
+                attChip.textContent = '📎 فایل پیوست این پیام حفظ می‌شود';
+                card.appendChild(attChip);
+            }
+
+            const footer = document.createElement('div');
+            footer.className = 'inline-edit-footer';
+
+            const hintEl = document.createElement('span');
+            hintEl.className = 'inline-edit-hint';
+            hintEl.textContent = 'Ctrl+Enter برای ارسال · Esc برای انصراف';
+
+            const btnsWrap = document.createElement('div');
+            btnsWrap.className = 'inline-edit-buttons';
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'inline-edit-cancel-btn';
+            cancelBtn.textContent = 'انصراف';
+
+            const submitBtn = document.createElement('button');
+            submitBtn.type = 'button';
+            submitBtn.className = 'inline-edit-submit-btn';
+            submitBtn.textContent = 'ذخیره و ارسال';
+
+            btnsWrap.appendChild(cancelBtn);
+            btnsWrap.appendChild(submitBtn);
+            footer.appendChild(hintEl);
+            footer.appendChild(btnsWrap);
+            card.appendChild(footer);
+
+            container.appendChild(card);
+
+            const updateSubmitEnabled = () => {
+                const trimmed = textarea.value.trim();
+                submitBtn.disabled = (!trimmed && !hasAttachment);
+            };
+
+            const submitEdit = () => {
+                if (card.classList.contains('is-submitting')) return;
+                const newText = textarea.value.trim();
+                if (!newText && !hasAttachment) {
+                    return;
+                }
+                // خروج آرام بدون درخواست تکراری به مدل در صورت نبود هیچ تغییری در متن
+                if (newText === originalRawText.trim()) {
+                    window.cancelActiveUserEdit();
+                    return;
+                }
+
+                card.classList.add('is-submitting');
+                textarea.disabled = true;
+                cancelBtn.disabled = true;
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'در حال ارسال...';
+
+                if (window.ccrBridge && typeof window.ccrBridge.editMessage === 'function') {
+                    window.ccrBridge.editMessage(idNum, newText);
+                } else {
+                    triggerPythonAction('edit_message', idNum, {
+                        message_id: idNum,
+                        new_text: newText
+                    });
+                }
+            };
+
+            textarea.addEventListener('input', () => {
+                _autoResizeInlineEditTextarea(textarea);
+                updateSubmitEnabled();
+            });
+
+            textarea.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    window.cancelActiveUserEdit();
+                } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!submitBtn.disabled) {
+                        submitEdit();
+                    }
+                }
+            });
+
+            cancelBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                window.cancelActiveUserEdit();
+            });
+
+            submitBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                submitEdit();
+            });
+
+            updateSubmitEnabled();
+            _autoResizeInlineEditTextarea(textarea);
+
+            requestAnimationFrame(() => {
+                _autoResizeInlineEditTextarea(textarea);
+                textarea.focus();
+                const endPos = textarea.value.length;
+                try {
+                    textarea.setSelectionRange(endPos, endPos);
+                } catch (_) {}
+                card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        }
+
+        function initChat(messagesHtmlArray, userMessagesMeta) {
+            window.cancelActiveUserEdit();
+            if (userMessagesMeta !== undefined) {
+                window.setUserMessagesStore(userMessagesMeta);
+            }
+
             allMessages = messagesHtmlArray;
             renderIndex = Math.max(0, allMessages.length - BATCH_SIZE);
             
             chatContent.innerHTML = allMessages.slice(renderIndex).join('');
             upgradeRegenButtons();
+            upgradeMarkdownExportButtons();
+            upgradeUserEditButtons();
             highlightAll();
             window.renderAllAnalyticalCharts();
             
@@ -1750,6 +2065,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 
                 chatContent.insertAdjacentHTML('afterbegin', htmlToPrepend);
                 upgradeRegenButtons();
+                upgradeMarkdownExportButtons();
+                upgradeUserEditButtons();
                 highlightAll();
                 window.renderAllAnalyticalCharts();
                 
@@ -2320,7 +2637,8 @@ PDF_HTML_TEMPLATE = """<!DOCTYPE html>
             padding-left: 10px;
             border-left: 1px dashed #cccccc;
         }
-        .tree-path-copy-btn, .tree-copy-all-btn, .gen-chips-container {
+        .tree-path-copy-btn, .tree-copy-all-btn, .gen-chips-container,
+        .user-msg-actions, .user-edit-btn, .user-inline-edit-card {
             display: none !important;
         }
         .benchmark-track, .progress-bar {

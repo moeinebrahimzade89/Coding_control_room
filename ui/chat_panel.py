@@ -29,6 +29,9 @@
     - انتقال صریح وضعیت `include_memory=self.is_chat_memory_enabled()` در تمام مسیرهای ارسال پیام جدید، ارسال مجدد و پردازش مجدد (Regenerate).
     - صدور غیرمسدودکننده سیگنال `memory_sync_requested(chat_id)` در تریگرهای تعویض چت، ایجاد گفتگوی جدید
       و رسیدن پیام‌های همگام‌نشده چت فعال به آستانه ۶ پیام.
+۱۸. پشتیبانی کامل از قابلیت ویرایش پیام کاربر پس از ارسال و بازتولید پاسخ (Edit & Resend):
+    - رندر دکمه دایره‌ای مداد در هاور سمت چپ حباب پیام کاربر و ذخیره متن خام اصلی پیام در `window.__ccrUserMessages`.
+    - سیگنال `edit_message_requested(int, str)`، پل ارتباطی `ChatWebBridge` و همگام‌سازی حالت تولید (`set_generating_state`).
 """
 
 import os
@@ -47,22 +50,12 @@ CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 
 from PySide6.QtCore import (
-    Qt, Signal, QThread, QEvent, QUrl, QUrlQuery, QTimer, Property,
+    Qt, Signal, Slot, QObject, QThread, QEvent, QUrl, QUrlQuery, QTimer, Property,
     QPropertyAnimation, QEasingCurve, QSize, QByteArray
 )
 from PySide6.QtGui import (
     QResizeEvent, QAction, QIcon, QDesktopServices, QPixmap,
     QImage, QPainter, QPainterPath, QColor, QKeySequence
-)
-PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
-
-from PySide6.QtCore import (
-    Qt, Signal, QThread, QEvent, QUrl, QUrlQuery, QTimer, Property,
-    QPropertyAnimation, QEasingCurve, QSize, QByteArray
-)
-from PySide6.QtGui import (
-    QResizeEvent, QAction, QIcon, QDesktopServices, QPixmap,
-    QImage, QPainter, QColor, QKeySequence
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
@@ -276,14 +269,16 @@ class InteractiveWebPage(CustomWebPage):
     گسترش کلاس CustomWebPage برای پشتیبانی از:
     ۱. درخواست‌های بازتولید ۵ حالته (http://app.action/regenerate?idx=<message_index>&mode=<selected_mode>) با QUrlQuery
     ۲. درخواست‌های استاندارد نوار ابزار (http://app.action/<action>/<idx>)
-    ۳. درخواست‌های تعاملی Generative UI دارای Payload جیسون (http://app.action/<action>/<idx>/<encoded_json>)
+    ۳. درخواست‌های تعاملی Generative UI و ویرایش پیام دارای Payload جیسون (http://app.action/<action>/<idx>/<encoded_json>)
     """
     interactive_action_requested = Signal(str, int, dict)
     regenerate_mode_requested = Signal(int, str)  # (msg_idx, regen_mode)
 
     def acceptNavigationRequest(self, url: QUrl, _type: QWebEnginePage.NavigationType, isMainFrame: bool) -> bool:
         if url.scheme() in ("http", "https", "app.action") and (url.host() == "app.action" or url.scheme() == "app.action"):
-            path_parts = [p for p in url.path().strip("/").split("/") if p]
+            # استفاده از مسیر کدگذاری‌شده (FullyEncoded) تا کاراکترهای /, //, #, ? و % درون متن کد ویرایش‌شده آسیب نبینند
+            encoded_path = url.path(QUrl.ComponentFormattingOption.FullyEncoded)
+            path_parts = [p for p in encoded_path.strip("/").split("/") if p]
             if url.scheme() == "app.action" and url.host():
                 path_parts = [url.host()] + path_parts
 
@@ -478,6 +473,10 @@ class ChatWebView(QWebEngineView):
                 copy_act = QAction(get_theme_icon("Copy.svg", theme_mode), "کپی متن", self)
                 copy_act.triggered.connect(lambda checked=False, x=ctx_idx: self.custom_action_requested.emit("copy", "user", x))
                 menu.addAction(copy_act)
+
+                edit_act = QAction(get_theme_icon("Reprocessing.svg", theme_mode), "ویرایش پیام", self)
+                edit_act.triggered.connect(lambda checked=False, x=ctx_idx: self.custom_action_requested.emit("edit", "user", x))
+                menu.addAction(edit_act)
                 
                 resend_act = QAction(get_theme_icon("Reprocessing.svg", theme_mode), "ارسال مجدد", self)
                 resend_act.triggered.connect(lambda checked=False, x=ctx_idx: self.custom_action_requested.emit("resend", "user", x))
@@ -485,6 +484,24 @@ class ChatWebView(QWebEngineView):
                 
         menu.exec(event.globalPos())
         menu.deleteLater()
+
+
+class ChatWebBridge(QObject):
+    """
+    پل ارتباطی استاندارد میان نمای وب گفتگو و لایه پایتون جهت دریافت درخواست‌های
+    ویرایش درون‌خطی پیام کاربر (`editMessage(message_id, new_text)`).
+    """
+    edit_message_requested = Signal(int, str)
+
+    @Slot(int, str)
+    def editMessage(self, message_id: int, new_text: str) -> None:
+        try:
+            msg_id_int = int(message_id)
+        except (TypeError, ValueError):
+            return
+        if msg_id_int <= 0:
+            return
+        self.edit_message_requested.emit(msg_id_int, str(new_text or ""))
 
 
 class ChatWidget(QWidget):
@@ -495,6 +512,7 @@ class ChatWidget(QWidget):
     skill_profile_toggled = Signal(bool)   # سیگنال تغییر وضعیت ارسال نتایج آزمون تعیین سطح به مدل
     memory_sync_requested = Signal(str)    # سیگنال درخواست همگام‌سازی ناهمگام حافظه میان‌چتی برای یک chat_id
     chat_memory_toggled = Signal(bool)     # سیگنال تغییر وضعیت اختصاصی استفاده از حافظه میان‌چتی در گفتگوی فعلی
+    edit_message_requested = Signal(int, str)  # سیگنال درخواست ویرایش پیام کاربر و ارسال مجدد: (message_id, new_text)
 
     # حد نصاب پیام‌های همگام‌نشده چت فعال برای اجرای خودکار ساب‌ایجنت حافظه در پس‌زمینه
     MEMORY_SYNC_MESSAGE_THRESHOLD = 6
@@ -535,6 +553,12 @@ class ChatWidget(QWidget):
         self._page_loaded = False
         self._pending_render = False
         self._skeleton_loaders = {}
+        self._is_generating_ui = False
+        self.plugin_manager = None
+
+        # پل ارتباطی یکپارچه ویرایش پیام کاربر
+        self.web_bridge = ChatWebBridge(self)
+        self.web_bridge.edit_message_requested.connect(self.edit_message_requested.emit)
         
         # لیست فایل‌های پیوست آماده ارسال در پیام جاری و کش موقت تصاویر جلسه فعلی برای ارسال به API
         self._pending_attachments: list[ProcessedAttachment] = []
@@ -573,6 +597,7 @@ class ChatWidget(QWidget):
         if chat_id not in self._chat_states:
             self._chat_states[chat_id] = {
                 'is_processing': False,
+                'is_edit_resend': False,
                 'regen_idx': -1,
                 'regen_mode': 'normal',
                 'backup_messages': None,
@@ -580,6 +605,93 @@ class ChatWidget(QWidget):
                 'thread': None
             }
         return self._chat_states[chat_id]
+
+    def set_plugin_manager(self, plugin_manager) -> None:
+        """ثبت رفرنس PluginManager جهت استفاده هماهنگ در جریان گفتگو."""
+        self.plugin_manager = plugin_manager
+
+    def is_chat_processing(self, chat_id: Optional[str] = None) -> bool:
+        """بررسی اینکه آیا گفتگوی مشخص‌شده (یا گفتگوی فعال فعلی) در حال دریافت پاسخ از مدل است."""
+        target_cid = str(chat_id or self.current_chat_id or "").strip()
+        if not target_cid:
+            return False
+        state = self._chat_states.get(target_cid)
+        return bool(state and state.get("is_processing"))
+
+    def set_generating_state(self, is_generating: bool) -> None:
+        """
+        همگام‌سازی کلاس `body.is-generating` در نمای وب گفتگو جهت مخفی و غیرفعال کردن
+        خودکار تمام دکمه‌های مداد ویرایش هنگام تولید پاسخ مدل هوش مصنوعی.
+        """
+        self._is_generating_ui = bool(is_generating)
+        if self._page_loaded and hasattr(self, "web_view"):
+            flag_js = "true" if self._is_generating_ui else "false"
+            self.web_view.page().runJavaScript(
+                f"if(typeof window.setGeneratingState === 'function') window.setGeneratingState({flag_js});"
+            )
+
+    def cancel_active_edit(self) -> None:
+        """بستن کارت ویرایش درون‌خطی فعال و بازگرداندن حباب پیام اصلی کاربر بدون تغییر."""
+        if self._page_loaded and hasattr(self, "web_view"):
+            self.web_view.page().runJavaScript(
+                "if(typeof window.cancelActiveUserEdit === 'function') window.cancelActiveUserEdit();"
+            )
+
+    def _start_inline_edit_by_index(self, idx: int) -> None:
+        """باز کردن کارت ویرایش درون‌خطی برای یک پیام کاربر از طریق اندیس آن (منوی راست‌کلیک)."""
+        if not self.current_chat or not self._page_loaded:
+            return
+        chat_id = self.current_chat.get("id", "")
+        if self.is_chat_processing(chat_id):
+            return
+        messages = self.current_chat.get("messages", [])
+        if idx < 0 or idx >= len(messages):
+            return
+        msg = messages[idx]
+        if msg.get("role") != "user":
+            return
+        msg_id = msg.get("id")
+        if isinstance(msg_id, int) and msg_id > 0:
+            self.web_view.page().runJavaScript(
+                f"if(typeof startUserMessageEdit === 'function') startUserMessageEdit(null, {msg_id});"
+            )
+
+    def start_response_after_edit(self, updated_chat: dict) -> None:
+        """
+        به‌روزرسانی فوری نمای گفتگو پس از ویرایش اتمیک یک پیام کاربر در دیتابیس و راه‌اندازی
+        خط لوله کامل تولید پاسخ (شامل پروفایل آزمون، حافظه میان‌چتی، هوک‌ها/ابزارهای افزونه‌ها و پیوست‌های حفظ‌شده).
+        """
+        if not isinstance(updated_chat, dict) or not updated_chat.get("id"):
+            return
+
+        chat_id = str(updated_chat["id"])
+        state = self._get_state(chat_id)
+        if state.get("is_processing"):
+            self.cancel_active_edit()
+            return
+
+        # پاک‌سازی کش موقت تصاویر فقط برای پیام‌های حذف‌شده پس از پیام ویرایش‌شده (حفظ تصویر خود پیام ویرایش‌شده)
+        remaining_count = len(updated_chat.get("messages", []) or [])
+        stale_cache_keys = [
+            key for key in list(self._session_multimodal_cache.keys())
+            if isinstance(key, tuple) and len(key) == 2 and key[0] == chat_id and key[1] >= remaining_count
+        ]
+        for key in stale_cache_keys:
+            self._session_multimodal_cache.pop(key, None)
+
+        self.current_chat = updated_chat
+        state["backup_messages"] = None
+        state["regen_idx"] = -1
+        state["regen_mode"] = "normal"
+        state["is_edit_resend"] = True
+
+        self.set_generating_state(True)
+        self._render_transcript(is_loading=True)
+        self._dispatch_api_request(
+            chat_id,
+            include_skill_profile=self.is_skill_profile_enabled(),
+            include_memory=self.is_chat_memory_enabled(),
+        )
 
     def _has_active_worker_for_chat(self, chat_id: str) -> bool:
         """
@@ -2289,6 +2401,7 @@ class ChatWidget(QWidget):
         """
         مدیریت رویدادهای ارسالی از کامپوننت‌های تعاملی و تحلیلی در WebView:
         - copy_text / copy_path / copy_tree: کپی فوری مسیر فایل یا کل ساختار درخت معماری در کلیپ‌بورد سیستم
+        - edit_message: ارسال درخواست ویرایش پیام کاربر به پل ارتباطی (`edit_message_requested`)
         - toggle_task: ذخیره آنی وضعیت تیک چک‌لیست در دیتابیس بدون رفرش صفحه
         - submit_form: ذخیره انتخاب‌های فرم تکنولوژی و ارسال خودکار نیازمندی‌ها به مدل هوش مصنوعی
         - chip_click: ارسال فوری پرامپت مربوط به دکمه پیشنهاد هوشمند (Action Chip)
@@ -2306,6 +2419,22 @@ class ChatWidget(QWidget):
                 return
 
             chat_id = self.current_chat["id"]
+
+            # ۰-ب. اکشن ویرایش درون‌خطی پیام کاربر (در اینجا idx برابر شناسه message_id است نه اندیس آرایه)
+            if action == "edit_message":
+                if self.is_chat_processing(chat_id):
+                    self.cancel_active_edit()
+                    return
+                raw_msg_id = payload.get("message_id", idx)
+                try:
+                    msg_id = int(raw_msg_id)
+                except (TypeError, ValueError):
+                    self.cancel_active_edit()
+                    return
+                new_text = str(payload.get("new_text", "") or "")
+                self.web_bridge.editMessage(msg_id, new_text)
+                return
+
             messages = self.current_chat.get("messages", [])
             if idx < 0 or idx >= len(messages):
                 return
@@ -3014,6 +3143,8 @@ class ChatWidget(QWidget):
         if self._pending_render:
             self._pending_render = False
             self._render_transcript()
+        else:
+            self.set_generating_state(self._is_generating_ui)
 
     def set_chat(self, chat_dict: dict):
         if not isinstance(chat_dict, dict):
@@ -3058,9 +3189,11 @@ class ChatWidget(QWidget):
             _, accent = storage.get_effective_theme_settings()
             ac = ACCENTS.get(accent, ACCENTS["red"])
             self.btn_spinner.start("توقف", ac['base'])
+            self.set_generating_state(True)
             self._render_transcript(is_loading=True)
         else:
             self.btn_spinner.stop()
+            self.set_generating_state(False)
             self._render_transcript(is_loading=False)
         
         if self._chat_state_progress > 0:
@@ -3090,10 +3223,11 @@ class ChatWidget(QWidget):
         self.set_chat_memory_enabled(self.is_global_memory_available())
         
         self.btn_spinner.stop()
+        self.set_generating_state(False)
         self._adjust_input_height()
         
         if self._page_loaded:
-            self.web_view.page().runJavaScript("initChat([]);")
+            self.web_view.page().runJavaScript("initChat([], {});")
             
         self.state_anim.stop()
         self.state_anim.setEndValue(1.0)
@@ -3110,25 +3244,67 @@ class ChatWidget(QWidget):
 
         try:
             if not self.current_chat or not self.current_chat.get("messages"):
-                self.web_view.page().runJavaScript("initChat([]);")
+                self.web_view.page().runJavaScript("initChat([], {});")
+                self.set_generating_state(False)
                 return
 
             current_chat_id = self.current_chat["id"]
+            messages_list = self.current_chat["messages"]
+
+            # تضمین وجود شناسه یکتای عددی پایدار (id) روی تمام پیام‌های موجود در حافظه
+            max_seen_id = 0
+            for m in messages_list:
+                if isinstance(m, dict):
+                    raw_mid = m.get("id")
+                    if isinstance(raw_mid, int) and not isinstance(raw_mid, bool) and raw_mid > max_seen_id:
+                        max_seen_id = raw_mid
+
             html_parts = []
+            user_messages_meta = {}
             
-            for idx, msg in enumerate(self.current_chat["messages"]):
+            for idx, msg in enumerate(messages_list):
+                raw_mid = msg.get("id")
+                if isinstance(raw_mid, int) and not isinstance(raw_mid, bool) and raw_mid > 0:
+                    msg_id = raw_mid
+                else:
+                    max_seen_id += 1
+                    msg_id = max_seen_id
+                    msg["id"] = msg_id
+
                 rendered_body = self._extract_and_render_message_content(msg, idx, include_chips=True)
                 
                 if msg.get("role") == "user":
+                    raw_full_content = str(msg.get("content", "") or "")
+                    raw_editable_text = strip_attached_file_tags_for_display(raw_full_content)
+                    has_attachment = bool(msg.get("attachments")) or ("<attached_file" in raw_full_content.lower())
+                    user_messages_meta[str(msg_id)] = {
+                        "rawText": raw_editable_text,
+                        "hasAttachment": has_attachment,
+                    }
+
                     attachments_html = self._build_in_chat_attachments_html(msg.get("attachments", []))
+                    edit_btn_html = (
+                        f'<div class="user-msg-actions">'
+                        f'<button type="button" class="user-edit-btn" title="ویرایش پیام" aria-label="ویرایش پیام" '
+                        f'onclick="startUserMessageEdit(event, {msg_id})">'
+                        f'<svg viewBox="0 0 24 24">'
+                        f'<path d="M12 20h9"></path>'
+                        f'<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>'
+                        f'</svg>'
+                        f'</button>'
+                        f'</div>'
+                    )
                     html_parts.append(
-                        f'<div class="user-msg-container" data-idx="{idx}">'
+                        f'<div class="user-msg-container" data-idx="{idx}" data-msg-id="{msg_id}">'
                         f'{attachments_html}'
+                        f'<div class="user-msg-row">'
                         f'<div class="user-msg-bubble">{rendered_body}</div>'
+                        f'{edit_btn_html}'
+                        f'</div>'
                         f'</div>'
                     )
                 else:
-                    is_last_ai = (animate_last and idx == len(self.current_chat["messages"]) - 1)
+                    is_last_ai = (animate_last and idx == len(messages_list) - 1)
                     msg_class = "ai-msg-content animate-msg" if is_last_ai else "ai-msg-content"
                     
                     variants_html = ""
@@ -3150,7 +3326,7 @@ class ChatWidget(QWidget):
                     docs_html = self._build_docs_html(msg.get("docs", []), idx)
 
                     html_parts.append(
-                        f'<div class="ai-msg-container" data-idx="{idx}">'
+                        f'<div class="ai-msg-container" data-idx="{idx}" data-msg-id="{msg_id}">'
                         f'<div class="{msg_class}">{rendered_body}'
                         f'<div id="skeleton-placeholder-{idx}"></div>'
                         f'{docs_html}</div>'
@@ -3171,8 +3347,14 @@ class ChatWidget(QWidget):
                 )
 
             js_payload = json.dumps(html_parts, ensure_ascii=False)
+            js_user_meta = json.dumps(user_messages_meta, ensure_ascii=False)
+            is_gen_now = bool(is_loading or self.is_chat_processing(current_chat_id))
+            self._is_generating_ui = is_gen_now
+            gen_flag_js = "true" if is_gen_now else "false"
+
             js_code = (
-                f"initChat({js_payload}); "
+                f"initChat({js_payload}, {js_user_meta}); "
+                f"if(typeof window.setGeneratingState === 'function') window.setGeneratingState({gen_flag_js}); "
                 f"if(typeof window.renderAllAnalyticalCharts === 'function') window.renderAllAnalyticalCharts();"
             )
             
@@ -3261,6 +3443,8 @@ class ChatWidget(QWidget):
         elif role == "user":
             if action == "copy":
                 self._copy_action(idx)
+            elif action == "edit":
+                self._start_inline_edit_by_index(idx)
             elif action == "resend":
                 self._resend_user_message(idx)
 
@@ -3509,6 +3693,9 @@ class ChatWidget(QWidget):
             self.current_chat["messages"] = state['backup_messages'].copy()
             state['backup_messages'] = None
             storage.update_chat(self.current_chat)
+        elif state.get('is_edit_resend'):
+            # پیام ویرایش‌شده قبلاً به‌صورت اتمیک ذخیره شده؛ هنگام لغو درخواست آن را حذف نمی‌کنیم
+            state['is_edit_resend'] = False
         else:
             if self.current_chat["messages"] and self.current_chat["messages"][-1]["role"] == "user":
                 if state['regen_idx'] == -1:
@@ -3519,6 +3706,7 @@ class ChatWidget(QWidget):
 
         state['regen_idx'] = -1
         state['regen_mode'] = 'normal'
+        self.set_generating_state(False)
         self._render_transcript(is_loading=False)
 
     def on_submit(self):
@@ -3645,12 +3833,15 @@ class ChatWidget(QWidget):
             _, accent = storage.get_effective_theme_settings()
             ac = ACCENTS.get(accent, ACCENTS["red"])
             self.btn_spinner.start("توقف", ac['base'])
+            self.set_generating_state(True)
 
         target_chat = storage.get_chat_by_id(chat_id)
         if not target_chat:
             state['is_processing'] = False
+            state['is_edit_resend'] = False
             if is_active_chat:
                 self.btn_spinner.stop()
+                self.set_generating_state(False)
             return
 
         system_prompt = SYSTEM_PROMPTS.get(target_chat["language"], SYSTEM_PROMPTS["Python"])
@@ -3862,6 +4053,7 @@ class ChatWidget(QWidget):
             
             if success:
                 state['backup_messages'] = None 
+                state['is_edit_resend'] = False
                 regen_idx = state['regen_idx']
                 used_regen_mode = state.get('regen_mode', 'normal')
 
@@ -3938,6 +4130,7 @@ class ChatWidget(QWidget):
                 # آپدیت رابط کاربری فقط در صورتی که کاربر در حال مشاهده این چت باشد
                 if is_active:
                     self.current_chat = target_chat
+                    self.set_generating_state(False)
                     self._render_transcript(is_loading=False, animate_last=True)
                     self.btn_spinner.stop()
                     
@@ -3952,6 +4145,9 @@ class ChatWidget(QWidget):
                     target_chat["messages"] = state['backup_messages'].copy()
                     state['backup_messages'] = None
                     storage.update_chat(target_chat)
+                elif state.get('is_edit_resend'):
+                    # در صورت خطای ارتباط پس از ویرایش، متن ویرایش‌شده کاربر حفظ می‌شود تا بتواند مجدداً تلاش کند
+                    state['is_edit_resend'] = False
                 else:
                     if target_chat["messages"] and target_chat["messages"][-1]["role"] == "user":
                         if state['regen_idx'] == -1:
@@ -3966,6 +4162,7 @@ class ChatWidget(QWidget):
                 
                 if is_active:
                     self.current_chat = target_chat
+                    self.set_generating_state(False)
                     self._render_transcript(is_loading=False)
                     self.btn_spinner.stop()
                     QTimer.singleShot(

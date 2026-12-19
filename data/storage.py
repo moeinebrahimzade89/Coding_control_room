@@ -5,6 +5,9 @@
 پروفایل مهارتی ۵ سطحی تجمیعی کاربر حاصل از آزمون هوشمند تعیین سطح (Cumulative Skill Assessment Profile با منطق ادغام نوبت‌های مختلف)،
 ماندگاری کلید کنترل ارسال نتایج آزمون در چت (use_skill_profile_in_chat)،
 زیرساخت حافظه بلندمدت میان‌چتی (Cross-Chat Memory: user_memory_summary, memory_enabled, last_memory_msg_id, use_memory)،
+پشتیبانی از پین کردن گفتگوها (Pin / Unpin Chats: is_pinned, pinned_at, set_chat_pinned, toggle_chat_pin)،
+موتور جستجوی پیشرفته و فیلتردار گفتگوها (Advanced Search: _normalize_search_text, search_chats, get_search_filter_options)،
+پشتیبانی از ویرایش پیام کاربر و بازتولید پاسخ (Edit & Resend: شناسه پایدار پیام، get_trailing_messages_info، update_user_message_and_truncate)،
 وضعیت و تنظیمات ایزوله افزونه‌های پایتونی (plugins_state, plugin_settings, crash_guard_loading_plugin)،
 آماده‌سازی ایمن دیتابیس برای به‌روزرسانی آفلاین (`prepare_for_update` با WAL checkpoint و آزادسازی قفل فایل)
 و تنظیمات برنامه در دیتابیس SQLite برای سرعت و کارایی بالا.
@@ -13,6 +16,7 @@
 """
 
 import gc
+import re
 import sqlite3
 import json
 import os
@@ -20,7 +24,7 @@ import threading
 import uuid
 import weakref
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
@@ -52,6 +56,85 @@ _FONT_MAP = {"سیستم (پیش‌فرض)": "Segoe UI"}
 _CONN_LOCK = threading.RLock()
 _OPEN_CONNECTIONS: "weakref.WeakSet[_ManagedConnection]" = weakref.WeakSet()
 
+# ===================================================================
+# ثابت‌های نرمال‌سازی جستجو و نگاشت استاندارد موضوعات رنگی پروژه
+# ===================================================================
+_SEARCH_CHAR_NORM_MAP: Dict[str, str] = {
+    "ي": "ی",
+    "ى": "ی",
+    "ئ": "ی",
+    "ك": "ک",
+    "ة": "ه",
+    "ۀ": "ه",
+    "\u200c": " ",  # یکپارچه‌سازی نیم‌فاصله جهت تطابق انعطاف‌پذیر در جستجوی فارسی
+}
+
+_TOPIC_COLORS: Dict[str, str] = {
+    "بازی‌سازی": "#e5383b",
+    "طراحی سایت": "#ffc300",
+    "اپلیکیشن موبایل": "#fd8c04",
+    "هوش مصنوعی و یادگیری ماشین": "#023e8a",
+    "برنامه‌نویسی و نرم‌افزار": "#00b4d8",
+    "طراحی گرافیک و UI/UX": "#9d4edd",
+    "تولید محتوا و ویدئو": "#ffb5a7",
+    "داده و علم داده": "#a7c957",
+    "امنیت سایبری و شبکه": "#386641",
+    "سخت‌افزار و IoT": "#8b4513",
+    "نامشخص / عمومی": "#808080",
+}
+
+_COLOR_TO_TOPIC: Dict[str, str] = {
+    hex_code.strip().lower(): topic_name
+    for topic_name, hex_code in _TOPIC_COLORS.items()
+}
+
+# الگوی استخراج بلوک‌های <attached_file> جهت حفظ خودکار پیوست‌های متنی/کد/PDF هنگام ویرایش پیام کاربر
+_ATTACHED_FILE_BLOCK_RE = re.compile(
+    r"<attached_file\b[^>]*>.*?</attached_file>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _normalize_search_text_with_map(text: Any) -> Tuple[str, List[int]]:
+    """
+    نرمال‌سازی متن فارسی/انگلیسی همراه با نگاشت دقیق هر کاراکتر نرمال‌شده به اندیس کاراکتر اصلی:
+    - یکسان‌سازی حروف عربی/فارسی (`ي`/`ى`/`ئ` -> `ی`، `ك` -> `ک`، `ة`/`ۀ` -> `ه`).
+    - یکپارچه‌سازی فاصله‌های تکراری و نیم‌فاصله‌ها به تک‌فاصله.
+    - کوچک‌سازی حروف انگلیسی با `.casefold()` جهت جستجوی غیرحساس به حروف بزرگ و کوچک.
+    """
+    if text is None:
+        return "", []
+
+    raw = str(text)
+    norm_chars: List[str] = []
+    index_map: List[int] = []
+    prev_was_space = False
+
+    for orig_idx, ch in enumerate(raw):
+        mapped = _SEARCH_CHAR_NORM_MAP.get(ch, ch)
+        if mapped.isspace():
+            if not prev_was_space:
+                norm_chars.append(" ")
+                index_map.append(orig_idx)
+                prev_was_space = True
+            continue
+
+        prev_was_space = False
+        for folded_ch in mapped.casefold():
+            norm_chars.append(folded_ch)
+            index_map.append(orig_idx)
+
+    return "".join(norm_chars), index_map
+
+
+def _normalize_search_text(text: Any) -> str:
+    """
+    تابع نرمال‌سازی متون فارسی و انگلیسی جهت استفاده در جستجو و ثبت به‌عنوان تابع سفارشی
+    `ccr_norm` روی اتصالات SQLite.
+    """
+    norm_str, _ = _normalize_search_text_with_map(text)
+    return norm_str.strip()
+
 
 class _ManagedConnection(sqlite3.Connection):
     """
@@ -73,9 +156,16 @@ def resolve_font_family(font_key: str) -> str:
 
 
 def _get_connection():
-    """ایجاد و بازگرداندن اتصال به دیتابیس با ثبت سبک آن برای آزادسازی ایمن در زمان آپدیت."""
+    """
+    ایجاد و بازگرداندن اتصال به دیتابیس همراه با ثبت تابع سفارشی `ccr_norm`
+    برای جستجوی دقیق فارسی/انگلیسی و ثبت سبک اتصال جهت آزادسازی ایمن در زمان آپدیت.
+    """
     conn = sqlite3.connect(DB_FILE, factory=_ManagedConnection)
     conn.row_factory = sqlite3.Row
+    try:
+        conn.create_function("ccr_norm", 1, _normalize_search_text)
+    except sqlite3.Error:
+        pass
     with _CONN_LOCK:
         try:
             _OPEN_CONNECTIONS.add(conn)
@@ -90,7 +180,7 @@ def init_db():
     و انتقال خودکار اطلاعات از JSON قدیمی.
     """
     with _get_connection() as conn:
-        # ۱. ایجاد جدول چت‌ها (همراه با ستون‌های ردیابی همگام‌سازی و وضعیت اختصاصی حافظه میان‌چتی)
+        # ۱. ایجاد جدول چت‌ها (همراه با ستون‌های حافظه میان‌چتی، پین کردن گفتگوها و زمان به‌روزرسانی)
         conn.execute('''
             CREATE TABLE IF NOT EXISTS chats (
                 id TEXT PRIMARY KEY,
@@ -101,11 +191,14 @@ def init_db():
                 created_at TEXT,
                 messages TEXT,
                 last_memory_msg_id INTEGER DEFAULT 0,
-                use_memory INTEGER DEFAULT 1
+                use_memory INTEGER DEFAULT 1,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                pinned_at TEXT DEFAULT NULL,
+                updated_at TEXT DEFAULT NULL
             )
         ''')
 
-        # مهاجرت ایمن برای دیتابیس‌های موجود جهت افزودن ستون‌های جدید بدون از دست رفتن داده‌ها
+        # مهاجرت ایمن و غیرمخرب برای دیتابیس‌های موجود جهت افزودن ستون‌های جدید بدون از دست رفتن داده‌ها
         existing_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(chats)").fetchall()
@@ -114,6 +207,17 @@ def init_db():
             conn.execute("ALTER TABLE chats ADD COLUMN last_memory_msg_id INTEGER DEFAULT 0")
         if "use_memory" not in existing_cols:
             conn.execute("ALTER TABLE chats ADD COLUMN use_memory INTEGER DEFAULT 1")
+        if "is_pinned" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
+        if "pinned_at" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN pinned_at TEXT DEFAULT NULL")
+        if "updated_at" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN updated_at TEXT DEFAULT NULL")
+
+        # ایندکس ترکیبی غیرمخرب برای بهبود سرعت مرتب‌سازی گفتگوهای پین‌شده در تاریخچه‌های طولانی
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chats_pin_sort ON chats(is_pinned DESC, pinned_at DESC)"
+        )
 
         # ۲. ایجاد جدول تنظیمات برنامه
         conn.execute('''
@@ -156,8 +260,10 @@ def init_db():
                     for c in old_chats:
                         raw_use_mem = c.get("use_memory", 1)
                         use_mem_val = 1 if (raw_use_mem is None or bool(raw_use_mem)) else 0
+                        is_pinned_val = 1 if c.get("is_pinned") else 0
+                        pinned_at_val = c.get("pinned_at") if is_pinned_val else None
                         conn.execute(
-                            "INSERT INTO chats (id, language, model, title, color, created_at, messages, last_memory_msg_id, use_memory) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            "INSERT INTO chats (id, language, model, title, color, created_at, messages, last_memory_msg_id, use_memory, is_pinned, pinned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (
                                 c.get("id", str(uuid.uuid4())),
                                 c.get("language", "Unknown"),
@@ -168,6 +274,8 @@ def init_db():
                                 json.dumps(c.get("messages", []), ensure_ascii=False),
                                 int(c.get("last_memory_msg_id", 0) or 0),
                                 use_mem_val,
+                                is_pinned_val,
+                                pinned_at_val,
                             )
                         )
                     # تغییر نام فایل قدیمی برای جلوگیری از اجرای مجدد مهاجرت
@@ -972,7 +1080,8 @@ def get_all_unsynced_chats() -> List[Dict[str, Any]]:
     """
     pending_chats: List[Dict[str, Any]] = []
     try:
-        chats = load_chats()  # به صورت پیش‌فرض با ORDER BY created_at ASC مرتب است
+        # مرتب‌سازی صعودی بر اساس زمان ساخت تا صرف‌نظر از وضعیت پین، تجمیع حافظه از قدیمی‌ترین چت پیش برود
+        chats = sorted(load_chats(), key=lambda c: str(c.get("created_at") or ""))
         for chat in chats:
             cid = chat.get("id")
             if not cid:
@@ -1055,7 +1164,7 @@ def sanitize_attachment_metadata(att: Any) -> Optional[Dict[str, Any]]:
     if att.get("truncated"):
         clean_meta["truncated"] = bool(att["truncated"])
 
-    # برای تصاویر، فقط بندانگشتی کوچک (Thumbnail) را در صورت کم‌حجم بودن (زیر ۴۰ کیلوبایت) نگه می‌داریم
+    # برای تصاویر، فقط بندانگشتی کوچک (Thumbnail) را در صورت کم‌حجم بودن (زیر ۴۵ کیلوبایت) نگه می‌داریم
     thumb = att.get("thumbnail") or att.get("thumbnail_data_url") or ""
     if clean_meta["category"] == "image" and isinstance(thumb, str) and thumb.startswith("data:image/"):
         if len(thumb) <= 45_000:
@@ -1064,11 +1173,59 @@ def sanitize_attachment_metadata(att: Any) -> Optional[Dict[str, Any]]:
     return clean_meta
 
 
+def _parse_positive_int_id(raw_id: Any) -> int:
+    """تبدیل ایمن شناسه پیام (عددی یا رشته عددی) به عدد صحیح مثبت؛ در غیر این صورت 0 برمی‌گرداند."""
+    if isinstance(raw_id, bool) or raw_id is None:
+        return 0
+    if isinstance(raw_id, int):
+        return raw_id if raw_id > 0 else 0
+    if isinstance(raw_id, str):
+        cleaned = raw_id.strip()
+        if cleaned.isdigit():
+            val = int(cleaned)
+            return val if val > 0 else 0
+    return 0
+
+
+def _ensure_message_ids(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    تضمین وجود شناسه عددی یکتا و پایدار (`id`) برای تمامی پیام‌های یک گفتگو:
+    - شناسه‌های عددی معتبر (اعم از int یا رشته عددی) و تکراری‌نشده موجود حفظ می‌شوند.
+    - به پیام‌های قدیمی یا تازه‌اضافه‌شده که فاقد `id` هستند، به‌صورت صعودی و قطعی شناسه جدید
+      (`max_id + 1`) تخصیص داده می‌شود تا قابلیت ویرایش فوری روی پیام‌های قدیمی و جدید دقیق عمل کند.
+    """
+    if not isinstance(messages, list):
+        return []
+
+    max_id = 0
+    for msg in messages:
+        if isinstance(msg, dict):
+            parsed_id = _parse_positive_int_id(msg.get("id"))
+            if parsed_id > max_id:
+                max_id = parsed_id
+
+    used_ids = set()
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        parsed_id = _parse_positive_int_id(msg.get("id"))
+        if parsed_id > 0 and parsed_id not in used_ids:
+            msg["id"] = parsed_id
+            used_ids.add(parsed_id)
+        else:
+            max_id += 1
+            msg["id"] = max_id
+            used_ids.add(max_id)
+
+    return messages
+
+
 def _sanitize_messages_for_storage(messages: list) -> List[Dict[str, Any]]:
     """
     پاکسازی لیست پیام‌ها پیش از سریال‌سازی JSON در دیتابیس:
     - اطمینان از اینکه فیلد `content` در دیتابیس همیشه به صورت رشته متنی ذخیره می‌شود (نه آرایه سنگین image_url).
     - حذف کلیدهای موقت جلسه (`image_data_urls`، `data_url`) و نگهداری متادیتای سبک در فیلد `attachments`.
+    - تضمین وجود شناسه یکتای عددی `id` روی هر پیام جهت پشتیبانی از ویرایش و کوتاه‌سازی تاریخچه.
     """
     if not isinstance(messages, list):
         return []
@@ -1112,49 +1269,75 @@ def _sanitize_messages_for_storage(messages: list) -> List[Dict[str, Any]]:
 
         sanitized_list.append(msg_copy)
 
-    return sanitized_list
+    return _ensure_message_ids(sanitized_list)
 
 
 def _normalize_loaded_messages(raw_messages_json: str) -> List[Dict[str, Any]]:
-    """تبدیل ایمن رشته JSON پیام‌ها از دیتابیس به لیست استاندارد همراه با سازگاری عقب‌رو برای پیوست‌ها."""
+    """تبدیل ایمن رشته JSON پیام‌ها از دیتابیس به لیست استاندارد همراه با شناسه `id` و سازگاری عقب‌رو برای پیوست‌ها."""
     if not raw_messages_json:
         return []
     try:
         messages = json.loads(raw_messages_json)
         if not isinstance(messages, list):
             return []
+        cleaned_msgs: List[Dict[str, Any]] = []
         for msg in messages:
-            if isinstance(msg, dict) and "attachments" in msg:
-                if not isinstance(msg["attachments"], list):
-                    msg["attachments"] = []
-        return messages
+            if not isinstance(msg, dict):
+                continue
+            if "attachments" in msg and not isinstance(msg["attachments"], list):
+                msg["attachments"] = []
+            cleaned_msgs.append(msg)
+        return _ensure_message_ids(cleaned_msgs)
     except (json.JSONDecodeError, TypeError):
         return []
 
 
 # ===================================================================
-# بخش پنجم: مدیریت تاریخچه چت‌ها (Chats)
+# بخش پنجم: مدیریت تاریخچه چت‌ها (Chats) و وضعیت پین گفتگوها
 # ===================================================================
 
+def _normalize_chat_row(row: sqlite3.Row) -> dict:
+    """تبدیل یک ردیف جدول `chats` به دیکشنری استاندارد همراه با `is_pinned` (bool)، `pinned_at`، `updated_at` و `use_memory`."""
+    chat = dict(row)
+    chat["messages"] = _normalize_loaded_messages(chat.get("messages", ""))
+    try:
+        chat["last_memory_msg_id"] = int(chat.get("last_memory_msg_id") or 0)
+    except (ValueError, TypeError):
+        chat["last_memory_msg_id"] = 0
+
+    raw_use_mem = chat.get("use_memory")
+    try:
+        chat["use_memory"] = 1 if raw_use_mem is None else (1 if int(raw_use_mem) else 0)
+    except (ValueError, TypeError):
+        chat["use_memory"] = 1
+
+    raw_pinned = chat.get("is_pinned", 0)
+    try:
+        chat["is_pinned"] = bool(int(raw_pinned or 0))
+    except (ValueError, TypeError):
+        chat["is_pinned"] = bool(raw_pinned)
+
+    pinned_at_val = chat.get("pinned_at")
+    chat["pinned_at"] = str(pinned_at_val) if (chat["is_pinned"] and pinned_at_val) else None
+
+    updated_at_val = chat.get("updated_at")
+    chat["updated_at"] = str(updated_at_val) if updated_at_val else str(chat.get("created_at") or "")
+    return chat
+
+
 def load_chats() -> list:
-    """تمام گفتگوهای ذخیره‌شده را برمی‌گرداند (لیست دیکشنری مرتب از قدیمی‌ترین به جدیدترین)."""
+    """
+    تمام گفتگوهای ذخیره‌شده را برمی‌گرداند؛ گفتگوهای پین‌شده همواره در بالاترین بخش لیست
+    و بر اساس جدیدترین زمان پین شدن (`pinned_at DESC`) و سپس سایر گفتگوها بر اساس جدیدترین زمان قرار می‌گیرند.
+    """
     chats = []
     try:
         with _get_connection() as conn:
-            rows = conn.execute("SELECT * FROM chats ORDER BY created_at ASC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM chats ORDER BY is_pinned DESC, pinned_at DESC, COALESCE(updated_at, created_at) DESC"
+            ).fetchall()
             for row in rows:
-                chat = dict(row)
-                chat["messages"] = _normalize_loaded_messages(chat.get("messages", ""))
-                try:
-                    chat["last_memory_msg_id"] = int(chat.get("last_memory_msg_id") or 0)
-                except (ValueError, TypeError):
-                    chat["last_memory_msg_id"] = 0
-                raw_use_mem = chat.get("use_memory")
-                try:
-                    chat["use_memory"] = 1 if raw_use_mem is None else (1 if int(raw_use_mem) else 0)
-                except (ValueError, TypeError):
-                    chat["use_memory"] = 1
-                chats.append(chat)
+                chats.append(_normalize_chat_row(row))
     except sqlite3.Error:
         pass
     return chats
@@ -1162,28 +1345,73 @@ def load_chats() -> list:
 
 def get_chat_by_id(chat_id: str) -> Optional[dict]:
     """
-    واکشی سریع و بهینه فقط یک گفتگو بر اساس شناسه (ID) از دیتابیس.
+    واکشی سریع و بهینه فقط یک گفتگو بر اساس شناسه (ID) از دیتابیس
+    همراه با فیلدهای `is_pinned` (نوع bool) و `pinned_at`.
     جایگزین فراخوانی سنگین load_chats در پردازش‌های پس‌زمینه.
     """
     try:
         with _get_connection() as conn:
             row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
             if row:
-                chat = dict(row)
-                chat["messages"] = _normalize_loaded_messages(chat.get("messages", ""))
-                try:
-                    chat["last_memory_msg_id"] = int(chat.get("last_memory_msg_id") or 0)
-                except (ValueError, TypeError):
-                    chat["last_memory_msg_id"] = 0
-                raw_use_mem = chat.get("use_memory")
-                try:
-                    chat["use_memory"] = 1 if raw_use_mem is None else (1 if int(raw_use_mem) else 0)
-                except (ValueError, TypeError):
-                    chat["use_memory"] = 1
-                return chat
+                return _normalize_chat_row(row)
     except sqlite3.Error:
         pass
     return None
+
+
+def set_chat_pinned(chat_id: str, pinned: bool) -> bool:
+    """
+    تنظیم وضعیت پین یک گفتگوی مشخص در جدول `chats`:
+    - در حالت `pinned=True`: مقدار `is_pinned = 1` و `pinned_at` برابر زمان فعلی ISO ثبت می‌شود.
+    - در حالت `pinned=False`: مقدار `is_pinned = 0` و `pinned_at = NULL` ثبت می‌شود.
+    - نکته حیاتی: ستون `created_at` به هیچ وجه تغییر نمی‌کند تا هنگام برداشتن پین، گفتگو دقیقاً به
+      جایگاه زمانی واقعی خود در لیست برگردد.
+    - در صورت وجود ردیف و موفقیت عملیات، وضعیت نهایی (`bool(pinned)`) برگردانده می‌شود.
+    """
+    clean_id = str(chat_id or "").strip()
+    if not clean_id:
+        return False
+
+    target_state = bool(pinned)
+    is_pinned_int = 1 if target_state else 0
+    pinned_at_val = datetime.now().isoformat(timespec="seconds") if target_state else None
+
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE chats SET is_pinned = ?, pinned_at = ? WHERE id = ?",
+                (is_pinned_int, pinned_at_val, clean_id)
+            )
+            conn.commit()
+            if cursor.rowcount > 0:
+                return target_state
+    except sqlite3.Error:
+        pass
+    return False
+
+
+def toggle_chat_pin(chat_id: str) -> bool:
+    """
+    معکوس‌سازی وضعیت پین یک گفتگو در دیتابیس SQLite و بازگرداندن وضعیت جدید
+    (`True` برای پین‌شده و `False` برای غیرپین).
+    """
+    clean_id = str(chat_id or "").strip()
+    if not clean_id:
+        return False
+
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT is_pinned FROM chats WHERE id = ?",
+                (clean_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            current_pinned = bool(int(row["is_pinned"] or 0))
+    except (sqlite3.Error, ValueError, TypeError):
+        return False
+
+    return set_chat_pinned(clean_id, not current_pinned)
 
 
 def create_chat(
@@ -1192,7 +1420,7 @@ def create_chat(
     title: str = "در حال تولید نام...",
     use_memory: int = 1
 ) -> dict:
-    """یک گفتگوی جدید ساخته و همراه با وضعیت اختصاصی حافظه (`use_memory`) در دیتابیس درج می‌کند."""
+    """یک گفتگوی جدید ساخته و همراه با وضعیت اختصاصی حافظه (`use_memory`) و پیش‌فرض پین در دیتابیس درج می‌کند."""
     chat_id = str(uuid.uuid4())
     created_at = datetime.now().isoformat(timespec="seconds")
     color = "#808080"
@@ -1205,16 +1433,19 @@ def create_chat(
         "title": title,
         "color": color,
         "created_at": created_at,
+        "updated_at": created_at,
         "messages": [],
         "last_memory_msg_id": 0,
         "use_memory": use_memory_flag,
+        "is_pinned": False,
+        "pinned_at": None,
     }
 
     try:
         with _get_connection() as conn:
             conn.execute(
-                "INSERT INTO chats (id, language, model, title, color, created_at, messages, last_memory_msg_id, use_memory) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (chat_id, language, model, title, color, created_at, "[]", 0, use_memory_flag)
+                "INSERT INTO chats (id, language, model, title, color, created_at, messages, last_memory_msg_id, use_memory, is_pinned, pinned_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (chat_id, language, model, title, color, created_at, "[]", 0, use_memory_flag, 0, None, created_at)
             )
     except sqlite3.Error:
         pass
@@ -1224,7 +1455,8 @@ def create_chat(
 
 def update_chat(chat: dict) -> None:
     """
-    فقط یک گفتگوی خاص را (بدون دست زدن به بقیه تاریخچه) در دیتابیس آپدیت می‌کند.
+    فقط یک گفتگوی خاص را (بدون دست زدن به بقیه تاریخچه و بدون تغییر مقادیر `is_pinned` و `pinned_at`)
+    در دیتابیس آپدیت می‌کند.
     - پیش از ذخیره‌سازی، متادیتای پیوست‌ها سبک‌سازی می‌شود تا رشته‌های سنگین Base64 وارد دیتابیس نشوند.
     - در هنگام Rollback خطای API یا ارسال مجدد پیام قبلی که طول لیست پیام‌ها کاهش می‌یابد،
       نشانگر `last_memory_msg_id` به صورت خودکار به سقف طول جدید پیام‌ها محدود می‌شود تا پیام‌های بعدی
@@ -1336,6 +1568,549 @@ def cleanup_empty_chats(exclude_id: Optional[str] = None) -> List[str]:
         pass
 
     return deleted_ids
+
+
+# ===================================================================
+# بخش پنجم (الف): ویرایش پیام کاربر و کوتاه‌سازی اتمیک تاریخچه (Edit & Resend)
+# - تضمین شناسه یکتای هر پیام (`id`) هنگام خواندن و افزودن پیام جدید
+# - شمارش دقیق پیام‌های بعدی (`get_trailing_messages_info`) جهت سیاست تایید هوشمند
+# - ویرایش اتمیک پیام کاربر و حذف پیام‌های پس از آن (`update_user_message_and_truncate`)
+#   با حفظ کامل پیوست‌ها، وضعیت پین، عنوان و رنگ گفتگو
+# ===================================================================
+
+def get_chat_messages(chat_id: str) -> List[Dict[str, Any]]:
+    """
+    واکشی فهرست استاندارد پیام‌های یک گفتگو شامل شناسه یکتای عددی (`id`)، نقش (`role`)،
+    متن خام (`content`) و متادیتای پیوست‌ها (`attachments`).
+    """
+    clean_id = str(chat_id or "").strip()
+    if not clean_id:
+        return []
+    chat = get_chat_by_id(clean_id)
+    if not chat:
+        return []
+    messages = chat.get("messages", [])
+    return list(messages) if isinstance(messages, list) else []
+
+
+# نام معادل برای سازگاری کامل با مستندات فنی
+get_messages = get_chat_messages
+
+
+def add_message(chat_id: str, message: Dict[str, Any]) -> int:
+    """
+    درج اتمیک یک پیام جدید در انتهای فهرست پیام‌های گفتگوی مشخص و بازگرداندن شناسه عددی یکتای
+    ساخته‌شده (`message_id`) تا لایه رابط کاربری بلافاصله پس از ارسال پیام به شناسه واقعی آن دسترسی داشته باشد.
+    """
+    clean_id = str(chat_id or "").strip()
+    if not clean_id or not isinstance(message, dict):
+        return 0
+
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT messages FROM chats WHERE id = ?",
+                (clean_id,),
+            ).fetchone()
+            if row is None:
+                return 0
+
+            messages = _normalize_loaded_messages(row["messages"])
+            next_id = max((int(m.get("id") or 0) for m in messages), default=0) + 1
+
+            new_msg = dict(message)
+            new_msg["id"] = next_id
+            new_msg.setdefault("created_at", now_iso)
+            messages.append(new_msg)
+
+            clean_messages = _sanitize_messages_for_storage(messages)
+            assigned_id = int(clean_messages[-1].get("id") or next_id) if clean_messages else 0
+
+            conn.execute(
+                "UPDATE chats SET messages = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(clean_messages, ensure_ascii=False), now_iso, clean_id),
+            )
+            return assigned_id
+    except sqlite3.Error:
+        return 0
+
+
+# نام معادل برای سازگاری کامل با مستندات فنی
+save_message = add_message
+
+
+def _find_message_index_by_id(messages: List[Dict[str, Any]], message_id: int) -> int:
+    """
+    یافتن اندیس (۰-مبنا) پیام متناظر با `message_id` در فهرست پیام‌های نرمال‌شده یک گفتگو.
+    از تطبیق ایمن با `_parse_positive_int_id` و مسیر جایگزین برای شناسه‌های ترتیبی ۱-مبنا پشتیبانی می‌کند.
+    """
+    target_id = _parse_positive_int_id(message_id)
+    if target_id <= 0 or not isinstance(messages, list):
+        return -1
+
+    for idx, msg in enumerate(messages):
+        if isinstance(msg, dict) and _parse_positive_int_id(msg.get("id")) == target_id:
+            return idx
+
+    # مسیر جایگزین ایمن برای پیام‌های قدیمی که شناسه ترتیبی (۱-مبنا) داشته‌اند
+    fallback_idx = target_id - 1
+    if 0 <= fallback_idx < len(messages) and isinstance(messages[fallback_idx], dict):
+        if _parse_positive_int_id(messages[fallback_idx].get("id")) == 0:
+            return fallback_idx
+
+    return -1
+
+
+def get_trailing_messages_info(chat_id: str, message_id: int) -> Dict[str, int]:
+    """
+    بررسی پیام‌های ثبت‌شده پس از `message_id` در یک گفتگو برای سیاست تایید هوشمند:
+    - `total_after`: تعداد کل پیام‌های پس از این پیام (`id > message_id`).
+    - `user_turns_after`: تعداد پیام‌های کاربر (`role == 'user'`) پس از این پیام.
+    """
+    clean_id = str(chat_id or "").strip()
+    if not clean_id:
+        return {"total_after": 0, "user_turns_after": 0}
+
+    messages = get_chat_messages(clean_id)
+    target_idx = _find_message_index_by_id(messages, message_id)
+    if target_idx < 0:
+        return {"total_after": 0, "user_turns_after": 0}
+
+    trailing_slice = messages[target_idx + 1 :]
+    total_after = len(trailing_slice)
+    user_turns_after = sum(
+        1
+        for m in trailing_slice
+        if isinstance(m, dict) and str(m.get("role", "")).strip().lower() == "user"
+    )
+    return {
+        "total_after": total_after,
+        "user_turns_after": user_turns_after,
+    }
+
+
+def _merge_edited_text_with_existing_attached_files(
+    original_content: str,
+    new_user_text: str,
+) -> str:
+    """
+    حفظ خودکار بلوک‌های `<attached_file ...>...</attached_file>` موجود در پیام اصلی کاربر
+    هنگام ویرایش متن، تا محتوای فایل‌های کد/متن/PDF پیوست‌شده به آن پیام هرگز در ویرایش از دست نروند.
+    """
+    cleaned_new = str(new_user_text or "").strip()
+    if "<attached_file" in cleaned_new.lower():
+        return cleaned_new
+
+    existing_blocks = _ATTACHED_FILE_BLOCK_RE.findall(str(original_content or ""))
+    if not existing_blocks:
+        return cleaned_new
+
+    files_section = "\n\n".join(b.strip() for b in existing_blocks if b.strip())
+    if cleaned_new:
+        return f"{cleaned_new}\n\n{files_section}"
+    return f"لطفاً فایل(های) پیوست‌شده زیر را بررسی کن:\n\n{files_section}"
+
+
+def update_user_message_and_truncate(
+    chat_id: str,
+    message_id: int,
+    new_content: str,
+) -> Dict[str, Any]:
+    """
+    ویرایش اتمیک متن یک پیام کاربر و حذف کامل پاسخ قبلی و تمامی پیام‌های پس از آن در یک تراکنش SQLite:
+    ۱. بررسی وجود پیام در `chat_id` و اطمینان از اینکه نقش آن دقیقاً `user` است (در غیر این صورت `ValueError`).
+    ۲. به‌روزرسانی صرفاً متن پیام (`content`) با حفظ کامل پیوست‌های فایل/تصویر (`attachments` و تگ‌های `<attached_file>`)،
+       نقش و زمان ایجاد اصلی پیام.
+    ۳. حذف تمامی پیام‌های پس از `message_id` (`id > message_id`) و تنظیم ایمن `last_memory_msg_id`
+       برای همگام‌سازی مجدد پیام ویرایش‌شده در حافظه میان‌چتی.
+    ۴. به‌روزرسانی `updated_at` در جدول `chats` بدون دست زدن به `is_pinned`، `pinned_at`، رنگ یا عنوان دستی گفتگو.
+    ۵. بازگرداندن دیکشنری شامل اطلاعات پیام ویرایش‌شده (از جمله پیوست‌های حفظ‌شده) و `deleted_count`.
+    """
+    clean_chat_id = str(chat_id or "").strip()
+    if not clean_chat_id:
+        raise ValueError("شناسه گفتگو نامعتبر است.")
+
+    try:
+        target_msg_id = int(message_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("شناسه پیام برای ویرایش نامعتبر است.") from exc
+
+    cleaned_text = str(new_content or "").strip()
+    now_iso = datetime.now().isoformat(timespec="seconds")
+
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, messages FROM chats WHERE id = ?",
+            (clean_chat_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("گفتگوی مورد نظر در پایگاه داده یافت نشد.")
+
+        messages = _normalize_loaded_messages(row["messages"])
+        target_idx = _find_message_index_by_id(messages, target_msg_id)
+        if target_idx < 0:
+            raise ValueError("پیام مورد نظر در این گفتگو یافت نشد.")
+
+        target_msg = messages[target_idx]
+        if str(target_msg.get("role", "")).strip().lower() != "user":
+            raise ValueError("تنها پیام‌های ارسال‌شده توسط کاربر قابل ویرایش هستند.")
+
+        existing_attachments = target_msg.get("attachments")
+        has_attachments = isinstance(existing_attachments, list) and len(existing_attachments) > 0
+        original_content = str(target_msg.get("content", "") or "")
+        has_attached_blocks = bool(_ATTACHED_FILE_BLOCK_RE.search(original_content))
+
+        if not cleaned_text and not has_attachments and not has_attached_blocks:
+            raise ValueError("متن پیام نمی‌تواند خالی باشد.")
+
+        final_content = _merge_edited_text_with_existing_attached_files(original_content, cleaned_text)
+
+        # به‌روزرسانی صرفاً ستون/کلید متن پیام با حفظ کامل پیوست‌ها، نقش، شناسه و سایر متادیتای پیام
+        edited_msg = dict(target_msg)
+        edited_msg["content"] = final_content
+
+        # حذف کامل پاسخ قبلی مدل و تمام پیام‌های بعدی گفتگو
+        deleted_count = max(0, len(messages) - (target_idx + 1))
+        truncated_messages = messages[:target_idx] + [edited_msg]
+        sanitized_messages = _sanitize_messages_for_storage(truncated_messages)
+        persisted_edited_msg = dict(sanitized_messages[target_idx])
+
+        # به‌روزرسانی اتمی پیام‌ها، updated_at و محدود کردن نشانگر حافظه میان‌چتی بدون تغییر پین/رنگ/عنوان
+        conn.execute(
+            """
+            UPDATE chats
+            SET messages = ?,
+                updated_at = ?,
+                last_memory_msg_id = MIN(COALESCE(last_memory_msg_id, 0), ?)
+            WHERE id = ?
+            """,
+            (
+                json.dumps(sanitized_messages, ensure_ascii=False),
+                now_iso,
+                target_idx,
+                clean_chat_id,
+            ),
+        )
+
+    return {
+        "chat_id": clean_chat_id,
+        "message_id": int(persisted_edited_msg.get("id") or target_msg_id),
+        "message_index": target_idx,
+        "message": persisted_edited_msg,
+        "attachments": list(persisted_edited_msg.get("attachments", []))
+        if isinstance(persisted_edited_msg.get("attachments"), list)
+        else [],
+        "deleted_count": deleted_count,
+        "remaining_count": len(sanitized_messages),
+        "updated_at": now_iso,
+    }
+
+
+# ===================================================================
+# بخش پنجم (ب): موتور جستجوی پیشرفته و فیلتردار گفتگوها (Advanced Search)
+# - نرمال‌سازی کامل متون فارسی/عربی و انگلیسی (غیرحساس به بزرگی و کوچکی حروف)
+# - جستجوی ترکیبی در سه دامنه (all / title / content) بدون تکرار گفتگو در خروجی
+# - فیلتر بر اساس زبان برنامه‌نویسی و موضوع (متصل به نگاشت رنگ موضوعات پروژه)
+# - استخراج خلاصه تطابق (~۱۰۰ کاراکتر پیرامون اولین تطابق) و رتبه‌بندی هوشمند نتایج
+# ===================================================================
+
+def _resolve_chat_topic_name(color_hex: Any) -> str:
+    """تبدیل کد رنگ ذخیره‌شده گفتگو به نام فارسی موضوع متناظر."""
+    cleaned = str(color_hex or "").strip().lower()
+    if not cleaned:
+        return "نامشخص / عمومی"
+    return _COLOR_TO_TOPIC.get(cleaned, "نامشخص / عمومی")
+
+
+def _extract_message_plain_text(msg: Dict[str, Any]) -> str:
+    """استخراج ایمن متن قابل جستجو از یک دیکشنری پیام (متنی یا چندوجهی)."""
+    content = msg.get("content", "")
+    if isinstance(content, list):
+        parts = [
+            str(part.get("text", ""))
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        ]
+        return "\n".join(p for p in parts if p)
+    return str(content or "")
+
+
+def _match_text_with_position(
+    raw_text: str,
+    norm_query: str,
+) -> Tuple[bool, int]:
+    """
+    بررسی تطابق یک متن با عبارت جستجوی نرمال‌شده و بازگرداندن `(is_match, orig_start_pos)`.
+    ابتدا تطابق دقیق عبارت کامل بررسی می‌شود؛ در صورت عبارت چندکلمه‌ای، اگر تمام کلمات
+    عبارت در متن وجود داشته باشند نیز به‌عنوان تطابق معتبر پذیرفته می‌شود.
+    """
+    if not raw_text or not norm_query:
+        return False, -1
+
+    norm_text, idx_map = _normalize_search_text_with_map(raw_text)
+    if not norm_text or not idx_map:
+        return False, -1
+
+    pos = norm_text.find(norm_query)
+    if pos != -1:
+        orig_pos = idx_map[pos] if pos < len(idx_map) else 0
+        return True, orig_pos
+
+    if " " in norm_query:
+        tokens = [tok for tok in norm_query.split(" ") if tok]
+        if len(tokens) > 1 and all(tok in norm_text for tok in tokens):
+            first_pos = min(norm_text.find(tok) for tok in tokens)
+            orig_pos = idx_map[first_pos] if 0 <= first_pos < len(idx_map) else 0
+            return True, orig_pos
+
+    return False, -1
+
+
+def _build_matched_snippet(
+    raw_text: str,
+    match_pos: int,
+    query_len: int,
+    max_chars: int = 100,
+) -> str:
+    """
+    ساخت خلاصه خوانا حدود ۱۰۰ کاراکتر پیرامون اولین موقعیت تطابق در متن پیام
+    با حفظ یکپارچگی کاراکترها و حذف خطوط خالی مزاحم.
+    """
+    if not raw_text:
+        return ""
+
+    safe_pos = max(0, min(match_pos, max(0, len(raw_text) - 1)))
+    before_ctx = 36
+    after_ctx = max(max_chars - before_ctx, query_len + 24)
+
+    start_idx = max(0, safe_pos - before_ctx)
+    end_idx = min(len(raw_text), safe_pos + max(1, query_len) + after_ctx)
+
+    # تنظیم ملایم ابتدای برش به مرز کلمه در صورت نزدیک بودن فاصله
+    if start_idx > 0:
+        space_after = raw_text.find(" ", start_idx, safe_pos)
+        if space_after != -1 and (space_after - start_idx) <= 14:
+            start_idx = space_after + 1
+
+    raw_slice = raw_text[start_idx:end_idx]
+    compact_slice = re.sub(r"\s+", " ", raw_slice).strip()
+
+    if len(compact_slice) > max_chars + 15:
+        compact_slice = compact_slice[: max_chars + 12].rstrip()
+
+    prefix = "..." if start_idx > 0 else ""
+    suffix = "..." if end_idx < len(raw_text) else ""
+    return f"{prefix}{compact_slice}{suffix}"
+
+
+def _matches_topic_filter(chat_color: str, topic_filter: str) -> bool:
+    """بررسی انطباق رنگ/موضوع یک گفتگو با فیلتر موضوع انتخاب‌شده توسط کاربر."""
+    clean_filter = str(topic_filter or "").strip()
+    if not clean_filter:
+        return True
+
+    norm_filter = _normalize_search_text(clean_filter)
+    chat_color_low = str(chat_color or "#808080").strip().lower()
+    chat_topic_name = _resolve_chat_topic_name(chat_color_low)
+
+    # ۱. تطابق مستقیم بر اساس نام فارسی موضوع
+    if _normalize_search_text(chat_topic_name) == norm_filter:
+        return True
+
+    # ۲. تطابق بر اساس کد رنگ متناظر با نام موضوع یا کد رنگ مستقیم
+    if clean_filter.lower() == chat_color_low:
+        return True
+
+    mapped_hex = _TOPIC_COLORS.get(clean_filter, "").lower()
+    if not mapped_hex:
+        for t_name, t_hex in _TOPIC_COLORS.items():
+            if _normalize_search_text(t_name) == norm_filter:
+                mapped_hex = t_hex.lower()
+                break
+
+    if mapped_hex and chat_color_low == mapped_hex:
+        return True
+
+    return False
+
+
+def search_chats(
+    query: str = "",
+    scope: str = "all",
+    language: Optional[str] = None,
+    topic: Optional[str] = None,
+    limit: int = 100,
+) -> List[Dict[str, Any]]:
+    """
+    موتور جستجوی پیشرفته و ترکیبی گفتگوها در جدول `chats` و پیام‌های JSON داخل آن:
+    - پشتیبانی از فیلتر زبان و موضوع حتی زمانی که `query` خالی باشد.
+    - پشتیبانی از سه دامنه: `"all"` (عنوان و متن)، `"title"` (فقط عنوان) و `"content"` (فقط متن پیام‌ها).
+    - نرمال‌سازی فارسی/عربی و انگلیسی (غیرحساس به بزرگی و کوچکی حروف).
+    - حذف تکرار گفتگوها همراه با شمارش پیام‌های منطبق (`match_count`) و استخراج خلاصه ~۱۰۰ کاراکتری (`matched_snippet`).
+    - رتبه‌بندی هوشمند: ۱. تطابق عنوان، ۲. تعداد تطابق در متن، ۳. وضعیت پین، ۴. جدیدترین زمان.
+    """
+    clean_scope = str(scope or "all").strip().lower()
+    if clean_scope not in ("all", "title", "content"):
+        clean_scope = "all"
+
+    clean_query = str(query or "").strip()
+    norm_query = _normalize_search_text(clean_query)
+    clean_lang = str(language or "").strip()
+    clean_topic = str(topic or "").strip()
+
+    try:
+        safe_limit = max(1, int(limit or 100))
+    except (ValueError, TypeError):
+        safe_limit = 100
+
+    results: List[Dict[str, Any]] = []
+
+    try:
+        where_clauses: List[str] = []
+        params: List[Any] = []
+
+        if clean_lang:
+            where_clauses.append("ccr_norm(COALESCE(language, '')) = ?")
+            params.append(_normalize_search_text(clean_lang))
+
+        # پیش‌فیلتر سریع در سطح SQLite برای دامنه «فقط عنوان» در عبارت‌های تک‌کلمه‌ای
+        if norm_query and clean_scope == "title" and " " not in norm_query:
+            where_clauses.append("INSTR(ccr_norm(COALESCE(title, '')), ?) > 0")
+            params.append(norm_query)
+
+        sql = "SELECT * FROM chats"
+        if where_clauses:
+            sql += " WHERE " + " AND ".join(where_clauses)
+        sql += " ORDER BY is_pinned DESC, pinned_at DESC, COALESCE(updated_at, created_at) DESC"
+
+        with _get_connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+
+        for row in rows:
+            chat = _normalize_chat_row(row)
+            chat_color = str(chat.get("color") or "#808080")
+
+            if clean_topic and not _matches_topic_filter(chat_color, clean_topic):
+                continue
+
+            chat_title = str(chat.get("title") or "بدون عنوان")
+            chat_lang = str(chat.get("language") or "")
+            chat_topic = _resolve_chat_topic_name(chat_color)
+
+            match_in_title = False
+            match_count = 0
+            matched_snippet = ""
+            matched_message_id: Optional[int] = None
+
+            if norm_query:
+                if clean_scope in ("all", "title"):
+                    match_in_title, _ = _match_text_with_position(chat_title, norm_query)
+
+                if clean_scope in ("all", "content"):
+                    messages = chat.get("messages", [])
+                    for msg_idx, msg in enumerate(messages):
+                        if not isinstance(msg, dict):
+                            continue
+                        msg_role = str(msg.get("role", "")).strip().lower()
+                        if msg_role not in ("user", "assistant"):
+                            continue
+
+                        msg_text = _extract_message_plain_text(msg)
+                        if not msg_text:
+                            continue
+
+                        is_msg_match, match_pos = _match_text_with_position(msg_text, norm_query)
+                        if is_msg_match:
+                            match_count += 1
+                            if not matched_snippet:
+                                matched_snippet = _build_matched_snippet(
+                                    msg_text,
+                                    match_pos,
+                                    len(clean_query),
+                                    max_chars=100,
+                                )
+                                matched_message_id = msg_idx
+
+                if not match_in_title and match_count == 0:
+                    continue
+
+            results.append({
+                "chat_id": chat["id"],
+                "title": chat_title,
+                "language": chat_lang,
+                "topic": chat_topic,
+                "color": chat_color,
+                "is_pinned": bool(chat.get("is_pinned", False)),
+                "pinned_at": chat.get("pinned_at"),
+                "updated_at": str(chat.get("updated_at") or chat.get("created_at") or ""),
+                "match_in_title": match_in_title,
+                "match_count": match_count,
+                "matched_snippet": matched_snippet,
+                "matched_message_id": matched_message_id,
+            })
+
+    except sqlite3.Error:
+        return []
+
+    # رتبه‌بندی هوشمند نتایج: ۱. تطابق عنوان، ۲. تعداد تطابق متن، ۳. وضعیت پین، ۴. جدیدترین زمان
+    results.sort(
+        key=lambda r: (
+            1 if r["match_in_title"] else 0,
+            int(r["match_count"]),
+            1 if r["is_pinned"] else 0,
+            str(r.get("pinned_at") or "") if r["is_pinned"] else "",
+            str(r.get("updated_at") or ""),
+        ),
+        reverse=True,
+    )
+
+    return results[:safe_limit]
+
+
+def get_search_filter_options() -> Dict[str, Any]:
+    """
+    استخراج فهرست یکتا و مرتب زبان‌های برنامه‌نویسی موجود در دیتابیس و فهرست موضوعات
+    استاندارد پروژه (ترکیب‌شده با رنگ‌های موجود در دیتابیس) برای پر کردن منوهای فیلتر پنجره جستجو.
+    """
+    languages_map: Dict[str, str] = {}
+    extra_colors: List[str] = []
+
+    try:
+        with _get_connection() as conn:
+            lang_rows = conn.execute(
+                "SELECT DISTINCT language FROM chats WHERE language IS NOT NULL AND TRIM(language) != ''"
+            ).fetchall()
+            for r in lang_rows:
+                raw_lang = str(r["language"] or "").strip()
+                if raw_lang:
+                    norm_key = raw_lang.lower()
+                    if norm_key not in languages_map:
+                        languages_map[norm_key] = raw_lang
+
+            color_rows = conn.execute(
+                "SELECT DISTINCT color FROM chats WHERE color IS NOT NULL AND TRIM(color) != ''"
+            ).fetchall()
+            for r in color_rows:
+                raw_color = str(r["color"] or "").strip().lower()
+                if raw_color and raw_color not in _COLOR_TO_TOPIC and raw_color not in extra_colors:
+                    extra_colors.append(raw_color)
+    except sqlite3.Error:
+        pass
+
+    sorted_languages = sorted(languages_map.values(), key=lambda s: s.lower())
+
+    topics: List[Dict[str, str]] = [
+        {"name": topic_name, "color": hex_code, "value": topic_name}
+        for topic_name, hex_code in _TOPIC_COLORS.items()
+    ]
+    for custom_hex in extra_colors:
+        topics.append({"name": custom_hex, "color": custom_hex, "value": custom_hex})
+
+    return {
+        "languages": sorted_languages,
+        "topics": topics,
+    }
 
 
 # ===================================================================

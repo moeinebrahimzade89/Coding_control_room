@@ -29,8 +29,23 @@
       درون میزبان کشویی واحد سمت چپ با همگام‌سازی زنده تم و عرض پویا.
     - اجرای توالی ایمن قفل UI، توقف ورکرهای پس‌زمینه، تخلیه افزونه‌ها، فلاش SQLite (`prepare_for_update`)،
       پشتیبان‌گیری خودکار، Staging، پرتاب اسکریپت کمکی جداشده و نمایش گزارش نتیجه پس از راه‌اندازی مجدد.
+۱۳. هویت بصری یکپارچه و آیکون رسمی برنامه در ویندوز:
+    - ثبت شناسه یکتای `AppUserModelID` پیش از ساخت `QApplication` جهت جداسازی هویت CCR در تسک‌بار ویندوز.
+    - بارگذاری و اعمال سراسری آیکون رسمی (`resources/log/logo.ico` / `logo.png`) روی `QApplication`، پنجره اصلی و تمام دیالوگ‌ها.
+    - زمان‌بندی ساخت و ارتقای خودکار شورتکات دسکتاپ (`create_desktop_shortcut`) پس از آماده‌سازی Qt و فایل `.ico`.
+۱۴. پشتیبانی از پین کردن گفتگوها در پنل تاریخچه چت (Pin / Unpin Chats):
+    - اتصال سیگنال `pin_chat_requested` از `SidebarWidget` به متد دفاعی `_on_toggle_chat_pin` و لایه `storage.toggle_chat_pin`.
+    - بازچینی فهرست سایدبار با حفظ قطعی گفتگوی باز فعلی، تداوم استریم فعال هوش مصنوعی و حفظ Highlight روی کارت فعال.
+۱۵. یکپارچه‌سازی سیستم جستجوی پیشرفته گفتگوها (Advanced Chat Search):
+    - اتصال سیگنال `search_requested` از دکمه ذره‌بین سایدبار و میان‌بر سراسری `Ctrl+K` به پنجره `SearchDialog`.
+    - هدایت ایمن کاربر به گفتگوی انتخاب‌شده در نتایج جستجو با حفظ پایداری Multi-Session و اسکرول خودکار سایدبار.
+۱۶. پشتیبانی از ویرایش پیام کاربر پس از ارسال و بازتولید پاسخ (Edit & Resend):
+    - اتصال سیگنال `edit_message_requested` از `ChatPanel` به متد `_on_edit_message_requested`.
+    - اعمال سیاست تایید هوشمند برای پیام‌های میانی گفتگو، به‌روزرسانی اتمیک دیتابیس، رفرش فوری نمای چت،
+      عبور از خط لوله کامل تولید پاسخ (حافظه، پروفایل آزمون، افزونه‌ها و پیوست‌ها) و همگام‌سازی سایدبار.
 """
 
+import ctypes
 import sys
 import os
 import traceback
@@ -46,18 +61,26 @@ except Exception:
     pass
 
 # ===================================================================
-# تنظیمات مسیردهی پروژه (تعریف Root Directory)
+# تنظیمات مسیردهی پروژه (تعریف مطلق Root Directory بدون اتکا به os.getcwd)
 # ===================================================================
 # اکنون که این فایل در ریشه پروژه (کنار ۵ پوشه اصلی) قرار دارد، مسیر جاری همان ریشه پروژه است
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+APP_ROOT: Path = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent
+)
+PROJECT_ROOT = str(APP_ROOT)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 from PySide6.QtCore import (
-    Qt, QSize, QTimer, QPropertyAnimation, QParallelAnimationGroup, QEasingCurve,
-    QPointF, QRectF, QEvent
+    Qt, QEvent, QSize, QTimer, QRectF, QPointF,
+    QPropertyAnimation, QParallelAnimationGroup, QEasingCurve
 )
 from PySide6.QtGui import (
-    QFont, QFontDatabase, QMouseEvent, QCursor, QCloseEvent, QResizeEvent,
-    QIcon, QPixmap, QPainter, QColor, QPen, QWheelEvent
+    QFontDatabase, QFont, QIcon, QColor, QPixmap, QPainter, QPen,
+    QWheelEvent, QMouseEvent, QResizeEvent, QCursor, QCloseEvent,
+    QKeySequence, QShortcut
 )
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel,
@@ -79,16 +102,26 @@ from ui.assessment_panel import AssessmentPanel
 from ui.settings_panel import SettingsDrawer
 from ui.plugins_panel import PluginsPanel, load_plugin_record_icon
 from ui.update_panel import UpdatePanel
-
+from ui.search_dialog import SearchDialog
 # کلاس‌های کاربردی (میانبرها، پیام شناور، نوتیفیکیشن دسکتاپ و صفحات راه‌اندازی)
 from utils.shortcut_manager import ShortcutManager
 from ui.toast import ToastNotification
 from utils.notification_manager import NotificationManager
 from ui.onboarding import OnboardingWindow
-from ui.splash_screen import SplashScreen
-
-# ایمپورت ماژول ساخت شورتکات دسکتاپ
+try:
+    from ui.splash import SplashScreen
+except ImportError:
+    try:
+        from ui.splash_screen import SplashScreen
+    except ImportError:
+        try:
+            from ui.onboarding import SplashScreen
+        except ImportError:
+            SplashScreen = None
+# ایمپورت ماژول ساخت شورتکات دسکتاپ و مبدل آیکون رسمی برنامه
 from utils.shortcut import create_desktop_shortcut
+from utils.icon_converter import load_app_icon
+from core.config import APP_USER_MODEL_ID
 
 # ایمپورت پالت‌های تم و سازنده استایل و آیکون پویا
 from ui.widgets import build_stylesheet, THEMES, ACCENTS, get_theme_icon, hex_to_rgb_str
@@ -216,9 +249,9 @@ def _get_plugins_manager_icon(theme_mode: str) -> QIcon:
     painter.drawRoundedRect(3, 14, 7, 7, 2, 2)
     painter.drawRoundedRect(14, 14, 7, 7, 2, 2)
     painter.drawRoundedRect(14, 3, 7, 7, 2, 2)
-    # علامت «+» ظریف درون بلوک بالا-راست
-    painter.drawLine(17.5, 5.2, 17.5, 7.8)
-    painter.drawLine(16.2, 6.5, 18.8, 6.5)
+    # علامت «+» ظریف درون بلوک بالا-راست (استفاده از QPointF جهت سازگاری کامل با PySide6)
+    painter.drawLine(QPointF(17.5, 5.2), QPointF(17.5, 7.8))
+    painter.drawLine(QPointF(16.2, 6.5), QPointF(18.8, 6.5))
 
     painter.end()
     return QIcon(pixmap)
@@ -475,6 +508,11 @@ class MainWindow(QWidget):
         # اتصال کلاس مدیریت میانبرها به برنامه
         # ===================================================================
         self.shortcut_manager = ShortcutManager(self)
+
+        # میان‌بر سراسری باز کردن پنجره جستجوی پیشرفته گفتگوها (Ctrl+K)
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self.search_shortcut.activated.connect(self._open_search_dialog)
 
         # بارگذاری افزونه‌های فعال در استارتاپ (همراه با Crash-Loop Guard) و ساخت دکمه‌های داک سبز
         self.plugin_manager.load_all_enabled_plugins()
@@ -1437,7 +1475,7 @@ class MainWindow(QWidget):
         self.plugin_dock_scroll.setWidget(self.plugin_dock_container)
         layout.addWidget(self.plugin_dock_scroll, stretch=1)
 
-        # ۴. دکمه چرخ‌دنده تنظیمات در پایین‌ترین نقطه نوار عمودی سمت چپ
+        # ۵. دکمه چرخ‌دنده تنظیمات در پایین‌ترین نقطه نوار عمودی سمت چپ
         self.btn_settings_toggle = QPushButton()
         self.btn_settings_toggle.setObjectName("settingsToggleBtn")
         self.btn_settings_toggle.setProperty("active", "false")
@@ -1617,6 +1655,10 @@ class MainWindow(QWidget):
         self.sidebar.chat_selected.connect(self._on_sidebar_chat_selected)
         self.sidebar.new_chat_requested.connect(self._on_new_chat_requested)
         self.sidebar.chat_deleted.connect(self._on_chat_deleted)
+        if hasattr(self.sidebar_panel, "pin_chat_requested"):
+            self.sidebar_panel.pin_chat_requested.connect(self._on_toggle_chat_pin)
+        if hasattr(self.sidebar_panel, "search_requested"):
+            self.sidebar_panel.search_requested.connect(self._open_search_dialog)
 
         self.chat_panel.chat_created.connect(self.sidebar.add_new_chat)
         # اتصال سیگنال حذف خودکار گفتگوهای خالی و رهاشده به متد حذف آنی آیتم در سایدبار
@@ -1627,6 +1669,10 @@ class MainWindow(QWidget):
         self.chat_panel.color_generated.connect(
             lambda chat_id, color: self.sidebar.update_chat_metadata(chat_id, color_hex=color)
         )
+        # اتصال سیگنال ویرایش پیام کاربر و بازتولید پاسخ (Edit & Resend)
+        if hasattr(self.chat_panel, "edit_message_requested"):
+            self.chat_panel.edit_message_requested.connect(self._on_edit_message_requested)
+
         # اتصال سیگنال تغییر وضعیت ارسال نتایج آزمون به مدل جهت ذخیره و نمایش بازخورد
         if hasattr(self.chat_panel, "skill_profile_toggled"):
             self.chat_panel.skill_profile_toggled.connect(self._on_chat_skill_profile_toggled)
@@ -1852,6 +1898,324 @@ class MainWindow(QWidget):
     def _on_chat_deleted(self, deleted_chat_id: str):
         if self.chat_panel.current_chat and self.chat_panel.current_chat["id"] == deleted_chat_id:
             self._on_new_chat_requested()
+
+    @property
+    def current_chat_id(self) -> Optional[str]:
+        """شناسه گفتگوی فعال فعلی در پنل گفتگو (در حالت گفتگوی جدید None برمی‌گرداند)."""
+        if hasattr(self, "chat_panel") and self.chat_panel is not None:
+            cid = getattr(self.chat_panel, "current_chat_id", "")
+            if cid:
+                return str(cid)
+            curr = getattr(self.chat_panel, "current_chat", None)
+            if isinstance(curr, dict) and curr.get("id"):
+                return str(curr["id"])
+        return None
+
+    def _on_toggle_chat_pin(self, chat_id: str) -> None:
+        """
+        اتصال ایمن رویداد پین/برداشتن پین از سایدبار به دیتابیس و بازچینی فهرست بدون ایجاد اختلال
+        در گفتگوی فعال یا استریم جاری هوش مصنوعی:
+        ۱. ذخیره شناسه گفتگوی باز فعلی (`active_id`) پیش از هر تغییر.
+        ۲. فراخوانی `storage.toggle_chat_pin(chat_id)` درون بلوک `try/except`.
+        ۳. همگام‌سازی متادیتای پین در حافظه گفتگوی باز (در صورت تطابق شناسه) بدون بازبارگذاری `chat_panel`.
+        ۴. بازخوانی فهرست سایدبار از دیتابیس و حفظ دقیق Highlight روی `active_id`.
+        """
+        clean_id = str(chat_id or "").strip()
+        if not clean_id:
+            return
+
+        # ۱. ذخیره شناسه گفتگوی فعال فعلی پیش از تغییر وضعیت پین
+        active_id = self.current_chat_id
+
+        # ۲. ثبت اتمی وضعیت جدید پین در دیتابیس SQLite
+        try:
+            new_state = storage.toggle_chat_pin(clean_id)
+        except Exception as exc:
+            traceback.print_exc()
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message(f"⚠️ خطا در تغییر وضعیت پین گفتگو: {exc}")
+            return
+
+        # ۳. همگام‌سازی متادیتای حافظه چت فعال بدون بازبارگذاری محتوا یا قطع استریم جاری
+        try:
+            fresh_chat = storage.get_chat_by_id(clean_id)
+            if (
+                active_id
+                and active_id == clean_id
+                and hasattr(self, "chat_panel")
+                and isinstance(self.chat_panel.current_chat, dict)
+            ):
+                self.chat_panel.current_chat["is_pinned"] = bool(new_state)
+                self.chat_panel.current_chat["pinned_at"] = (
+                    fresh_chat.get("pinned_at") if isinstance(fresh_chat, dict) else None
+                )
+        except Exception:
+            traceback.print_exc()
+
+        # ۴. بازچینی فهرست سایدبار از دیتابیس و بازاعمال دقیق انتخاب بصری روی گفتگوی فعال
+        try:
+            if hasattr(self.sidebar_panel, "reload_chats"):
+                self.sidebar_panel.reload_chats(select_chat_id=active_id or "")
+            else:
+                self.sidebar_panel.chats = storage.load_chats()
+                self.sidebar_panel.refresh_list(select_chat_id=active_id or "")
+
+            if active_id:
+                self.sidebar_panel.select_chat(active_id)
+            else:
+                self.sidebar_panel.deselect_all()
+        except Exception:
+            traceback.print_exc()
+
+        if hasattr(self, "toast") and self.toast is not None:
+            if new_state:
+                self.toast.show_message("📌 گفتگو در بالای فهرست پین شد")
+            else:
+                self.toast.show_message("پین گفتگو برداشته شد")
+
+    def _on_edit_message_requested(self, message_id: int, new_text: str) -> None:
+        """
+        مدیریت درخواست ویرایش پیام ارسال‌شده توسط کاربر و بازتولید پاسخ هوش مصنوعی (Edit & Resend):
+        ۱. کنترل‌های ایمنی اولیه (عدم اجرا هنگام استریم فعال یا آپدیت، اعتبارسنجی chat_id و message_id،
+           و بررسی خالی نبودن متن مگر آنکه پیام در دیتابیس دارای پیوست باشد).
+        ۲. سیاست تایید هوشمند برای پیام‌های میانی (`user_turns_after > 0`) با دیالوگ RTL بدون مزاحمت برای آخرین پیام.
+        ۳. به‌روزرسانی اتمیک متن پیام و حذف پیام‌های بعدی در دیتابیس (`storage.update_user_message_and_truncate`).
+        ۴. به‌روزرسانی فوری نمای گفتگو، قفل حالت تولید (`set_generating_state(True)`) و اجرای خط لوله کامل
+           تولید پاسخ (حافظه میان‌چتی، پروفایل آزمون، هوک‌ها و ابزارهای افزونه‌ها و پیوست‌های حفظ‌شده).
+        ۵. همگام‌سازی سایدبار با حفظ قطعی `current_chat_id`، وضعیت پین و عنوان فعلی گفتگو.
+        """
+        if self._is_updating:
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            return
+
+        chat_id = self.current_chat_id
+        if not chat_id:
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            return
+
+        # ۱. جلوگیری از تداخل تردها در صورت فعال بودن استریم پاسخ هوش مصنوعی
+        if hasattr(self.chat_panel, "is_chat_processing") and self.chat_panel.is_chat_processing(chat_id):
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message("⚠️ در حین تولید پاسخ هوش مصنوعی امکان ویرایش پیام وجود ندارد.")
+            return
+
+        try:
+            msg_id = int(message_id)
+        except (TypeError, ValueError):
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            return
+
+        if msg_id <= 0:
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            return
+
+        cleaned_text = str(new_text or "").strip()
+
+        # بررسی وجود پیام در دیتابیس (با تبدیل ایمن شناسه و مسیر جایگزین از حافظه چت فعال)
+        target_msg = None
+        try:
+            chat_messages = (
+                storage.get_chat_messages(chat_id)
+                if hasattr(storage, "get_chat_messages")
+                else (storage.get_chat_by_id(chat_id) or {}).get("messages", [])
+            )
+            for m in chat_messages:
+                if not isinstance(m, dict):
+                    continue
+                raw_mid = m.get("id")
+                try:
+                    parsed_mid = int(raw_mid) if (raw_mid is not None and not isinstance(raw_mid, bool)) else 0
+                except (TypeError, ValueError):
+                    parsed_mid = 0
+                if parsed_mid == msg_id:
+                    target_msg = m
+                    break
+
+            # مسیر جایگزین: اگر چت فعال در حافظه شناسه‌ها را دارد اما هنوز در دیتابیس همگام نشده است
+            if target_msg is None and isinstance(getattr(self.chat_panel, "current_chat", None), dict):
+                mem_msgs = self.chat_panel.current_chat.get("messages", [])
+                for idx_m, m in enumerate(mem_msgs):
+                    if not isinstance(m, dict):
+                        continue
+                    raw_mid = m.get("id")
+                    try:
+                        parsed_mid = int(raw_mid) if (raw_mid is not None and not isinstance(raw_mid, bool)) else 0
+                    except (TypeError, ValueError):
+                        parsed_mid = 0
+                    if parsed_mid == msg_id:
+                        target_msg = m
+                        storage.update_chat(self.chat_panel.current_chat)
+                        break
+                    if target_msg is None and (idx_m + 1) == msg_id and str(m.get("role", "")).lower() == "user":
+                        m["id"] = msg_id
+                        target_msg = m
+                        storage.update_chat(self.chat_panel.current_chat)
+                        break
+        except Exception:
+            traceback.print_exc()
+            target_msg = None
+
+        if target_msg is None:
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message("⚠️ پیام مورد نظر یافت نشد.")
+            return
+
+        has_attachments = bool(target_msg.get("attachments")) or (
+            "<attached_file" in str(target_msg.get("content", "") or "").lower()
+        )
+        if not cleaned_text and not has_attachments:
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            return
+
+        # ۲. سیاست تایید هوشمند: فقط هنگام ویرایش پیام‌های میانی گفتگو دیالوگ تایید نمایش داده می‌شود
+        try:
+            trailing = (
+                storage.get_trailing_messages_info(chat_id, msg_id)
+                if hasattr(storage, "get_trailing_messages_info")
+                else {"total_after": 0, "user_turns_after": 0}
+            )
+            user_turns_after = int(trailing.get("user_turns_after", 0) or 0)
+        except Exception:
+            user_turns_after = 0
+
+        if user_turns_after > 0:
+            confirm_box = QMessageBox(self)
+            confirm_box.setWindowTitle("ویرایش پیام")
+            confirm_box.setIcon(QMessageBox.Icon.Question)
+            confirm_box.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            confirm_box.setText(
+                "با ویرایش این پیام، پاسخ و پیام‌های بعدی این گفتگو حذف شده و پاسخ جدید تولید می‌شود. آیا ادامه می‌دهید؟"
+            )
+            btn_yes = confirm_box.addButton("بله، ویرایش و ارسال", QMessageBox.ButtonRole.YesRole)
+            btn_no = confirm_box.addButton("خیر", QMessageBox.ButtonRole.NoRole)
+            confirm_box.setDefaultButton(btn_no)
+            confirm_box.exec()
+
+            if confirm_box.clickedButton() != btn_yes:
+                if hasattr(self.chat_panel, "cancel_active_edit"):
+                    self.chat_panel.cancel_active_edit()
+                return
+
+        # ۳. به‌روزرسانی اتمیک پیام کاربر و کوتاه‌سازی تاریخچه در دیتابیس SQLite
+        try:
+            storage.update_user_message_and_truncate(chat_id, msg_id, cleaned_text)
+        except Exception as exc:
+            traceback.print_exc()
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message(f"⚠️ خطا در ذخیره ویرایش پیام: {exc}")
+            return
+
+        # ۴. بازخوانی گفتگوی به‌روزشده و راه‌اندازی فوری نمای چت + خط لوله کامل تولید پاسخ
+        updated_chat = storage.get_chat_by_id(chat_id)
+        if not updated_chat:
+            if hasattr(self.chat_panel, "cancel_active_edit"):
+                self.chat_panel.cancel_active_edit()
+            return
+
+        if hasattr(self.chat_panel, "start_response_after_edit"):
+            self.chat_panel.start_response_after_edit(updated_chat)
+        else:
+            self.chat_panel.set_chat(updated_chat)
+
+        # ۵. همگام‌سازی سایدبار با حفظ دقیق current_chat_id، وضعیت پین و عنوان فعلی گفتگو
+        try:
+            if hasattr(self.sidebar_panel, "reload_chats"):
+                self.sidebar_panel.reload_chats(select_chat_id=chat_id)
+            else:
+                self.sidebar_panel.chats = storage.load_chats()
+                self.sidebar_panel.refresh_list(select_chat_id=chat_id)
+            self.sidebar_panel.select_chat(chat_id)
+        except Exception:
+            traceback.print_exc()
+
+    def _open_search_dialog(self) -> None:
+        """
+        باز کردن پنجره مدال جستجوی پیشرفته گفتگوها (`SearchDialog`) از طریق کلیک روی دکمه ذره‌بین
+        یا فشردن میان‌بر سراسری `Ctrl+K` با تزریق گزینه‌های فیلتر و تم فعال برنامه.
+        """
+        if self._is_updating:
+            return
+
+        try:
+            filter_options = (
+                storage.get_search_filter_options()
+                if hasattr(storage, "get_search_filter_options")
+                else None
+            )
+            effective_theme, accent_color = storage.get_effective_theme_settings()
+
+            dialog = SearchDialog(
+                parent=self,
+                storage_backend=storage,
+                filter_options=filter_options,
+                theme_mode=effective_theme,
+                accent_color=accent_color,
+            )
+            dialog.chat_selected.connect(self._navigate_to_searched_chat)
+            dialog.exec()
+            dialog.deleteLater()
+        except Exception as exc:
+            traceback.print_exc()
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message(f"⚠️ خطا در باز کردن پنجره جستجو: {exc}")
+
+    def _navigate_to_searched_chat(self, chat_id: Any) -> None:
+        """
+        هدایت ایمن کاربر به گفتگوی انتخاب‌شده از پنجره جستجوی پیشرفته:
+        ۱. واکشی آخرین وضعیت گفتگو از دیتابیس SQLite جهت همگام‌سازی کامل با نشست‌های پس‌زمینه.
+        ۲. حفظ کامل ایمنی تردها هنگام فعال بودن استریم پاسخ هوش مصنوعی (Multi-Session Safe).
+        ۳. بازآوری فهرست سایدبار در صورت نبود کارت در کش فعلی، اعمال Highlight و اسکرول خودکار به کارت هدف.
+        """
+        clean_id = str(chat_id or "").strip()
+        if not clean_id:
+            return
+
+        try:
+            fresh_chat = storage.get_chat_by_id(clean_id)
+            if not fresh_chat:
+                if hasattr(self, "toast") and self.toast is not None:
+                    self.toast.show_message("⚠️ گفتگوی انتخاب‌شده یافت نشد یا حذف شده است.")
+                return
+
+            # همگام‌سازی کش داخلی سایدبار و اطمینان از حضور و نمایش کارت هدف
+            found_in_sidebar = False
+            for idx, existing_chat in enumerate(getattr(self.sidebar_panel, "chats", [])):
+                if str(existing_chat.get("id", "")) == clean_id:
+                    self.sidebar_panel.chats[idx] = fresh_chat
+                    found_in_sidebar = True
+                    break
+
+            if not found_in_sidebar and hasattr(self.sidebar_panel, "reload_chats"):
+                self.sidebar_panel.reload_chats(select_chat_id=clean_id)
+
+            # اگر گفتگوی انتخاب‌شده هم‌اکنون باز است، بدون بازبارگذاری غیرضروری فقط به نمای چت برگرد
+            if self.current_chat_id == clean_id:
+                if self.central_stack.currentWidget() != self.chat_wrapper:
+                    self._show_chat_view()
+            else:
+                # بارگذاری ایمن گفتگو دقیقاً مطابق جریان استاندارد کلیک روی سایدبار (سازگار با استریم جاری)
+                self._on_sidebar_chat_selected(fresh_chat)
+
+            # انتخاب بصری و اسکرول خودکار فهرست سایدبار تا نمایش کارت گفتگوی هدف
+            if hasattr(self.sidebar_panel, "select_and_scroll_to_chat"):
+                self.sidebar_panel.select_and_scroll_to_chat(clean_id)
+            else:
+                self.sidebar_panel.select_chat(clean_id)
+        except Exception as exc:
+            traceback.print_exc()
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message(f"⚠️ خطا در باز کردن گفتگوی انتخاب‌شده: {exc}")
 
     def _get_current_font_settings(self):
         actual_font_name, slider_val = storage.get_ui_font()
@@ -2103,12 +2467,29 @@ class MainWindow(QWidget):
 def main():
     _install_global_exception_hook()
 
+    # ثبت شناسه یکتای برنامه در تسک‌بار ویندوز پیش از ساخت QApplication جهت نمایش آیکون رسمی CCR
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+        except Exception:
+            pass
+
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
 
     app = QApplication(sys.argv)
+    app.setApplicationName("CCR")
+    app.setApplicationDisplayName("اتاق فرمان برنامه‌نویسی")
     app.setLayoutDirection(Qt.RightToLeft)
+
+    # تولید/بررسی فایل چندسایزه logo.ico و اعمال سراسری آیکون رسمی روی کل برنامه و دیالوگ‌ها
+    app_icon = load_app_icon(APP_ROOT)
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
+
+    # ساخت یا ارتقای خودکار شورتکات دسکتاپ پس از آماده‌سازی QApplication و فایل logo.ico
+    create_desktop_shortcut()
 
     # پاکسازی اولیه گفتگوهای خالی احتمالی باقی‌مانده از نشست‌های قبلی پیش از بارگذاری سایدبار
     try:
@@ -2126,36 +2507,39 @@ def main():
     # ===================================================================
     # نمایش فوری اسپلش اسکرین در میلی‌ثانیه‌های اولیه اجرای برنامه
     # ===================================================================
-    splash = SplashScreen()
-    splash.show()
-    app.processEvents()
+    splash = SplashScreen() if SplashScreen is not None else None
+    if splash is not None:
+        splash.show()
+        app.processEvents()
 
     # ===================================================================
     # بررسی اولین اجرای برنامه و نمایش ویزارد راه‌اندازی (Onboarding)
     # ===================================================================
     if storage.get_setting("is_first_run", "True") == "True":
-        splash.hide()
+        if splash is not None:
+            splash.hide()
 
         wizard = OnboardingWindow()
         wizard.setFont(custom_font)
         wizard.exec()
         init_clients()
 
-        splash.show()
-        app.processEvents()
+        if splash is not None:
+            splash.show()
+            app.processEvents()
 
-    # ساخت پنجره مرکزی با تمام تنظیمات
+    # ساخت پنجره مرکزی با تمام تنظیمات و اعمال قطعی آیکون رسمی برای تسک‌بار و Alt+Tab
     window = MainWindow(available_fonts=loaded_fonts)
+    if not app_icon.isNull():
+        window.setWindowIcon(app_icon)
 
     # اتمام کار اسپلش اسکرین و نمایش پنجره نهایی
-    splash.close()
+    if splash is not None:
+        splash.close()
     window.show()
 
     sys.exit(app.exec())
 
 
 if __name__ == "__main__":
-    # تلاش برای ساخت یا بروزرسانی شورتکات دسکتاپ
-    create_desktop_shortcut()
-
     main()

@@ -2,32 +2,423 @@
 کامپوننت سایدبار تاریخچه (Sidebar Panel) - معماری لایه‌بندی شده (مسیر: ui/sidebar_panel.py)
 مسئولیت‌ها:
 ۱. مدیریت لیست گفتگوهای قبلی (خواندن از دیتابیس در پوشه data).
-۲. مرتب‌سازی سه‌گانه (زمان، رنگ، زبان) با استفاده از آیکون‌های پویا.
-۳. مدیریت منوی راست‌کلیک و کلیک روی سه‌نقطه (تغییر نام، تغییر رنگ از پیش‌فرض‌ها و حذف چت).
-۴. ارسال سیگنال به main.py برای انتخاب چت یا درخواست چت جدید.
-۵. پشتیبانی از حذف آنی آیتم چت‌های خالی و رهاشده (remove_chat_item) بدون بازسازی کل لیست.
+۲. نوار ابزار بالای فهرست شامل دکمه آیکون ذره‌بین جستجوی پیشرفته (`Ctrl+K`) و مرتب‌سازی سه‌گانه
+   (زمان، رنگ، زبان) با آیکون‌های پویا و حفظ قطعی اولویت گفتگوهای پین‌شده در بالای لیست.
+۳. مدیریت منوی راست‌کلیک و کلیک روی سه‌نقطه (`⋮`):
+   - گزینه پویا و ابتدایی «پین کردن گفتگو» / «برداشتن پین» با آیکون برداری هماهنگ با تم
+   - تغییر نام، تغییر رنگ از پیش‌فرض‌ها و حذف چت
+۴. نمایش نشانگر بصری و دائمی سنجاق روی کارت‌های پین‌شده (بدون تداخل با دکمه سه‌نقطه و با حفظ کامل نوار عمودی رنگی)
+   به همراه خط جداکننده ظریف میان گفتگوهای پین‌شده و عادی.
+۵. ارسال سیگنال به main.py برای انتخاب چت، درخواست چت جدید، حذف چت، تغییر وضعیت پین (`pin_chat_requested`)
+   و باز کردن پنجره جستجوی پیشرفته (`search_requested`).
+۶. پشتیبانی از اسکرول و انتخاب خودکار گفتگوی یافت‌شده در جستجو (`select_and_scroll_to_chat`) و حذف آنی
+   آیتم چت‌های خالی و رهاشده (`remove_chat_item`) بدون بازسازی کل لیست.
 """
 
-from PySide6.QtCore import Qt, Signal, QSize
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import Qt, Signal, QSize, QPointF, QRectF
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QListWidget, QListWidgetItem, QInputDialog, QLineEdit
+    QAbstractItemView,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
 
 # ایمپورت‌ها بر اساس معماری جدید
 from data import storage
-from ui.widgets import RIGHT, ChatItemDelegate, ChatItemWidget, get_theme_icon
+from ui.widgets import (
+    ACCENTS,
+    ChatItemDelegate,
+    PROJECT_COLORS,
+    RIGHT,
+    THEMES,
+    create_color_icon,
+    get_theme_icon,
+    hex_to_rgb_str,
+)
+
+
+# نقش داخلی برای تشخیص ردیف خط جداکننده میان گفتگوهای پین‌شده و عادی
+_DIVIDER_ITEM_ROLE = int(Qt.ItemDataRole.UserRole) + 2
+_DIVIDER_MARKER = "__pinned_divider__"
+
+
+def _create_search_icon(theme_mode: str, size: int = 18) -> QIcon:
+    """
+    تولید آیکون برداری واضح ذره‌بین با QPainter هم‌سبک و هم‌رنگ با دکمه‌های مرتب‌سازی سایدبار
+    در هر دو تم تاریک و روشن.
+    """
+    resolved_mode = storage.resolve_theme(theme_mode)
+    stroke_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
+
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    scale = size / 24.0
+    painter.scale(scale, scale)
+
+    pen = QPen(stroke_color)
+    pen.setWidthF(2.1)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    painter.drawEllipse(QRectF(3.5, 3.5, 13.0, 13.0))
+    painter.drawLine(QPointF(14.8, 14.8), QPointF(20.5, 20.5))
+
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _create_pin_icon(color_hex: str, unpin: bool = False, size: int = 16) -> QIcon:
+    """
+    تولید آیکون برداری شفاف و مینیمال سنجاق (Pin / Unpin) با QPainter هماهنگ با سبک آیکون‌های CCR.
+    در حالت `unpin=True` یک خط مورب تمیز جهت نمایش بصری «برداشتن پین» روی آیکون رسم می‌شود.
+    """
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    color = QColor(color_hex)
+    if not color.isValid():
+        color = QColor("#e5383b")
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    scale = size / 24.0
+    painter.scale(scale, scale)
+
+    pen = QPen(color)
+    pen.setWidthF(2.0)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    # سوزن پایین سنجاق
+    painter.drawLine(QPointF(12.0, 17.0), QPointF(12.0, 22.0))
+
+    # بدنه کلاسیک سنجاق (شکل هندسی تمیز با تقارن کامل)
+    body = QPainterPath()
+    body.moveTo(9.0, 10.76)
+    body.lineTo(9.0, 4.0)
+    body.lineTo(7.5, 4.0)
+    body.lineTo(16.5, 4.0)
+    body.lineTo(15.0, 4.0)
+    body.lineTo(15.0, 10.76)
+    body.lineTo(18.0, 14.5)
+    body.lineTo(18.0, 17.0)
+    body.lineTo(6.0, 17.0)
+    body.lineTo(6.0, 14.5)
+    body.closeSubpath()
+
+    fill_color = QColor(color)
+    fill_color.setAlpha(55 if not unpin else 25)
+    painter.setBrush(fill_color)
+    painter.drawPath(body)
+
+    if unpin:
+        slash_pen = QPen(color)
+        slash_pen.setWidthF(2.2)
+        slash_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(slash_pen)
+        painter.drawLine(QPointF(4.0, 4.0), QPointF(20.0, 20.0))
+
+    painter.end()
+    return QIcon(pixmap)
+
+
+class _ElidedTextLabel(QLabel):
+    """
+    برچسب تک‌خطی واکنش‌گرا با `setMinimumWidth(0)` و کوتاه‌سازی هوشمند متن (`ElideRight`)
+    تا عنوان‌های طولانی گفتگو هرگز باعث بریدگی زشت یا ایجاد اسکرول افقی نشوند.
+    """
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._full_text = str(text or "")
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._update_elided_text()
+
+    def set_full_text(self, text: str) -> None:
+        self._full_text = str(text or "")
+        self._update_elided_text()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_elided_text()
+
+    def _update_elided_text(self) -> None:
+        available_w = self.width()
+        if available_w <= 12:
+            super().setText(self._full_text)
+            return
+        elided = self.fontMetrics().elidedText(
+            self._full_text,
+            Qt.TextElideMode.ElideRight,
+            max(12, available_w - 2),
+        )
+        super().setText(elided)
+
+
+class _PinnedSectionDivider(QWidget):
+    """خط جداکننده ظریف و غیرتعاملی میان آخرین گفتگوی پین‌شده و اولین گفتگوی عادی."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("pinnedSectionDivider")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setFixedHeight(14)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 12, 0)
+        layout.setSpacing(0)
+
+        self.line = QFrame()
+        self.line.setObjectName("pinnedDividerLine")
+        self.line.setFrameShape(QFrame.Shape.HLine)
+        self.line.setFrameShadow(QFrame.Shadow.Plain)
+        self.line.setFixedHeight(1)
+        self.line.setMinimumWidth(0)
+        self.line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        layout.addWidget(self.line)
+        self.apply_theme()
+
+    def apply_theme(self, theme_mode: Optional[str] = None) -> None:
+        effective_theme, _ = storage.get_effective_theme_settings()
+        resolved = storage.resolve_theme(theme_mode) if theme_mode else effective_theme
+        th = THEMES.get(resolved, THEMES["dark"])
+        text_rgb = th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241")
+
+        self.setStyleSheet("background: transparent; border: none;")
+        self.line.setStyleSheet(
+            f"background-color: rgba({text_rgb}, 0.16); border: none; max-height: 1px;"
+        )
+
+
+class _SidebarChatItemWidget(QWidget):
+    """
+    ویجت نمایش‌دهنده کارت هر گفتگو در سایدبار با پشتیبانی کامل از پین کردن گفتگوها:
+    - حفظ کامل نوار عمودی رنگی لبه راست (رسم‌شده توسط `ChatItemDelegate`).
+    - نمایش دائمی آیکون سنجاق کوچک کنار برچسب زبان برنامه‌نویسی (بدون هم‌پوشانی با دکمه `⋮` هنگام Hover).
+    - منوی دکمه سه‌نقطه (`⋮`) دارای گزینه پویا و ابتدایی «پین کردن گفتگو» / «برداشتن پین».
+    - تمایز بصری ظریف برای کارت‌های پین‌شده هماهنگ با تم تاریک و روشن.
+    """
+
+    pin_requested = Signal(str)
+    rename_requested = Signal(str)
+    change_color_requested = Signal(str, str)
+    delete_requested = Signal(str)
+
+    def __init__(self, chat: dict, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.chat_id: str = str(chat["id"])
+        self.language: str = str(chat.get("language", ""))
+        self.title: str = str(chat.get("title", ""))
+        self.is_pinned: bool = bool(chat.get("is_pinned", False))
+
+        self.setObjectName("sidebarChatCard")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(75)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self._build_ui()
+        self._build_menu()
+        self.apply_theme()
+
+    def _build_ui(self) -> None:
+        # حاشیه راست ۱۸ پیکسل جهت حفظ فضای امن برای نوار عمودی رنگی ChatItemDelegate
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 6, 18, 6)
+        layout.setSpacing(6)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+
+        # ستون متن‌ها (ردیف بالا: زبان + نشانگر دائمی سنجاق | ردیف پایین: عنوان گفتگو)
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(4)
+        text_col.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(6)
+
+        self.lang_label = QLabel(self.language)
+        self.lang_label.setObjectName("chatItemLabel")
+        self.lang_label.setMinimumWidth(0)
+        self.lang_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.lang_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
+        )
+        self.lang_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+        # نشانگر دائمی پین کنار برچسب زبان (دور از دکمه سه‌نقطه در سمت چپ؛ بدون تداخل در Hover)
+        self.pin_badge = QLabel()
+        self.pin_badge.setObjectName("chatPinBadge")
+        self.pin_badge.setFixedSize(16, 16)
+        self.pin_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pin_badge.setToolTip("گفتگوی پین‌شده")
+        self.pin_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.pin_badge.setVisible(self.is_pinned)
+
+        top_row.addWidget(self.lang_label)
+        top_row.addWidget(self.pin_badge)
+        top_row.addStretch(1)
+
+        self.title_label = _ElidedTextLabel(self.title)
+        self.title_label.setObjectName("chatItemLabel")
+
+        text_col.addLayout(top_row)
+        text_col.addWidget(self.title_label)
+
+        # دکمه منوی سه‌نقطه (⋮) در لبه چپ کارت (نمایش هنگام Hover)
+        self.btn = QPushButton("⋮")
+        self.btn.setObjectName("chatItemBtn")
+        self.btn.setFixedSize(24, 24)
+        self.btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn.setToolTip("گزینه‌های گفتگو")
+        self.btn.hide()
+        self.btn.clicked.connect(self.show_menu)
+
+        layout.addLayout(text_col, stretch=1)
+        layout.addWidget(self.btn, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+    def _build_menu(self) -> None:
+        self.menu = QMenu(self)
+        self.menu.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        # ۱. اولین گزینه منو: پین کردن گفتگو / برداشتن پین (پویا بر اساس وضعیت فعلی)
+        pin_text = "برداشتن پین" if self.is_pinned else "پین کردن گفتگو"
+        self.pin_action = self.menu.addAction(pin_text)
+        self.pin_action.triggered.connect(lambda checked=False: self.pin_requested.emit(self.chat_id))
+
+        self.menu.addSeparator()
+
+        # ۲. تغییر عنوان
+        rename_action = self.menu.addAction("تغییر عنوان")
+        rename_action.triggered.connect(lambda checked=False: self.rename_requested.emit(self.chat_id))
+
+        # ۳. زیرمنوی تغییر موضوع و رنگ
+        color_menu = self.menu.addMenu("تغییر موضوع و رنگ")
+        color_menu.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        for name, hex_code in PROJECT_COLORS.items():
+            act = color_menu.addAction(create_color_icon(hex_code), name)
+            act.triggered.connect(
+                lambda checked=False, h=hex_code: self.change_color_requested.emit(self.chat_id, h)
+            )
+
+        # ۴. حذف گفتگو
+        delete_action = self.menu.addAction("حذف گفتگو")
+        delete_action.triggered.connect(lambda checked=False: self.delete_requested.emit(self.chat_id))
+
+    def set_pinned(self, pinned: bool) -> None:
+        """به‌روزرسانی وضعیت پین کارت، متن/آیکون منوی سه‌نقطه و نشانگر دائمی سنجاق."""
+        self.is_pinned = bool(pinned)
+        self.pin_badge.setVisible(self.is_pinned)
+        self.pin_action.setText("برداشتن پین" if self.is_pinned else "پین کردن گفتگو")
+        self.apply_theme()
+
+    def update_text(self, language: str, title: str) -> None:
+        """به‌روزرسانی زبان و عنوان نمایشی کارت (سازگار با متد قبلی)."""
+        self.language = str(language or "")
+        self.title = str(title or "")
+        self.lang_label.setText(self.language)
+        self.title_label.set_full_text(self.title)
+
+    def apply_theme(self, theme_mode: Optional[str] = None) -> None:
+        """هماهنگ‌سازی رنگ آیکون سنجاق، آیکون منو و تمایز ملایم پس‌زمینه کارت پین‌شده با تم فعال."""
+        effective_theme, accent_key = storage.get_effective_theme_settings()
+        resolved_mode = storage.resolve_theme(theme_mode) if theme_mode else effective_theme
+        th = THEMES.get(resolved_mode, THEMES["dark"])
+        ac = ACCENTS.get(accent_key, ACCENTS["red"])
+        accent_hex = ac["base"]
+        accent_rgb = ac.get("rgb") or hex_to_rgb_str(accent_hex, "229, 56, 59")
+        text_hex = th["text"]
+
+        # آیکون سنجاق دائمی روی کارت با رنگ تاکیدی تم
+        badge_icon = _create_pin_icon(accent_hex, unpin=False, size=14)
+        self.pin_badge.setPixmap(badge_icon.pixmap(14, 14))
+        self.pin_badge.setStyleSheet("background: transparent; border: none;")
+
+        # آیکون اکشن پین/آنپین در منوی سه‌نقطه متناسب با تم
+        menu_icon_color = accent_hex if not self.is_pinned else text_hex
+        self.pin_action.setIcon(_create_pin_icon(menu_icon_color, unpin=self.is_pinned, size=16))
+
+        # استایل ظریف و شفاف برای کارت‌های پین‌شده (بدون پوشاندن حالت انتخاب و نوار عمودی رنگی)
+        if self.is_pinned:
+            bg_alpha = "0.08" if resolved_mode == "dark" else "0.06"
+            border_alpha = "0.22" if resolved_mode == "dark" else "0.18"
+            self.setStyleSheet(f"""
+                QWidget#sidebarChatCard {{
+                    background-color: rgba({accent_rgb}, {bg_alpha});
+                    border: 1px solid rgba({accent_rgb}, {border_alpha});
+                    border-radius: 6px;
+                }}
+            """)
+        else:
+            self.setStyleSheet("""
+                QWidget#sidebarChatCard {
+                    background-color: transparent;
+                    border: 1px solid transparent;
+                    border-radius: 6px;
+                }
+            """)
+
+    def show_menu(self) -> None:
+        pos = self.btn.mapToGlobal(self.btn.rect().bottomLeft())
+        self.menu.exec(pos)
+
+    def enterEvent(self, event) -> None:
+        self.btn.show()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.btn.hide()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        event.ignore()
+        super().mousePressEvent(event)
 
 
 class SidebarWidget(QWidget):
     # سیگنال‌های خروجی برای ارتباط با رهبر ارکستر (main.py)
-    chat_selected = Signal(dict)      # وقتی چتی از لیست انتخاب می‌شود
-    new_chat_requested = Signal()     # وقتی دکمه چت جدید فشرده می‌شود
-    chat_deleted = Signal(str)        # وقتی چتی حذف می‌شود (تا اگر باز بود، پنل چت پاک شود)
+    chat_selected = Signal(dict)       # وقتی چتی از لیست انتخاب می‌شود
+    new_chat_requested = Signal()      # وقتی دکمه چت جدید فشرده می‌شود
+    chat_deleted = Signal(str)         # وقتی چتی حذف می‌شود (تا اگر باز بود، پنل چت پاک شود)
+    pin_chat_requested = Signal(str)   # وقتی کاربر از منوی سه‌نقطه درخواست پین/آنپین گفتگو می‌دهد
+    search_requested = Signal()        # وقتی کاربر روی دکمه آیکون ذره‌بین جستجو کلیک می‌کند
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("sidebar")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMaximumWidth(450)
 
         # حافظه داخلی برای نگهداری چت‌ها جهت مرتب‌سازی سریع بدون درگیر کردن دیتابیس
@@ -37,17 +428,28 @@ class SidebarWidget(QWidget):
 
         self._build_ui()
         self.refresh_list()
-        
+
         # بارگذاری اولیه رنگ آیکون‌ها بر اساس تم نهایی محاسبه‌شده
         effective_theme, _ = storage.get_effective_theme_settings()
         self.update_icons(effective_theme)
 
     def update_icons(self, theme_mode: str):
-        """رنگ آیکون‌های مرتب‌سازی سایدبار را بر اساس تم پویا به‌روز می‌کند."""
+        """رنگ آیکون ذره‌بین، آیکون‌های مرتب‌سازی، آیکون‌های سنجاق کارت‌ها و خط جداکننده را بر اساس تم پویا به‌روز می‌کند."""
         resolved_mode = storage.resolve_theme(theme_mode)
+        if hasattr(self, "btn_search"):
+            self.btn_search.setIcon(_create_search_icon(resolved_mode, size=18))
         self.btn_sort_lang.setIcon(get_theme_icon("Code.svg", resolved_mode))
         self.btn_sort_color.setIcon(get_theme_icon("Color.svg", resolved_mode))
         self.btn_sort_time.setIcon(get_theme_icon("Clock.svg", resolved_mode))
+
+        if hasattr(self, "history_list"):
+            for i in range(self.history_list.count()):
+                item = self.history_list.item(i)
+                if item is None:
+                    continue
+                widget = self.history_list.itemWidget(item)
+                if widget is not None and hasattr(widget, "apply_theme"):
+                    widget.apply_theme(resolved_mode)
 
     def _make_label(self, text: str, object_name: str) -> QLabel:
         label = QLabel(text)
@@ -56,13 +458,13 @@ class SidebarWidget(QWidget):
         return label
 
     def _make_sort_button(self, tooltip: str, slot) -> QPushButton:
-        """ساخت دکمه پایه برای مرتب‌سازی (آیکون در متد update_icons اعمال می‌شود)"""
+        """ساخت دکمه آیکونی استاندارد برای نوار ابزار بالای فهرست گفتگوها"""
         btn = QPushButton()
         btn.setObjectName("sortBtn")
         btn.setToolTip(tooltip)
         btn.setFixedSize(28, 28)
         btn.setIconSize(QSize(18, 18))
-        btn.setCursor(Qt.PointingHandCursor)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.clicked.connect(slot)
         return btn
 
@@ -73,24 +475,27 @@ class SidebarWidget(QWidget):
         layout.setSpacing(10)
 
         top_layout = QVBoxLayout()
-        top_layout.setContentsMargins(10, 0, 10, 0) 
+        top_layout.setContentsMargins(10, 0, 10, 0)
         top_layout.setSpacing(10)
 
         self.new_chat_btn = QPushButton("+ گفتگوی جدید")
         self.new_chat_btn.setObjectName("newChatBtn")
-        self.new_chat_btn.setCursor(Qt.PointingHandCursor)
+        self.new_chat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.new_chat_btn.clicked.connect(self.new_chat_requested.emit)
         top_layout.addWidget(self.new_chat_btn)
 
+        # نوار ابزار بالای لیست گفتگوها: دکمه جستجو (ذره‌بین) در سمت راست + دکمه‌های مرتب‌سازی در سمت چپ
         history_header_layout = QHBoxLayout()
-        history_header_layout.addWidget(self._make_label("گفتگوهای قبلی:", "fieldLabel"))
-        history_header_layout.addStretch(1)
+        history_header_layout.setContentsMargins(0, 0, 0, 0)
+        history_header_layout.setSpacing(6)
 
-        # ساخت دکمه‌های مرتب‌سازی
+        self.btn_search = self._make_sort_button("جستجو در گفتگوها (Ctrl+K)", self.search_requested.emit)
         self.btn_sort_lang = self._make_sort_button("مرتب‌سازی بر اساس زبان برنامه‌نویسی", self.sort_by_language)
         self.btn_sort_color = self._make_sort_button("مرتب‌سازی بر اساس موضوع پروژه", self.sort_by_color)
         self.btn_sort_time = self._make_sort_button("مرتب‌سازی بر اساس زمان", self.sort_by_time)
 
+        history_header_layout.addWidget(self.btn_search)
+        history_header_layout.addStretch(1)
         history_header_layout.addWidget(self.btn_sort_lang)
         history_header_layout.addWidget(self.btn_sort_color)
         history_header_layout.addWidget(self.btn_sort_time)
@@ -99,19 +504,19 @@ class SidebarWidget(QWidget):
         layout.addLayout(top_layout)
 
         list_layout = QVBoxLayout()
-        list_layout.setContentsMargins(0, 0, 0, 0) 
-        
+        list_layout.setContentsMargins(0, 0, 0, 0)
+
         self.history_list = QListWidget()
-        self.history_list.setLayoutDirection(Qt.RightToLeft)
-        self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.history_list.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.history_list.setItemDelegate(ChatItemDelegate(self.history_list))
         self.history_list.itemClicked.connect(self._on_item_clicked)
 
-        self.history_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.history_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.history_list.customContextMenuRequested.connect(self._on_context_menu)
 
         list_layout.addWidget(self.history_list)
-        
+
         layout.addLayout(list_layout, stretch=1)
 
     def _update_sort_buttons_ui(self):
@@ -138,34 +543,117 @@ class SidebarWidget(QWidget):
         self.current_sort_mode = 'language'
         self.refresh_list()
 
-    def refresh_list(self, select_chat_id: str = None):
-        self.history_list.clear()
+    def get_selected_chat_id(self) -> Optional[str]:
+        """برگرداندن شناسه گفتگوی انتخاب‌شده فعلی در لیست (در صورت وجود)."""
+        current_item = self.history_list.currentItem()
+        if current_item is None:
+            return None
+        cid = current_item.data(Qt.ItemDataRole.UserRole)
+        return str(cid) if cid else None
 
-        sorted_chats = sorted(self.chats, key=lambda c: c["created_at"], reverse=True)
+    def _sort_chat_groups(self) -> tuple[list[dict], list[dict]]:
+        """
+        جداسازی گفتگوها به دو گروه `pinned` و `unpinned` و مرتب‌سازی هر گروه مطابق
+        معیار فعال کاربر تا گفتگوهای پین‌شده در تمام حالت‌های مرتب‌سازی در بالای فهرست بمانند.
+        """
+        pinned_chats = [c for c in self.chats if bool(c.get("is_pinned", False))]
+        unpinned_chats = [c for c in self.chats if not bool(c.get("is_pinned", False))]
 
         if self.current_sort_mode == 'time':
-            sorted_chats = sorted(self.chats, key=lambda c: c["created_at"], reverse=self.time_descending)
-        elif self.current_sort_mode == 'color':
-            sorted_chats = sorted(sorted_chats, key=lambda c: c.get("color", "#808080"))
-        elif self.current_sort_mode == 'language':
-            sorted_chats = sorted(sorted_chats, key=lambda c: c["language"])
+            pinned_chats.sort(
+                key=lambda c: (str(c.get("pinned_at") or ""), str(c.get("created_at") or "")),
+                reverse=self.time_descending,
+            )
+            unpinned_chats.sort(
+                key=lambda c: str(c.get("created_at") or ""),
+                reverse=self.time_descending,
+            )
+        else:
+            # ابتدا مرتب‌سازی ثانویه بر اساس جدیدترین زمان (پین/ایجاد)، سپس مرتب‌سازی پایدار بر اساس معیار انتخابی
+            pinned_chats.sort(
+                key=lambda c: (str(c.get("pinned_at") or ""), str(c.get("created_at") or "")),
+                reverse=True,
+            )
+            unpinned_chats.sort(
+                key=lambda c: str(c.get("created_at") or ""),
+                reverse=True,
+            )
 
+            if self.current_sort_mode == 'color':
+                pinned_chats.sort(key=lambda c: str(c.get("color") or "#808080"))
+                unpinned_chats.sort(key=lambda c: str(c.get("color") or "#808080"))
+            elif self.current_sort_mode == 'language':
+                pinned_chats.sort(key=lambda c: str(c.get("language") or "").lower())
+                unpinned_chats.sort(key=lambda c: str(c.get("language") or "").lower())
+
+        return pinned_chats, unpinned_chats
+
+    def reload_chats(self, select_chat_id: Optional[str] = None):
+        """
+        واکشی مجدد لیست گفتگوها از دیتابیس SQLite و بازچینی لیست سایدبار
+        بدون ایجاد تغییر یا اختلال در محتوای گفتگوی فعال.
+        """
+        target_id = select_chat_id if select_chat_id is not None else self.get_selected_chat_id()
+        self.chats = storage.load_chats()
+        self.refresh_list(select_chat_id=target_id)
+
+    def refresh_list(self, select_chat_id: Optional[str] = None):
+        # حفظ انتخاب فعلی هنگام بازچینی (مگر اینکه شناسه مشخصی ارسال شده باشد)
+        preserved_id = select_chat_id if select_chat_id is not None else self.get_selected_chat_id()
+
+        self.history_list.clear()
+
+        pinned_chats, unpinned_chats = self._sort_chat_groups()
         self._update_sort_buttons_ui()
 
-        for chat in sorted_chats:
+        for chat in pinned_chats:
             self._create_list_item(chat)
 
-        if select_chat_id:
-            self.select_chat(select_chat_id)
+        # نمایش خط جداکننده ظریف فقط زمانی که هم گفتگوی پین‌شده و هم گفتگوی عادی وجود داشته باشد
+        if pinned_chats and unpinned_chats:
+            self._add_pinned_divider_item()
+
+        for chat in unpinned_chats:
+            self._create_list_item(chat)
+
+        if preserved_id:
+            self.select_chat(preserved_id)
+
+    def _add_pinned_divider_item(self) -> QListWidgetItem:
+        """افزودن ردیف غیرقابل انتخابِ خط جداکننده میان بخش پین‌شده‌ها و گفتگوهای عادی."""
+        divider_item = QListWidgetItem()
+        divider_item.setFlags(Qt.ItemFlag.NoItemFlags)
+        divider_item.setData(Qt.ItemDataRole.UserRole, None)
+        divider_item.setData(int(Qt.ItemDataRole.UserRole) + 1, None)
+        divider_item.setData(_DIVIDER_ITEM_ROLE, _DIVIDER_MARKER)
+        divider_item.setSizeHint(QSize(0, 14))
+
+        divider_widget = _PinnedSectionDivider(self.history_list)
+        self.history_list.addItem(divider_item)
+        self.history_list.setItemWidget(divider_item, divider_widget)
+        return divider_item
+
+    def _cleanup_orphaned_divider(self) -> None:
+        """حذف خط جداکننده در صورتی که پس از حذف یک گفتگو، یکی از دو گروه پین‌شده یا عادی خالی شده باشد."""
+        count = self.history_list.count()
+        for i in range(count - 1, -1, -1):
+            item = self.history_list.item(i)
+            if item is not None and item.data(_DIVIDER_ITEM_ROLE) == _DIVIDER_MARKER:
+                if i == 0 or i == count - 1:
+                    widget = self.history_list.itemWidget(item)
+                    self.history_list.takeItem(i)
+                    if widget is not None:
+                        widget.deleteLater()
 
     def _create_list_item(self, chat: dict, insert_at_top: bool = False):
         item = QListWidgetItem()
-        item.setData(Qt.UserRole, chat["id"])
-        item.setData(Qt.UserRole + 1, chat.get("color", "#808080"))
+        item.setData(Qt.ItemDataRole.UserRole, chat["id"])
+        item.setData(int(Qt.ItemDataRole.UserRole) + 1, chat.get("color", "#808080"))
 
-        widget = ChatItemWidget(chat)
+        widget = _SidebarChatItemWidget(chat)
+        widget.pin_requested.connect(self.pin_chat_requested.emit)
         widget.rename_requested.connect(self.rename_chat)
-        widget.change_color_requested.connect(self.change_chat_color) 
+        widget.change_color_requested.connect(self.change_chat_color)
         widget.delete_requested.connect(self.delete_chat)
 
         item.setSizeHint(QSize(0, 75))
@@ -174,7 +662,7 @@ class SidebarWidget(QWidget):
             self.history_list.insertItem(0, item)
         else:
             self.history_list.addItem(item)
-            
+
         self.history_list.setItemWidget(item, widget)
         return item
 
@@ -184,9 +672,12 @@ class SidebarWidget(QWidget):
         این کار تضمین می‌کند پیام‌ها و مستنداتی که در پس‌زمینه (Multi-Session) ذخیره شده‌اند
         همیشه به درستی نمایش داده شوند و حافظه داخلی نیز همگام بماند.
         """
-        chat_id = item.data(Qt.UserRole)
+        chat_id = item.data(Qt.ItemDataRole.UserRole)
+        if not chat_id:
+            return
+
         fresh_chat = storage.get_chat_by_id(chat_id)
-        
+
         if fresh_chat:
             # به‌روزرسانی نسخه موجود در حافظه داخلی سایدبار
             for i, c in enumerate(self.chats):
@@ -201,9 +692,9 @@ class SidebarWidget(QWidget):
                 self.chat_selected.emit(chat)
 
     def _on_context_menu(self, pos):
-        """استفاده مستقیم از منویِ ساخته شده در ChatItemWidget جهت حذف کدهای تکراری."""
+        """استفاده مستقیم از منوی ساخته‌شده در ویجت کارت جهت حذف کدهای تکراری."""
         item = self.history_list.itemAt(pos)
-        if item is None:
+        if item is None or not item.data(Qt.ItemDataRole.UserRole):
             return
 
         widget = self.history_list.itemWidget(item)
@@ -220,23 +711,23 @@ class SidebarWidget(QWidget):
         dialog.setWindowTitle("تغییر عنوان")
         dialog.setLabelText("عنوان جدید گفتگو را وارد کنید (حداکثر ۳۰ کاراکتر):")
         dialog.setTextValue(chat["title"])
-        dialog.setLayoutDirection(Qt.RightToLeft)
+        dialog.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
         line_edit = dialog.findChild(QLineEdit)
         if line_edit:
             line_edit.setMaxLength(30)
 
-        if dialog.exec() == QInputDialog.Accepted:
+        if dialog.exec() == QInputDialog.DialogCode.Accepted:
             new_title = dialog.textValue().strip()
             if new_title:
                 chat["title"] = new_title
                 storage.update_chat(chat)
-                
+
                 for i, c in enumerate(self.chats):
                     if c["id"] == chat_id:
                         self.chats[i]["title"] = new_title
                         break
-                
+
                 item = self._find_list_item(chat_id)
                 if item:
                     widget = self.history_list.itemWidget(item)
@@ -252,15 +743,15 @@ class SidebarWidget(QWidget):
 
         chat["color"] = new_color_hex
         storage.update_chat(chat)
-        
+
         for i, c in enumerate(self.chats):
             if c["id"] == chat_id:
                 self.chats[i]["color"] = new_color_hex
                 break
-        
+
         item = self._find_list_item(chat_id)
         if item:
-            item.setData(Qt.UserRole + 1, new_color_hex)
+            item.setData(int(Qt.ItemDataRole.UserRole) + 1, new_color_hex)
 
     def remove_chat_item(self, chat_id: str):
         """
@@ -277,47 +768,68 @@ class SidebarWidget(QWidget):
         # ۲. پیمایش آیتم‌های QListWidget و حذف ایمن ویجت متناظر
         for i in range(self.history_list.count()):
             item = self.history_list.item(i)
-            if item and item.data(Qt.UserRole) == chat_id:
+            if item and item.data(Qt.ItemDataRole.UserRole) == chat_id:
                 widget = self.history_list.itemWidget(item)
                 self.history_list.takeItem(i)
                 if widget is not None:
                     widget.deleteLater()
                 break
 
+        # ۳. حذف خط جداکننده اگر پس از حذف این گفتگو یکی از بخش‌ها خالی شده باشد
+        self._cleanup_orphaned_divider()
+
     def delete_chat(self, chat_id: str):
         storage.delete_chat(chat_id)
         self.remove_chat_item(chat_id)
         self.chat_deleted.emit(chat_id)
 
-    def _find_list_item(self, chat_id: str):
+    def _find_list_item(self, chat_id: str) -> Optional[QListWidgetItem]:
         for i in range(self.history_list.count()):
             item = self.history_list.item(i)
-            if item.data(Qt.UserRole) == chat_id:
+            if item and item.data(Qt.ItemDataRole.UserRole) == chat_id:
                 return item
         return None
 
     def add_new_chat(self, chat_dict: dict):
-        # جلوگیری از افزودن تکراری اگر قبلاً در لیست بوده است
+        """
+        افزودن گفتگوی تازه ایجادشده به حافظه داخلی و بازچینی لیست به‌گونه‌ای که گفتگوهای پین‌شده
+        همواره در بالای فهرست و بالای خط جداکننده باقی بمانند و گفتگوی جدید انتخاب شود.
+        """
         chat_id = chat_dict.get("id")
         if chat_id and self._find_list_item(chat_id) is not None:
             self.select_chat(chat_id)
             return
 
         self.chats.append(chat_dict)
-        item = self._create_list_item(chat_dict, insert_at_top=True)
-        self.history_list.setCurrentItem(item)
+        self.refresh_list(select_chat_id=chat_id)
 
-    def update_chat_metadata(self, chat_id: str, title: str = None, color_hex: str = None):
+    def update_chat_metadata(
+        self,
+        chat_id: str,
+        title: Optional[str] = None,
+        color_hex: Optional[str] = None,
+        is_pinned: Optional[bool] = None,
+        pinned_at: Optional[str] = None,
+    ):
         for chat in self.chats:
             if chat["id"] == chat_id:
-                if title: chat["title"] = title
-                if color_hex: chat["color"] = color_hex
+                if title:
+                    chat["title"] = title
+                if color_hex:
+                    chat["color"] = color_hex
+                if is_pinned is not None:
+                    chat["is_pinned"] = bool(is_pinned)
+                    chat["pinned_at"] = pinned_at if chat["is_pinned"] else None
                 break
+
+        if is_pinned is not None:
+            self.refresh_list()
+            return
 
         item = self._find_list_item(chat_id)
         if item:
             if color_hex:
-                item.setData(Qt.UserRole + 1, color_hex)
+                item.setData(int(Qt.ItemDataRole.UserRole) + 1, color_hex)
             if title:
                 widget = self.history_list.itemWidget(item)
                 if widget:
@@ -327,7 +839,40 @@ class SidebarWidget(QWidget):
     def select_chat(self, chat_id: str):
         item = self._find_list_item(chat_id)
         if item:
+            self.history_list.blockSignals(True)
+            try:
+                self.history_list.setCurrentItem(item)
+            finally:
+                self.history_list.blockSignals(False)
+
+    def select_and_scroll_to_chat(self, chat_id: str) -> bool:
+        """
+        انتخاب بصری (Highlight) و اسکرول خودکار فهرست سایدبار تا نمایش کارت گفتگوی هدف.
+        در صورتی که گفتگو به هر دلیل در لیست فعلی نبود، ابتدا فهرست را از دیتابیس بازآوری می‌کند.
+        """
+        clean_id = str(chat_id or "").strip()
+        if not clean_id:
+            return False
+
+        item = self._find_list_item(clean_id)
+        if item is None:
+            self.reload_chats(select_chat_id=clean_id)
+            item = self._find_list_item(clean_id)
+
+        if item is None:
+            return False
+
+        self.history_list.blockSignals(True)
+        try:
             self.history_list.setCurrentItem(item)
+        finally:
+            self.history_list.blockSignals(False)
+
+        self.history_list.scrollToItem(
+            item,
+            QAbstractItemView.ScrollHint.PositionAtCenter,
+        )
+        return True
 
     def deselect_all(self):
         self.history_list.clearSelection()

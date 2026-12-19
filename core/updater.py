@@ -2,17 +2,22 @@
 لایه هسته و منطق برنامه (Core Layer) - معماری لایه‌بندی شده (مسیر: core/updater.py)
 
 موتور به‌روزرسانی آفلاین برنامه «اتاق فرمان برنامه‌نویسی (CCR)» از طریق بسته `.zip`
-با معماری Staging + اسکریپت کمکی جداشده (Detached Updater) و بازگشت خودکار (Rollback).
+با معماری Staging + اسکریپت کمکی جداشده (Detached Updater)، اسنپ‌شات انتخابی Rollback
+و ثبت لاگ تشخیصی در `%TEMP%\\ccr_updater_last.log`.
 
 ویژگی‌های معماری و امنیتی:
 ۱. وابستگی صرفاً به کتابخانه استاندارد پایتون (بدون نیاز به هیچ کتابخانه خارجی جدید).
-۲. سازگاری کامل با هر دو حالت اجرای سورس پایتون (`python.exe` / `pythonw.exe`) و نسخه بسته‌بندی‌شده (`PyInstaller`).
+۲. راهبرد دوگانه روی ویندوز:
+   - حالت اجرای سورس پایتون: تولید اسکریپت کمکی مستقل پایتون (`apply_ccr_update_<id>.py`)
+     و اجرا با `pythonw.exe` (بدون وابستگی به PowerShell و بدون تعارض پرچم‌های Win32).
+   - حالت فایل اجرایی بسته‌بندی‌شده (`PyInstaller`): تولید اسکریپت اصلاح‌شده PowerShell
+     (`apply_ccr_update_<id>.ps1`) با `-InputFormat None` و بدون پرچم متعارض `DETACHED_PROCESS`.
 ۳. دفاع چندلایه در برابر Zip Slip، Symlink Attack و Zip Bomb (سقف ۲۰۰ مگابایت و ۵۰۰۰ فایل + شمارش واقعی بایت‌ها).
 ۴. تفکیک هوشمند بسته آپدیت برنامه (`update_manifest.json` با `package_type == "ccr_app_update"`) از بسته افزونه (`manifest.json`).
 ۵. حفاظت قطعی از ۱۰۰٪ داده‌های کاربر (دیتابیس SQLite، تاریخچه پیام‌ها، حافظه میان‌چتی، کارنامه آزمون،
    تنظیمات، کلیدهای API و پوشه افزونه‌های نصب‌شده) هم در مرحله پاک‌سازی Staging و هم در اسکریپت جایگزینی.
-۶. پشتیبانی کامل از مسیرهای حاوی حروف فارسی و فاصله از طریق فایل پیکربندی UTF-8 (`update_job.json`)
-   و اسکریپت PowerShell با انکودینگ UTF-8 BOM در ویندوز (و اسکریپت `.sh` در لینوکس/مک).
+۶. اسنپ‌شات انتخابی (Selective Rollback) صرفاً روی فایل‌های موجود در `staging_dir`، رفع ویژگی `ReadOnly`
+   و تلاش مجدد در برابر قفل موقت آنتی‌ویروس، و تضمین راه‌اندازی مجدد برنامه در بلوک `finally` در تمام سناریوها.
 """
 
 from __future__ import annotations
@@ -46,6 +51,7 @@ UPDATE_PACKAGE_TYPE: str = "ccr_app_update"
 UPDATE_MANIFEST_FILENAME: str = "update_manifest.json"
 PLUGIN_MANIFEST_FILENAME: str = "manifest.json"
 UPDATE_RESULT_FILENAME: str = "update_result.json"
+UPDATER_LOG_FILENAME: str = "ccr_updater_last.log"
 
 # سقف‌های امنیتی دفاع در برابر Zip Bomb
 MAX_UPDATE_UNCOMPRESSED_BYTES: int = 200 * 1024 * 1024  # ۲۰۰ مگابایت
@@ -660,31 +666,445 @@ def stage_update_package(zip_path: str, info: UpdatePackageInfo) -> Path:
 # ۷. تعیین دستور راه‌اندازی مجدد (`resolve_restart_command`)
 # ===================================================================
 
+def _is_windows_platform() -> bool:
+    """تشخیص دقیق محیط ویندوز."""
+    return platform.system().lower().startswith("win") or sys.platform == "win32"
+
+
+def _resolve_windows_python_executable(prefer_windowless: bool = True) -> str:
+    """
+    تبدیل هوشمند `python.exe` به `pythonw.exe` روی ویندوز در صورت وجود فایل `pythonw.exe`
+    در کنار مفسر فعلی، جهت جلوگیری از باز شدن پنجره سیاه کنسول هنگام اجرای آپدیتر یا راه‌اندازی مجدد CCR.
+    """
+    exe_path = Path(sys.executable).resolve()
+    if prefer_windowless and _is_windows_platform():
+        if exe_path.name.lower() == "python.exe":
+            pythonw_path = exe_path.with_name("pythonw.exe")
+            if pythonw_path.is_file():
+                return str(pythonw_path)
+    return str(exe_path)
+
+
 def resolve_restart_command(app_root: Path) -> List[str]:
     """
     تعیین دقیق دستور راه‌اندازی مجدد برنامه پس از پایان جایگزینی فایل‌ها:
     - در حالت فایل اجرایی بسته‌بندی‌شده (`PyInstaller`): `[sys.executable]`
-    - در حالت اجرای سورس پایتون: `[sys.executable, str(app_root / "main.py")]`
-      (با حفظ `pythonw.exe` روی ویندوز جهت جلوگیری از باز شدن پنجره کنسول سیاه).
+    - در حالت اجرای سورس پایتون روی ویندوز: انتخاب `pythonw.exe` در کنار `python.exe` (در صورت وجود)
+      برای جلوگیری از باز شدن پنجره کنسول سیاه، به همراه بررسی وجود `app_root / "main.py"`
+      (با مسیر جایگزین `app_root / "ui" / "main.py"`).
     """
     root_path = Path(app_root).resolve()
     if getattr(sys, "frozen", False):
         return [str(Path(sys.executable).resolve())]
 
+    python_exe = _resolve_windows_python_executable(prefer_windowless=True)
+
     main_script = root_path / "main.py"
-    return [sys.executable, str(main_script)]
+    if not main_script.is_file():
+        fallback_script = root_path / "ui" / "main.py"
+        if fallback_script.is_file():
+            main_script = fallback_script
+
+    return [python_exe, str(main_script)]
 
 
 # ===================================================================
-# ۸. تولید و پرتاب اسکریپت کمکی جداشده (`launch_detached_updater`)
+# ۸. تولید و پرتاب اسکریپت‌های کمکی جداشده (`launch_detached_updater`)
 # ===================================================================
+
+def _build_windows_python_helper_script() -> str:
+    """
+    تولید اسکریپت کمکی مستقل پایتون (`apply_ccr_update_<id>.py`) ویژه اجرای سورس پایتون روی ویندوز:
+    - صرفاً با کتابخانه استاندارد پایتون و بدون وابستگی به PowerShell یا سیاست‌های اجرایی ویندوز.
+    - انتظار دقیق برای خروج `PID` برنامه والد از طریق `OpenProcess(SYNCHRONIZE)` و `WaitForSingleObject`
+      با تعریف کامل `argtypes`/`restype` برای ایمنی ۱۰۰٪ در ویندوز ۶۴ بیتی + مکث ۴۰۰ میلی‌ثانیه‌ای.
+    - اسنپ‌شات انتخابی (Selective Rollback Snapshot) منحصراً روی فایل‌های موجود در `staging_dir`.
+    - رفع ویژگی `ReadOnly` و تلاش مجدد کوتاه (۳ بار × ۲۵۰ میلی‌ثانیه) در برابر قفل‌های موقت آنتی‌ویروس.
+    - بلوک واحد `try / except / finally` با ثبت لاگ مرحله‌به‌مرحله، Rollback کامل در خطا،
+      پاک‌سازی `%TEMP%`، تضمین قطعی راه‌اندازی مجدد برنامه با `CREATE_NEW_PROCESS_GROUP` (بدون `CREATE_NO_WINDOW`)
+      و خودحذف‌سازی اسکریپت به‌عنوان آخرین گام.
+    """
+    return r'''#!/usr/bin/env python3
+"""Detached CCR offline updater helper (Windows Python source mode)."""
+
+from __future__ import annotations
+
+import ctypes
+import fnmatch
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import traceback
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+
+SYNCHRONIZE = 0x00100000
+WAIT_OBJECT_0 = 0x00000000
+WAIT_TIMEOUT = 0x00000102
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+
+_LOG_FILE_FALLBACK: Optional[Path] = None
+
+
+def _configure_stdio_utf8() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def log(message: str) -> None:
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{ts}] {message}"
+    try:
+        if sys.stdout is not None:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+            return
+    except Exception:
+        pass
+
+    if _LOG_FILE_FALLBACK is not None:
+        try:
+            with open(_LOG_FILE_FALLBACK, "a", encoding="utf-8", errors="replace") as fp:
+                fp.write(line + "\n")
+        except Exception:
+            pass
+
+
+def normalize_rel(rel_path: str) -> str:
+    return str(rel_path or "").replace("\\", "/").strip("/")
+
+
+def is_protected(rel_posix: str, protected_patterns: List[str]) -> bool:
+    norm = normalize_rel(rel_posix)
+    if not norm:
+        return False
+    norm_low = norm.lower()
+    for raw_pat in protected_patterns:
+        pat = normalize_rel(raw_pat).lower()
+        if not pat:
+            continue
+        if fnmatch.fnmatchcase(norm_low, pat):
+            return True
+        base_dir = pat[:-2] if pat.endswith("/*") else pat
+        if base_dir and "*" not in base_dir and "?" not in base_dir:
+            if norm_low == base_dir or norm_low.startswith(base_dir + "/"):
+                return True
+    return False
+
+
+def clear_readonly(path: Path) -> None:
+    try:
+        if path.exists():
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+
+
+def safe_copy_file(src: Path, dst: Path, retries: int = 3, delay_sec: float = 0.25) -> None:
+    os.makedirs(dst.parent, exist_ok=True)
+    last_err: Optional[Exception] = None
+    for attempt in range(1, max(1, retries) + 1):
+        try:
+            if dst.exists():
+                clear_readonly(dst)
+            shutil.copy2(src, dst)
+            return
+        except (PermissionError, OSError) as exc:
+            last_err = exc
+            log(f"Retry {attempt}/{retries} copying '{src.name}' -> '{dst}': {exc}")
+            if attempt < retries:
+                time.sleep(delay_sec)
+    if last_err is not None:
+        raise last_err
+
+
+def safe_unlink_file(path: Path, retries: int = 3, delay_sec: float = 0.25) -> None:
+    if not path.exists():
+        return
+    for attempt in range(1, max(1, retries) + 1):
+        try:
+            clear_readonly(path)
+            path.unlink()
+            return
+        except (PermissionError, OSError) as exc:
+            log(f"Retry {attempt}/{retries} deleting '{path}': {exc}")
+            if attempt < retries:
+                time.sleep(delay_sec)
+
+
+def wait_for_parent_exit(pid: int, timeout_ms: int = 30000) -> None:
+    if pid <= 0:
+        return
+    log(f"Waiting for parent process PID={pid} to exit (timeout={timeout_ms}ms)...")
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_bool
+
+        handle = kernel32.OpenProcess(SYNCHRONIZE, False, int(pid))
+        if not handle:
+            log(f"Parent PID={pid} already exited or handle unavailable.")
+        else:
+            try:
+                wait_res = kernel32.WaitForSingleObject(handle, int(timeout_ms))
+                if wait_res == WAIT_OBJECT_0:
+                    log(f"Parent PID={pid} exited cleanly.")
+                elif wait_res == WAIT_TIMEOUT:
+                    log(f"Warning: wait timed out after {timeout_ms}ms for PID={pid}.")
+                else:
+                    log(f"WaitForSingleObject returned code {wait_res} for PID={pid}.")
+            finally:
+                kernel32.CloseHandle(handle)
+    except Exception as exc:
+        log(f"OpenProcess/WaitForSingleObject fallback triggered: {exc}")
+        time.sleep(1.5)
+
+    # مکث کوتاه ۴۰۰ میلی‌ثانیه‌ای برای آزادسازی کامل قفل فایل‌ها توسط ویندوز
+    time.sleep(0.4)
+
+
+def write_result_json(
+    result_file: Path,
+    status: str,
+    from_version: str,
+    to_version: str,
+    error_message: str = "",
+) -> None:
+    payload = {
+        "status": status,
+        "from_version": from_version,
+        "to_version": to_version,
+        "error": error_message,
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+    }
+    os.makedirs(result_file.parent, exist_ok=True)
+    result_file.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    log(f"Wrote update_result.json with status='{status}'.")
+
+
+def _on_rmtree_error(func, path, _exc_info) -> None:
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        func(path)
+    except Exception:
+        pass
+
+
+def main() -> int:
+    global _LOG_FILE_FALLBACK
+    _configure_stdio_utf8()
+
+    script_path = Path(__file__).resolve()
+    if len(sys.argv) < 2:
+        log("Error: Missing job JSON path argument.")
+        return 1
+
+    job_path = Path(sys.argv[1]).resolve()
+    app_root: Optional[Path] = None
+    staging_dir: Optional[Path] = None
+    rollback_dir: Optional[Path] = None
+    result_file: Optional[Path] = None
+    from_version = ""
+    to_version = ""
+    protected_patterns: List[str] = []
+    restart_cmd: List[str] = []
+
+    backed_up_files: List[str] = []
+    created_files: List[str] = []
+
+    try:
+        if not job_path.is_file():
+            raise FileNotFoundError(f"Job file not found: {job_path}")
+
+        job = json.loads(job_path.read_text(encoding="utf-8-sig"))
+        if job.get("log_file"):
+            _LOG_FILE_FALLBACK = Path(str(job["log_file"])).resolve()
+
+        target_pid = int(job.get("pid", 0) or 0)
+        app_root = Path(str(job["app_root"])).resolve()
+        staging_dir = Path(str(job["staging_dir"])).resolve()
+        rollback_dir = Path(str(job["rollback_dir"])).resolve()
+        result_file = Path(str(job["result_file"])).resolve()
+        from_version = str(job.get("from_version", "") or "")
+        to_version = str(job.get("to_version", "") or "")
+        protected_patterns = [str(p) for p in job.get("protected_paths", []) if str(p).strip()]
+        restart_cmd = [str(c) for c in job.get("restart_cmd", []) if str(c).strip()]
+
+        log(f"CCR Python Updater started | {from_version} -> {to_version}")
+        log(f"app_root={app_root} | staging_dir={staging_dir}")
+
+        # ۱. انتظار برای بسته شدن کامل فرآیند والد
+        wait_for_parent_exit(target_pid, timeout_ms=30000)
+
+        if not staging_dir.is_dir():
+            raise FileNotFoundError(f"Staging directory missing: {staging_dir}")
+
+        # ۲. جمع‌آوری فایل‌های غیرمحافظت‌شده داخل staging_dir
+        staging_files: List[str] = []
+        for curr_dir, dirnames, filenames in os.walk(staging_dir):
+            curr_path = Path(curr_dir)
+            kept_dirs = []
+            for dname in dirnames:
+                rel_d = (curr_path / dname).relative_to(staging_dir).as_posix()
+                if not is_protected(rel_d, protected_patterns):
+                    kept_dirs.append(dname)
+            dirnames[:] = kept_dirs
+
+            for fname in filenames:
+                rel_f = (curr_path / fname).relative_to(staging_dir).as_posix()
+                if rel_f in ("update_result.json", "update_manifest.json"):
+                    continue
+                if is_protected(rel_f, protected_patterns):
+                    continue
+                staging_files.append(rel_f)
+
+        log(f"Collected {len(staging_files)} staged file(s) for selective snapshot & apply.")
+
+        # ۳. اسنپ‌شات انتخابی Rollback (فقط فایل‌های موجود در staging_dir که در app_root وجود دارند)
+        if rollback_dir.exists():
+            shutil.rmtree(rollback_dir, onerror=_on_rmtree_error)
+        os.makedirs(rollback_dir, exist_ok=True)
+
+        for rel_f in staging_files:
+            dst_file = app_root / Path(*rel_f.split("/"))
+            if dst_file.is_file():
+                rb_file = rollback_dir / Path(*rel_f.split("/"))
+                safe_copy_file(dst_file, rb_file)
+                backed_up_files.append(rel_f)
+            else:
+                created_files.append(rel_f)
+
+        log(
+            f"Selective rollback snapshot ready: {len(backed_up_files)} existing backed up, "
+            f"{len(created_files)} new file(s) tracked."
+        )
+
+        # ۴. جایگزینی ایمن فایل‌های نسخه جدید با رفع ReadOnly و تلاش مجدد
+        for rel_f in staging_files:
+            src_file = staging_dir / Path(*rel_f.split("/"))
+            dst_file = app_root / Path(*rel_f.split("/"))
+            safe_copy_file(src_file, dst_file)
+
+        log(f"Successfully applied {len(staging_files)} file(s) to app_root.")
+
+        # ۵. ثبت وضعیت موفقیت
+        write_result_json(result_file, "success", from_version, to_version, "")
+
+    except Exception as exc:
+        err_msg = str(exc)
+        log("Update failed! Traceback follows:\n" + traceback.format_exc())
+
+        # Rollback کامل: بازگردانی فایل‌های قبلی و حذف فایل‌های تازه ایجادشده
+        rollback_errors: List[str] = []
+        if app_root is not None:
+            log("Starting automatic Rollback...")
+            if rollback_dir is not None and rollback_dir.is_dir():
+                for rel_f in backed_up_files:
+                    if is_protected(rel_f, protected_patterns):
+                        continue
+                    rb_file = rollback_dir / Path(*rel_f.split("/"))
+                    dst_file = app_root / Path(*rel_f.split("/"))
+                    if rb_file.is_file():
+                        try:
+                            safe_copy_file(rb_file, dst_file)
+                        except Exception as rb_exc:
+                            rollback_errors.append(f"{rel_f}: {rb_exc}")
+
+            for rel_f in created_files:
+                if is_protected(rel_f, protected_patterns):
+                    continue
+                dst_file = app_root / Path(*rel_f.split("/"))
+                if dst_file.is_file():
+                    try:
+                        safe_unlink_file(dst_file)
+                    except Exception as del_exc:
+                        rollback_errors.append(f"del {rel_f}: {del_exc}")
+
+            if rollback_errors:
+                err_msg = f"{err_msg} | خطاهای جزئی در بازگردانی: {'; '.join(rollback_errors[:5])}"
+            log("Automatic Rollback completed.")
+
+            try:
+                target_res = result_file if result_file is not None else (app_root / "update_result.json")
+                write_result_json(target_res, "rolled_back", from_version, to_version, err_msg)
+            except Exception as res_exc:
+                log(f"Failed to write rolled_back update_result.json: {res_exc}")
+
+    finally:
+        # ۶. پاک‌سازی پوشه‌های موقت و فایل job (بدون مسدود کردن راه‌اندازی مجدد)
+        log("Cleaning up temporary staging, rollback, and job files...")
+        for tmp_dir in (staging_dir, rollback_dir):
+            if tmp_dir is not None and tmp_dir.exists():
+                try:
+                    shutil.rmtree(tmp_dir, onerror=_on_rmtree_error)
+                except Exception as clean_exc:
+                    log(f"Warning: could not remove '{tmp_dir}': {clean_exc}")
+
+        if job_path.exists():
+            try:
+                safe_unlink_file(job_path)
+            except Exception as clean_exc:
+                log(f"Warning: could not remove '{job_path}': {clean_exc}")
+
+        # ۷. راه‌اندازی مجدد تضمین‌شده برنامه در cwd=app_root (بدون CREATE_NO_WINDOW تا پنجره GUI باز شود)
+        if restart_cmd and app_root is not None and app_root.is_dir():
+            try:
+                log(f"Relaunching CCR: {restart_cmd} (cwd={app_root})")
+                subprocess.Popen(
+                    restart_cmd,
+                    cwd=str(app_root),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    creationflags=CREATE_NEW_PROCESS_GROUP,
+                )
+                log("CCR relaunch command dispatched successfully.")
+            except Exception as launch_exc:
+                log(f"CRITICAL: Failed to relaunch CCR: {launch_exc}\n{traceback.format_exc()}")
+        else:
+            log("Warning: restart_cmd or app_root is empty; cannot relaunch CCR.")
+
+        # ۸. خودحذف‌سازی اسکریپت کمکی به عنوان آخرین خط پس از پرتاب فرآیند جدید
+        try:
+            if script_path.is_file():
+                clear_readonly(script_path)
+                script_path.unlink()
+        except Exception as self_exc:
+            log(f"Warning: could not self-delete helper script: {self_exc}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
 
 def _build_windows_powershell_script() -> str:
     """
-    تولید اسکریپت مستقل PowerShell (`apply_ccr_update.ps1`) با پشتیبانی ۱۰۰٪ از مسیرهای یونیکد/فارسی،
-    خواندن `update_job.json` با `ConvertFrom-Json`، انتظار برای بسته شدن PID، اسنپ‌شات کد فعلی،
-    جایگزینی ایمن با استثنا کردن قطعی مسیرهای کاربر، Rollback خودکار در صورت خطای I/O،
-    نوشتن `update_result.json`، پاک‌سازی فایل‌های موقت و راه‌اندازی مجدد برنامه.
+    تولید اسکریپت اصلاح‌شده PowerShell (`apply_ccr_update_<id>.ps1`) ویژه نسخه‌های `.exe` (`PyInstaller`):
+    - پشتیبانی ۱۰۰٪ از مسیرهای یونیکد/فارسی و کاراکترهای `[` و `]` با `[System.IO.Directory]::CreateDirectory`.
+    - اسنپ‌شات انتخابی Rollback صرفاً روی فایل‌های `staging_dir` و ثبت `createdFiles`.
+    - رفع ویژگی `ReadOnly` و تلاش مجدد ۳ مرحله‌ای (۲۵۰ میلی‌ثانیه) هنگام کپی و حذف.
+    - بلوک واحد `try / catch / finally` با ثبت لاگ مرحله‌به‌مرحله در خروجی استاندارد (هدایت‌شده به `ccr_updater_last.log`)،
+      Rollback خودکار و تضمین قطعی راه‌اندازی مجدد برنامه در `finally`.
     """
     return r'''param(
     [Parameter(Mandatory=$true)]
@@ -692,6 +1112,15 @@ def _build_windows_powershell_script() -> str:
 )
 
 $ErrorActionPreference = "Stop"
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {}
+
+function Write-UpdaterLog {
+    param([string]$Message)
+    $ts = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    Write-Output "[$ts] $Message"
+}
 
 function Normalize-RelPath {
     param([string]$RelPath)
@@ -742,48 +1171,61 @@ function Get-RelativePathCompat {
     return [System.IO.Path]::GetFileName($fullNormalized)
 }
 
-function Copy-UnprotectedTree {
+function Clear-ReadOnlyAttr {
+    param([string]$FilePath)
+    try {
+        if ([System.IO.File]::Exists($FilePath)) {
+            $attrs = [System.IO.File]::GetAttributes($FilePath)
+            if (($attrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
+                [System.IO.File]::SetAttributes($FilePath, ($attrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+            }
+        }
+    } catch {}
+}
+
+function Copy-FileWithRetry {
     param(
-        [string]$SourceRoot,
-        [string]$DestRoot,
-        [string[]]$ProtectedPatterns,
-        [bool]$SkipPyCache = $false
+        [string]$SourceFile,
+        [string]$DestFile,
+        [int]$Retries = 3,
+        [int]$DelayMs = 250
     )
-    if (-not (Test-Path -LiteralPath $SourceRoot)) { return }
+    $destParent = [System.IO.Path]::GetDirectoryName($DestFile)
+    if (-not [string]::IsNullOrEmpty($destParent)) {
+        [System.IO.Directory]::CreateDirectory($destParent) | Out-Null
+    }
 
-    $queue = New-Object System.Collections.Generic.Queue[string]
-    $queue.Enqueue($SourceRoot)
-
-    while ($queue.Count -gt 0) {
-        $currDir = $queue.Dequeue()
-        $entries = Get-ChildItem -LiteralPath $currDir -Force -ErrorAction Stop
-
-        foreach ($entry in $entries) {
-            $rel = Get-RelativePathCompat -BaseDir $SourceRoot -FullPath $entry.FullName
-            $relPosix = Normalize-RelPath $rel
-
-            if ($relPosix -eq "update_result.json" -or $relPosix -eq "update_manifest.json") {
-                continue
+    for ($attempt = 1; $attempt -le $Retries; $attempt++) {
+        try {
+            Clear-ReadOnlyAttr -FilePath $DestFile
+            [System.IO.File]::Copy($SourceFile, $DestFile, $true)
+            return
+        } catch {
+            Write-UpdaterLog ("Retry {0}/{1} copying '{2}': {3}" -f $attempt, $Retries, $DestFile, $_.Exception.Message)
+            if ($attempt -ge $Retries) {
+                throw
             }
-            if ($SkipPyCache -and ($entry.Name -eq "__pycache__")) {
-                continue
-            }
-            if (Test-IsProtectedPath -RelPath $relPosix -Patterns $ProtectedPatterns) {
-                continue
-            }
+            Start-Sleep -Milliseconds $DelayMs
+        }
+    }
+}
 
-            $destPath = Join-Path $DestRoot $rel
-            if ($entry.PSIsContainer) {
-                if (-not (Test-Path -LiteralPath $destPath)) {
-                    New-Item -ItemType Directory -Path $destPath -Force | Out-Null
-                }
-                $queue.Enqueue($entry.FullName)
-            } else {
-                $destParent = Split-Path -Path $destPath -Parent
-                if ($destParent -and (-not (Test-Path -LiteralPath $destParent))) {
-                    New-Item -ItemType Directory -Path $destParent -Force | Out-Null
-                }
-                Copy-Item -LiteralPath $entry.FullName -Destination $destPath -Force -ErrorAction Stop
+function Remove-FileWithRetry {
+    param(
+        [string]$FilePath,
+        [int]$Retries = 3,
+        [int]$DelayMs = 250
+    )
+    if (-not [System.IO.File]::Exists($FilePath)) { return }
+    for ($attempt = 1; $attempt -le $Retries; $attempt++) {
+        try {
+            Clear-ReadOnlyAttr -FilePath $FilePath
+            [System.IO.File]::Delete($FilePath)
+            return
+        } catch {
+            Write-UpdaterLog ("Retry {0}/{1} deleting '{2}': {3}" -f $attempt, $Retries, $FilePath, $_.Exception.Message)
+            if ($attempt -lt $Retries) {
+                Start-Sleep -Milliseconds $DelayMs
             }
         }
     }
@@ -797,6 +1239,10 @@ function Write-ResultJson {
         [string]$ToVersion,
         [string]$ErrorMessage
     )
+    $resParent = [System.IO.Path]::GetDirectoryName($ResultFile)
+    if (-not [string]::IsNullOrEmpty($resParent)) {
+        [System.IO.Directory]::CreateDirectory($resParent) | Out-Null
+    }
     $payload = [ordered]@{
         status       = $Status
         from_version = $FromVersion
@@ -807,6 +1253,7 @@ function Write-ResultJson {
     $jsonText = $payload | ConvertTo-Json -Depth 4
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($ResultFile, $jsonText, $utf8NoBom)
+    Write-UpdaterLog "Wrote update_result.json with status='$Status'."
 }
 
 function Format-CommandArg {
@@ -817,14 +1264,21 @@ function Format-CommandArg {
     return '"' + $escaped + '"'
 }
 
-$job = $null
+$appRoot = ""
 $stagingDir = ""
 $rollbackDir = ""
-$appRoot = ""
+$resultFile = ""
+$fromVersion = ""
+$toVersion = ""
+$protectedPatterns = @()
+$restartCmd = @()
+
+$backedUpFiles = New-Object System.Collections.Generic.List[string]
+$createdFiles  = New-Object System.Collections.Generic.List[string]
 
 try {
-    if (-not (Test-Path -LiteralPath $JobPath)) {
-        exit 1
+    if (-not [System.IO.File]::Exists($JobPath)) {
+        throw "Job file not found: $JobPath"
     }
 
     $rawJson = [System.IO.File]::ReadAllText($JobPath, [System.Text.Encoding]::UTF8)
@@ -840,8 +1294,12 @@ try {
     $protectedPatterns = @($job.protected_paths)
     $restartCmd        = @($job.restart_cmd)
 
+    Write-UpdaterLog "CCR PowerShell Updater started | $fromVersion -> $toVersion"
+    Write-UpdaterLog "app_root=$appRoot | staging_dir=$stagingDir"
+
     # گام ۱: انتظار تا بسته شدن کامل PID فعلی برنامه (حداکثر ۳۰ ثانیه با بررسی هر ۳۰۰ میلی‌ثانیه)
     if ($targetPid -gt 0) {
+        Write-UpdaterLog "Waiting for parent PID=$targetPid to exit..."
         $waitedMs = 0
         $maxWaitMs = 30000
         while ($waitedMs -lt $maxWaitMs) {
@@ -852,69 +1310,161 @@ try {
             Start-Sleep -Milliseconds 300
             $waitedMs += 300
         }
+        Write-UpdaterLog "Parent PID wait finished after ${waitedMs}ms."
     }
-    # مکث کوتاه ۵۰۰ میلی‌ثانیه‌ای برای آزادسازی کامل قفل فایل‌ها توسط ویندوز
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 400
 
-    # گام ۲: ساخت اسنپ‌شات موقت از کدهای فعلی (به‌جز مسیرهای محافظت‌شده) برای Rollback اضطراری
-    if (Test-Path -LiteralPath $rollbackDir) {
+    if (-not [System.IO.Directory]::Exists($stagingDir)) {
+        throw "Staging directory missing: $stagingDir"
+    }
+
+    # گام ۲: جمع‌آوری لیست فایل‌های موجود در staging_dir (با حذف مسیرهای محافظت‌شده)
+    $stagingFiles = New-Object System.Collections.Generic.List[string]
+    $queue = New-Object System.Collections.Generic.Queue[string]
+    $queue.Enqueue($stagingDir)
+
+    while ($queue.Count -gt 0) {
+        $currDir = $queue.Dequeue()
+        $entries = Get-ChildItem -LiteralPath $currDir -Force -ErrorAction Stop
+        foreach ($entry in $entries) {
+            $rel = Get-RelativePathCompat -BaseDir $stagingDir -FullPath $entry.FullName
+            $relPosix = Normalize-RelPath $rel
+
+            if ($relPosix -eq "update_result.json" -or $relPosix -eq "update_manifest.json") {
+                continue
+            }
+            if (Test-IsProtectedPath -RelPath $relPosix -Patterns $protectedPatterns) {
+                continue
+            }
+
+            if ($entry.PSIsContainer) {
+                $queue.Enqueue($entry.FullName)
+            } else {
+                $stagingFiles.Add($rel) | Out-Null
+            }
+        }
+    }
+
+    Write-UpdaterLog ("Collected {0} staged file(s) for selective snapshot & apply." -f $stagingFiles.Count)
+
+    # گام ۳: اسنپ‌شات انتخابی Rollback (فقط فایل‌های متناظر با staging_dir)
+    if ([System.IO.Directory]::Exists($rollbackDir)) {
         Remove-Item -LiteralPath $rollbackDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    New-Item -ItemType Directory -Path $rollbackDir -Force | Out-Null
-    Copy-UnprotectedTree -SourceRoot $appRoot -DestRoot $rollbackDir -ProtectedPatterns $protectedPatterns -SkipPyCache $true
+    [System.IO.Directory]::CreateDirectory($rollbackDir) | Out-Null
 
-    # گام ۳ و ۴: جایگزینی فایل‌های نسخه جدید با محافظت قطعی و Rollback خودکار در صورت خطا
-    try {
-        Copy-UnprotectedTree -SourceRoot $stagingDir -DestRoot $appRoot -ProtectedPatterns $protectedPatterns -SkipPyCache $false
-        # گام ۵ (موفقیت): ثبت نتیجه موفق در update_result.json
-        Write-ResultJson -ResultFile $resultFile -Status "success" -FromVersion $fromVersion -ToVersion $toVersion -ErrorMessage ""
-    } catch {
-        $applyError = $_.Exception.Message
-        $rollbackNote = ""
-        try {
-            Copy-UnprotectedTree -SourceRoot $rollbackDir -DestRoot $appRoot -ProtectedPatterns $protectedPatterns -SkipPyCache $false
-        } catch {
-            $rollbackNote = " | خطا در بازگردانی: " + $_.Exception.Message
+    foreach ($rel in $stagingFiles) {
+        $dstPath = Join-Path $appRoot $rel
+        if ([System.IO.File]::Exists($dstPath)) {
+            $rbPath = Join-Path $rollbackDir $rel
+            Copy-FileWithRetry -SourceFile $dstPath -DestFile $rbPath
+            $backedUpFiles.Add($rel) | Out-Null
+        } else {
+            $createdFiles.Add($rel) | Out-Null
         }
-        Write-ResultJson -ResultFile $resultFile -Status "rolled_back" -FromVersion $fromVersion -ToVersion $toVersion -ErrorMessage ($applyError + $rollbackNote)
     }
 
-    # گام ۶: پاک‌سازی پوشه‌های موقت و راه‌اندازی مجدد برنامه در WorkingDirectory اصلی
-    if ($stagingDir -and (Test-Path -LiteralPath $stagingDir)) {
+    Write-UpdaterLog ("Selective rollback snapshot ready: {0} backed up, {1} new file(s)." -f $backedUpFiles.Count, $createdFiles.Count)
+
+    # گام ۴: جایگزینی فایل‌های جدید با رفع ReadOnly و تلاش مجدد
+    foreach ($rel in $stagingFiles) {
+        $srcPath = Join-Path $stagingDir $rel
+        $dstPath = Join-Path $appRoot $rel
+        Copy-FileWithRetry -SourceFile $srcPath -DestFile $dstPath
+    }
+
+    Write-UpdaterLog ("Successfully applied {0} file(s)." -f $stagingFiles.Count)
+
+    # گام ۵: ثبت نتیجه موفق در update_result.json
+    Write-ResultJson -ResultFile $resultFile -Status "success" -FromVersion $fromVersion -ToVersion $toVersion -ErrorMessage ""
+} catch {
+    $applyError = $_.Exception.Message
+    Write-UpdaterLog ("Update failed: " + $applyError)
+    if ($_.ScriptStackTrace) {
+        Write-UpdaterLog $_.ScriptStackTrace
+    }
+
+    $rollbackNotes = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrEmpty($appRoot)) {
+        Write-UpdaterLog "Starting automatic Rollback..."
+        foreach ($rel in $backedUpFiles) {
+            $relPosix = Normalize-RelPath $rel
+            if (Test-IsProtectedPath -RelPath $relPosix -Patterns $protectedPatterns) { continue }
+            $rbPath = Join-Path $rollbackDir $rel
+            $dstPath = Join-Path $appRoot $rel
+            if ([System.IO.File]::Exists($rbPath)) {
+                try {
+                    Copy-FileWithRetry -SourceFile $rbPath -DestFile $dstPath
+                } catch {
+                    $rollbackNotes.Add("${rel}: " + $_.Exception.Message) | Out-Null
+                }
+            }
+        }
+        foreach ($rel in $createdFiles) {
+            $relPosix = Normalize-RelPath $rel
+            if (Test-IsProtectedPath -RelPath $relPosix -Patterns $protectedPatterns) { continue }
+            $dstPath = Join-Path $appRoot $rel
+            if ([System.IO.File]::Exists($dstPath)) {
+                try {
+                    Remove-FileWithRetry -FilePath $dstPath
+                } catch {
+                    $rollbackNotes.Add("del ${rel}: " + $_.Exception.Message) | Out-Null
+                }
+            }
+        }
+        Write-UpdaterLog "Automatic Rollback finished."
+
+        $finalErr = $applyError
+        if ($rollbackNotes.Count -gt 0) {
+            $finalErr = $finalErr + " | خطا در بازگردانی: " + (($rollbackNotes | Select-Object -First 5) -join "; ")
+        }
+        try {
+            $targetRes = if (-not [string]::IsNullOrEmpty($resultFile)) { $resultFile } else { Join-Path $appRoot "update_result.json" }
+            Write-ResultJson -ResultFile $targetRes -Status "rolled_back" -FromVersion $fromVersion -ToVersion $toVersion -ErrorMessage $finalErr
+        } catch {
+            Write-UpdaterLog ("Failed to write rolled_back update_result.json: " + $_.Exception.Message)
+        }
+    }
+} finally {
+    # گام ۶: پاک‌سازی پوشه‌های موقت و فایل job
+    Write-UpdaterLog "Cleaning up temporary staging, rollback, and job files..."
+    if ($stagingDir -and [System.IO.Directory]::Exists($stagingDir)) {
         Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if ($rollbackDir -and (Test-Path -LiteralPath $rollbackDir)) {
+    if ($rollbackDir -and [System.IO.Directory]::Exists($rollbackDir)) {
         Remove-Item -LiteralPath $rollbackDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if ($JobPath -and (Test-Path -LiteralPath $JobPath)) {
+    if ($JobPath -and [System.IO.File]::Exists($JobPath)) {
         Remove-Item -LiteralPath $JobPath -Force -ErrorAction SilentlyContinue
     }
 
-    if ($restartCmd.Count -gt 0) {
-        $exePath = [string]$restartCmd[0]
-        if ($restartCmd.Count -gt 1) {
-            $quotedArgs = @()
-            for ($i = 1; $i -lt $restartCmd.Count; $i++) {
-                $quotedArgs += (Format-CommandArg ([string]$restartCmd[$i]))
-            }
-            $argString = ($quotedArgs -join " ")
-            Start-Process -FilePath $exePath -ArgumentList $argString -WorkingDirectory $appRoot
-        } else {
-            Start-Process -FilePath $exePath -WorkingDirectory $appRoot
-        }
-    }
-} catch {
-    if ($appRoot -and (Test-Path -LiteralPath $appRoot)) {
+    # گام ۷: راه‌اندازی مجدد تضمین‌شده برنامه در تمام سناریوها
+    if ($restartCmd.Count -gt 0 -and (-not [string]::IsNullOrEmpty($appRoot)) -and [System.IO.Directory]::Exists($appRoot)) {
         try {
-            $fallbackResult = Join-Path $appRoot "update_result.json"
-            Write-ResultJson -ResultFile $fallbackResult -Status "rolled_back" -FromVersion ([string]$job.from_version) -ToVersion ([string]$job.to_version) -ErrorMessage $_.Exception.Message
-        } catch {}
+            $exePath = [string]$restartCmd[0]
+            Write-UpdaterLog "Relaunching CCR: $exePath (cwd=$appRoot)"
+            if ($restartCmd.Count -gt 1) {
+                $quotedArgs = @()
+                for ($i = 1; $i -lt $restartCmd.Count; $i++) {
+                    $quotedArgs += (Format-CommandArg ([string]$restartCmd[$i]))
+                }
+                $argString = ($quotedArgs -join " ")
+                Start-Process -FilePath $exePath -ArgumentList $argString -WorkingDirectory $appRoot
+            } else {
+                Start-Process -FilePath $exePath -WorkingDirectory $appRoot
+            }
+            Write-UpdaterLog "CCR relaunch dispatched successfully."
+        } catch {
+            Write-UpdaterLog ("CRITICAL: Failed to relaunch CCR: " + $_.Exception.Message)
+        }
+    } else {
+        Write-UpdaterLog "Warning: restart_cmd or app_root missing; cannot relaunch CCR."
     }
-} finally {
-    # خودحذف‌سازی فایل اسکریپت موقت
+
+    # گام ۸: خودحذف‌سازی فایل اسکریپت موقت
     try {
         $selfPath = $MyInvocation.MyCommand.Path
-        if ($selfPath -and (Test-Path -LiteralPath $selfPath)) {
+        if ($selfPath -and [System.IO.File]::Exists($selfPath)) {
             Remove-Item -LiteralPath $selfPath -Force -ErrorAction SilentlyContinue
         }
     } catch {}
@@ -924,8 +1474,8 @@ try {
 
 def _build_posix_shell_script() -> str:
     """
-    تولید اسکریپت مستقل POSIX (`apply_ccr_update.sh`) ویژه لینوکس و macOS با پشتیبانی از
-    مسیرهای یونیکد/فارسی، Rollback خودکار و راه‌اندازی مجدد برنامه.
+    تولید اسکریپت مستقل POSIX (`apply_ccr_update_<id>.sh`) ویژه لینوکس و macOS با
+    اسنپ‌شات انتخابی Rollback، رفع ReadOnly با تلاش مجدد، ثبت لاگ و تضمین راه‌اندازی مجدد در `finally`.
     """
     return r'''#!/usr/bin/env bash
 set -u
@@ -944,26 +1494,19 @@ import fnmatch
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
-job_path = Path(sys.argv[1])
-job = json.loads(job_path.read_text(encoding="utf-8"))
+def log(msg: str) -> None:
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{ts}] {msg}", flush=True)
 
-target_pid = int(job.get("pid", 0) or 0)
-app_root = Path(job["app_root"]).resolve()
-staging_dir = Path(job["staging_dir"]).resolve()
-rollback_dir = Path(job["rollback_dir"]).resolve()
-result_file = Path(job["result_file"]).resolve()
-from_version = str(job.get("from_version", ""))
-to_version = str(job.get("to_version", ""))
-protected_patterns = list(job.get("protected_paths", []))
-restart_cmd = list(job.get("restart_cmd", []))
-
-def is_protected(rel_posix: str) -> bool:
+def is_protected(rel_posix: str, protected_patterns) -> bool:
     norm = rel_posix.replace("\\", "/").strip("/")
     if not norm:
         return False
@@ -979,92 +1522,164 @@ def is_protected(rel_posix: str) -> bool:
                 return True
     return False
 
-def copy_unprotected_tree(src_root: Path, dst_root: Path, skip_pycache: bool = False) -> None:
-    if not src_root.is_dir():
-        return
-    for current_dir, dirnames, filenames in os.walk(src_root):
-        curr = Path(current_dir)
-        kept_dirs = []
-        for d in dirnames:
-            if skip_pycache and d == "__pycache__":
-                continue
-            rel = (curr / d).relative_to(src_root).as_posix()
-            if is_protected(rel):
-                continue
-            (dst_root / rel).mkdir(parents=True, exist_ok=True)
-            kept_dirs.append(d)
-        dirnames[:] = kept_dirs
+def safe_copy_file(src: Path, dst: Path, retries: int = 3, delay_sec: float = 0.25) -> None:
+    os.makedirs(dst.parent, exist_ok=True)
+    last_err = None
+    for attempt in range(1, retries + 1):
+        try:
+            if dst.exists():
+                try:
+                    os.chmod(dst, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+            shutil.copy2(src, dst)
+            return
+        except (PermissionError, OSError) as exc:
+            last_err = exc
+            if attempt < retries:
+                time.sleep(delay_sec)
+    if last_err is not None:
+        raise last_err
 
-        for f in filenames:
-            rel = (curr / f).relative_to(src_root).as_posix()
-            if rel in ("update_result.json", "update_manifest.json"):
-                continue
-            if is_protected(rel):
-                continue
-            target = dst_root / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(curr / f, target)
-
-def write_result(status: str, err: str = "") -> None:
+def write_result(result_file: Path, status: str, from_ver: str, to_ver: str, err: str = "") -> None:
     payload = {
         "status": status,
-        "from_version": from_version,
-        "to_version": to_version,
+        "from_version": from_ver,
+        "to_version": to_ver,
         "error": err,
         "timestamp": datetime.now().isoformat(timespec="seconds"),
     }
+    os.makedirs(result_file.parent, exist_ok=True)
     result_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-# ۱. انتظار تا بسته شدن کامل PID فعلی (حداکثر ۳۰ ثانیه با بازه ۳۰۰ میلی‌ثانیه)
-if target_pid > 0:
-    waited = 0.0
-    while waited < 30.0:
-        try:
-            os.kill(target_pid, 0)
-        except ProcessLookupError:
-            break
-        except PermissionError:
-            pass
-        time.sleep(0.3)
-        waited += 0.3
-
-time.sleep(0.5)
-
-# ۲. اسنپ‌شات کدهای فعلی برای Rollback اضطراری
-if rollback_dir.exists():
-    shutil.rmtree(rollback_dir, ignore_errors=True)
-rollback_dir.mkdir(parents=True, exist_ok=True)
+job_path = Path(sys.argv[1]).resolve()
+app_root = None
+staging_dir = None
+rollback_dir = None
+result_file = None
+from_version = ""
+to_version = ""
+protected_patterns = []
+restart_cmd = []
+backed_up_files = []
+created_files = []
 
 try:
-    copy_unprotected_tree(app_root, rollback_dir, skip_pycache=True)
-    # ۳. جایگزینی فایل‌های جدید با حفظ مسیرهای محافظت‌شده
-    copy_unprotected_tree(staging_dir, app_root, skip_pycache=False)
-    write_result("success", "")
+    job = json.loads(job_path.read_text(encoding="utf-8-sig"))
+    target_pid = int(job.get("pid", 0) or 0)
+    app_root = Path(job["app_root"]).resolve()
+    staging_dir = Path(job["staging_dir"]).resolve()
+    rollback_dir = Path(job["rollback_dir"]).resolve()
+    result_file = Path(job["result_file"]).resolve()
+    from_version = str(job.get("from_version", ""))
+    to_version = str(job.get("to_version", ""))
+    protected_patterns = list(job.get("protected_paths", []))
+    restart_cmd = list(job.get("restart_cmd", []))
+
+    log(f"CCR POSIX Updater started | {from_version} -> {to_version}")
+
+    # ۱. انتظار تا بسته شدن کامل PID فعلی
+    if target_pid > 0:
+        waited = 0.0
+        while waited < 30.0:
+            try:
+                os.kill(target_pid, 0)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                pass
+            time.sleep(0.3)
+            waited += 0.3
+    time.sleep(0.4)
+
+    # ۲. جمع‌آوری فایل‌های staging_dir و ساخت اسنپ‌شات انتخابی
+    staging_files = []
+    for current_dir, dirnames, filenames in os.walk(staging_dir):
+        curr = Path(current_dir)
+        dirnames[:] = [
+            d for d in dirnames
+            if not is_protected((curr / d).relative_to(staging_dir).as_posix(), protected_patterns)
+        ]
+        for f in filenames:
+            rel = (curr / f).relative_to(staging_dir).as_posix()
+            if rel in ("update_result.json", "update_manifest.json"):
+                continue
+            if not is_protected(rel, protected_patterns):
+                staging_files.append(rel)
+
+    if rollback_dir.exists():
+        shutil.rmtree(rollback_dir, ignore_errors=True)
+    os.makedirs(rollback_dir, exist_ok=True)
+
+    for rel in staging_files:
+        dst_file = app_root / Path(*rel.split("/"))
+        if dst_file.is_file():
+            safe_copy_file(dst_file, rollback_dir / Path(*rel.split("/")))
+            backed_up_files.append(rel)
+        else:
+            created_files.append(rel)
+
+    # ۳. جایگزینی فایل‌های جدید
+    for rel in staging_files:
+        safe_copy_file(staging_dir / Path(*rel.split("/")), app_root / Path(*rel.split("/")))
+
+    write_result(result_file, "success", from_version, to_version, "")
+    log(f"Update succeeded ({len(staging_files)} files).")
+
 except Exception as apply_exc:
-    rb_note = ""
-    try:
-        copy_unprotected_tree(rollback_dir, app_root, skip_pycache=False)
-    except Exception as rb_exc:
-        rb_note = f" | خطا در بازگردانی: {rb_exc}"
-    write_result("rolled_back", f"{apply_exc}{rb_note}")
+    log("Update failed:\n" + traceback.format_exc())
+    rb_errors = []
+    if app_root is not None:
+        for rel in backed_up_files:
+            if is_protected(rel, protected_patterns):
+                continue
+            rb_file = rollback_dir / Path(*rel.split("/"))
+            if rb_file.is_file():
+                try:
+                    safe_copy_file(rb_file, app_root / Path(*rel.split("/")))
+                except Exception as exc:
+                    rb_errors.append(f"{rel}: {exc}")
+        for rel in created_files:
+            if is_protected(rel, protected_patterns):
+                continue
+            dst_file = app_root / Path(*rel.split("/"))
+            if dst_file.is_file():
+                try:
+                    dst_file.unlink()
+                except Exception as exc:
+                    rb_errors.append(f"del {rel}: {exc}")
+        err_str = str(apply_exc)
+        if rb_errors:
+            err_str += " | خطا در بازگردانی: " + "; ".join(rb_errors[:5])
+        try:
+            target_res = result_file if result_file is not None else (app_root / "update_result.json")
+            write_result(target_res, "rolled_back", from_version, to_version, err_str)
+        except Exception:
+            pass
 finally:
-    shutil.rmtree(staging_dir, ignore_errors=True)
-    shutil.rmtree(rollback_dir, ignore_errors=True)
+    for d in (staging_dir, rollback_dir):
+        if d is not None and d.exists():
+            shutil.rmtree(d, ignore_errors=True)
     try:
-        job_path.unlink()
+        if job_path.exists():
+            job_path.unlink()
     except OSError:
         pass
 
-if restart_cmd:
-    subprocess.Popen(
-        restart_cmd,
-        cwd=str(app_root),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-        close_fds=True,
-    )
+    if restart_cmd and app_root is not None and app_root.is_dir():
+        try:
+            log(f"Relaunching CCR: {restart_cmd}")
+            subprocess.Popen(
+                restart_cmd,
+                cwd=str(app_root),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except Exception as launch_exc:
+            log(f"Failed to relaunch CCR: {launch_exc}")
 PYEOF
 fi
 
@@ -1079,10 +1694,14 @@ def launch_detached_updater(
     prev_version: str,
 ) -> None:
     """
-    تولید فایل پیکربندی UTF-8 (`update_job.json`) و اجرای اسکریپت کمکی جداشده در `%TEMP%`:
-    - در ویندوز: تولید `apply_ccr_update.ps1` با انکودینگ UTF-8 with BOM و اجرا با PowerShell مخفی
-      با پرچم‌های `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`.
-    - در لینوکس/مک: تولید `apply_ccr_update.sh` (دارای مجوز اجرا) و پرتاب در نشست مستقل (`start_new_session=True`).
+    تولید فایل پیکربندی UTF-8 (`ccr_update_job_<id>.json`)، آماده‌سازی فایل لاگ تشخیصی
+    `%TEMP%\\ccr_updater_last.log` و اجرای اسکریپت کمکی جداشده:
+    - در ویندوز (اجرای سورس پایتون): تولید `apply_ccr_update_<id>.py` و اجرا با `pythonw.exe`
+      و پرچم‌های `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` (بدون پرچم متعارض `DETACHED_PROCESS`).
+    - در ویندوز (فایل اجرایی `.exe` / `PyInstaller`): تولید `apply_ccr_update_<id>.ps1` (UTF-8 BOM)
+      و اجرا با `powershell.exe -NoProfile -ExecutionPolicy Bypass -InputFormat None -WindowStyle Hidden`
+      و پرچم‌های `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`.
+    - در لینوکس/مک: تولید `apply_ccr_update_<id>.sh` و اجرا در نشست مستقل (`start_new_session=True`).
     """
     root_path = Path(app_root).resolve()
     staging_path = Path(staging_dir).resolve()
@@ -1094,7 +1713,10 @@ def launch_detached_updater(
 
     job_file = temp_root / f"ccr_update_job_{run_id}.json"
     rollback_dir = temp_root / f"ccr_rollback_{run_id}"
+    log_file = temp_root / UPDATER_LOG_FILENAME
     result_file = root_path / UPDATE_RESULT_FILENAME
+
+    restart_cmd = resolve_restart_command(root_path)
 
     job_payload: Dict[str, Any] = {
         "pid": os.getpid(),
@@ -1102,71 +1724,112 @@ def launch_detached_updater(
         "staging_dir": str(staging_path),
         "rollback_dir": str(rollback_dir),
         "result_file": str(result_file),
+        "log_file": str(log_file),
         "from_version": str(prev_version or get_current_app_version()),
         "to_version": str(target_version or ""),
         "protected_paths": list(get_protected_update_paths()),
-        "restart_cmd": resolve_restart_command(root_path),
+        "restart_cmd": restart_cmd,
     }
 
-    # ذخیره update_job.json با UTF-8 جهت پشتیبانی کامل از مسیرهای فارسی و فاصله‌دار
+    # ذخیره فایل پیکربندی با UTF-8 جهت پشتیبانی کامل از مسیرهای فارسی و فاصله‌دار
     job_file.write_text(
         json.dumps(job_payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 
-    is_windows = platform.system().lower().startswith("win") or sys.platform == "win32"
+    is_windows = _is_windows_platform()
+    is_frozen = bool(getattr(sys, "frozen", False))
 
-    if is_windows:
-        script_path = temp_root / f"apply_ccr_update_{run_id}.ps1"
-        # انکودینگ UTF-8 with BOM برای تفسیر قطعی رشته‌های فارسی در PowerShell ویندوز
-        script_path.write_text(_build_windows_powershell_script(), encoding="utf-8-sig")
-
-        powershell_exe = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
-        cmd = [
-            powershell_exe,
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            str(script_path),
-            "-JobPath",
-            str(job_file),
-        ]
-
-        creation_flags = (
-            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    # باز کردن فایل لاگ تشخیصی در حالت بازنویسی و هدایت stdout/stderr آپدیتر به آن
+    log_fp = open(log_file, "w", encoding="utf-8", errors="replace")
+    try:
+        start_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        log_fp.write(
+            f"[{start_ts}] Launching detached updater | "
+            f"platform={platform.system()} | frozen={is_frozen} | "
+            f"{job_payload['from_version']} -> {job_payload['to_version']}\n"
         )
+        log_fp.flush()
 
-        subprocess.Popen(
-            cmd,
-            cwd=str(temp_root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=creation_flags,
-            close_fds=True,
-        )
-    else:
-        script_path = temp_root / f"apply_ccr_update_{run_id}.sh"
-        script_path.write_text(_build_posix_shell_script(), encoding="utf-8", newline="\n")
-        current_mode = script_path.stat().st_mode
-        script_path.chmod(current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if is_windows:
+            # پرچم‌های سازگار ویندوز (حذف قطعی DETACHED_PROCESS جهت رفع تعارض Win32)
+            creation_flags = (
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            )
 
-        subprocess.Popen(
-            ["/bin/bash", str(script_path), str(job_file)],
-            cwd=str(temp_root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
+            if not is_frozen:
+                # حالت اول: اجرای سورس پایتون -> اسکریپت کمکی مستقل پایتون با pythonw.exe
+                script_path = temp_root / f"apply_ccr_update_{run_id}.py"
+                script_path.write_text(_build_windows_python_helper_script(), encoding="utf-8")
 
-    logger.info("Detached updater launched (%s) for target version %s.", script_path.name, target_version)
+                helper_python = _resolve_windows_python_executable(prefer_windowless=True)
+                cmd = [helper_python, str(script_path), str(job_file)]
+            else:
+                # حالت دوم: نسخه بسته‌بندی‌شده PyInstaller (.exe) -> اسکریپت اصلاح‌شده PowerShell
+                script_path = temp_root / f"apply_ccr_update_{run_id}.ps1"
+                script_path.write_text(_build_windows_powershell_script(), encoding="utf-8-sig")
+
+                powershell_exe = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
+                cmd = [
+                    powershell_exe,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-InputFormat",
+                    "None",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    str(script_path),
+                    "-JobPath",
+                    str(job_file),
+                ]
+
+            log_fp.write(f"[{start_ts}] Helper command: {cmd}\n")
+            log_fp.flush()
+
+            subprocess.Popen(
+                cmd,
+                cwd=str(temp_root),
+                stdin=subprocess.DEVNULL,
+                stdout=log_fp,
+                stderr=subprocess.STDOUT,
+                creationflags=creation_flags,
+                close_fds=True,
+            )
+        else:
+            script_path = temp_root / f"apply_ccr_update_{run_id}.sh"
+            script_path.write_text(_build_posix_shell_script(), encoding="utf-8", newline="\n")
+            current_mode = script_path.stat().st_mode
+            script_path.chmod(current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+            cmd = ["/bin/bash", str(script_path), str(job_file)]
+            log_fp.write(f"[{start_ts}] Helper command: {cmd}\n")
+            log_fp.flush()
+
+            subprocess.Popen(
+                cmd,
+                cwd=str(temp_root),
+                stdin=subprocess.DEVNULL,
+                stdout=log_fp,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
+    finally:
+        # بستن فوری هندل فایل لاگ در فرآیند والد پس از پرتاب فرآیند فرزند
+        try:
+            log_fp.close()
+        except Exception:
+            pass
+
+    logger.info(
+        "Detached updater launched (%s) for target version %s. Log: %s",
+        script_path.name,
+        target_version,
+        log_file,
+    )
 
 
 # ===================================================================
@@ -1203,6 +1866,7 @@ __all__ = [
     "UPDATE_PACKAGE_TYPE",
     "UPDATE_MANIFEST_FILENAME",
     "UPDATE_RESULT_FILENAME",
+    "UPDATER_LOG_FILENAME",
     "MAX_UPDATE_UNCOMPRESSED_BYTES",
     "MAX_UPDATE_FILE_COUNT",
     "DEFAULT_PROTECTED_UPDATE_PATHS",
