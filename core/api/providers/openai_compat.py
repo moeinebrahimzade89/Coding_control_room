@@ -81,7 +81,7 @@ def init_clients() -> None:
                         api_key=final_main_key,
                         base_url=creds["main_base_url"],
                         timeout=35.0,   # زمان کافی برای ارسال Payloadهای حاوی فایل یا تصویر Base64
-                        max_retries=1,  # جلوگیری از قفل شدن طولانی ترد در صورت اختلال شبکه
+                        max_retries=0,  # مدیریت یکپارچه Retry/Backoff همراه با cancel_check در core/api/client.py
                     )
 
                 if cheap_key:

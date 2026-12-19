@@ -66,6 +66,7 @@ from ui.assessment import (
     get_adjacent_tier,
     normalize_tier_key,
 )
+from ui.widgets import populate_icon_combo
 from utils.font_manager import ensure_local_assets
 
 
@@ -187,10 +188,9 @@ class AssessmentPanel(QWidget):
         header_layout.addWidget(model_lbl)
 
         self.eval_model_combo = QComboBox()
-        self.eval_model_combo.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        self.eval_model_combo.setMinimumWidth(135)
-        for m_name in config.AVAILABLE_MODELS.keys():
-            self.eval_model_combo.addItem(m_name)
+        self.eval_model_combo.setObjectName("evalModelCombo")
+        self.eval_model_combo.setMinimumWidth(160)
+        populate_icon_combo(self.eval_model_combo, config.AVAILABLE_MODELS.keys())
         header_layout.addWidget(self.eval_model_combo)
 
         self.btn_view_saved_profile = QPushButton("📊 مشاهده آخرین کارنامه")
@@ -424,10 +424,11 @@ class AssessmentPanel(QWidget):
         self.back_to_chat_requested.emit()
 
     def reload_theme(self) -> None:
-        """آبشار به‌روزرسانی تم به پوسته، کارت‌ها، ویزارد و داشبورد وب کارنامه."""
+        """آبشار به‌روزرسانی تم به پوسته، کارت‌ها، ویزارد، صفحه انتظار و داشبورد وب کارنامه."""
         self.setStyleSheet(build_panel_stylesheet())
         self.setup_view.apply_theme()
         self.quiz_view.apply_theme()
+        self.loading_view.apply_theme()
         if self.stack.currentIndex() == self.VIEW_RESULTS and self.engine.current_profile:
             self.results_view.render_dashboard(self.engine.current_profile)
 

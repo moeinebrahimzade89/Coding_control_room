@@ -203,6 +203,8 @@ class ChatWidget(QWidget):
 
         self.current_chat: Optional[Dict[str, Any]] = None
         self.pdf_export_dir: Optional[str] = None
+        self.pdf_exporter: Optional[PdfExporter] = None
+        self._active_pdf_exporters: List[PdfExporter] = []
         self.plugin_manager: Optional[Any] = None
 
         self._pending_render: bool = False
@@ -264,6 +266,7 @@ class ChatWidget(QWidget):
         self._update_input_margins()
 
         layout.addWidget(self.input_wrapper)
+        self._sync_input_expanded_height()
 
     def _connect_subcomponents(self) -> None:
         # اتصال سیگنال‌های کنترلر نمای وب
@@ -285,6 +288,7 @@ class ChatWidget(QWidget):
         self.input_bar.memory_toggle_clicked.connect(self._on_memory_toggle_btn_clicked)
         self.input_bar.focus_changed.connect(self._on_input_focus_changed)
         self.input_bar.height_changed.connect(self._update_input_margins)
+        self.input_bar.expanded_changed.connect(lambda _: self._update_input_margins())
 
         self.attachments_bar.attachments_changed.connect(lambda _: self._adjust_input_height())
         self.attachments_bar.files_added.connect(self.input_bar.focus_input)
@@ -302,19 +306,32 @@ class ChatWidget(QWidget):
         if hasattr(self, "input_bar"):
             self.input_bar.adjust_height()
 
+    def _sync_input_expanded_height(self) -> None:
+        """محاسبه سقف ارتفاع پویای کادر ورودی در حالت بزرگ‌نمایی متناسب با ارتفاع پنجره."""
+        if not hasattr(self, "input_bar") or self.input_bar is None:
+            return
+        max_h = max(260, min(560, int(self.height() * 0.58)))
+        self.input_bar.set_max_expanded_height(max_h)
+
     def _update_input_margins(self) -> None:
         if not hasattr(self, "input_wrapper_layout"):
             return
 
         base_bottom = 10 + int(15 * self._focus_progress)
-        if self.window() and self.window().isMaximized():
+        win = self.window()
+        if win is not None and win.isMaximized():
             base_side = int(self.width() * 0.075)
         else:
             base_side = 0
 
         input_h = self.input_bar.height() if hasattr(self, "input_bar") else 135
+        is_expanded = (
+            self.input_bar.is_expanded()
+            if hasattr(self, "input_bar") and hasattr(self.input_bar, "is_expanded")
+            else False
+        )
         center_bottom_offset = max(0, (self.height() - input_h) // 2)
-        center_side_offset = int(self.width() * 0.15)
+        center_side_offset = int(self.width() * (0.05 if is_expanded else 0.15))
 
         final_bottom = base_bottom + int(center_bottom_offset * self._chat_state_progress)
         final_side = base_side + int(center_side_offset * self._chat_state_progress)
@@ -322,6 +339,7 @@ class ChatWidget(QWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self._sync_input_expanded_height()
         self._update_input_margins()
 
     def changeEvent(self, event: QEvent) -> None:
@@ -373,6 +391,7 @@ class ChatWidget(QWidget):
                 "regen_mode": "normal",
                 "backup_messages": None,
                 "worker": None,
+                "request_token": None,
                 "thread": None,
             }
         return self._chat_states[chat_id]
@@ -426,6 +445,118 @@ class ChatWidget(QWidget):
                 continue
         return False
 
+    def _clear_multimodal_cache_for_chat(self, chat_id: str, min_msg_idx: int = 0) -> None:
+        """پاک‌سازی تصاویر Base64 نگهداری‌شده در کش چندوجهی برای یک گفتگو از اندیس مشخص به بعد."""
+        if not chat_id:
+            return
+        stale_keys = [
+            key
+            for key in list(self._session_multimodal_cache.keys())
+            if isinstance(key, tuple)
+            and len(key) == 2
+            and key[0] == chat_id
+            and key[1] >= min_msg_idx
+        ]
+        for key in stale_keys:
+            self._session_multimodal_cache.pop(key, None)
+
+    def _cancel_doc_workers_for_chat(self, chat_id: str, min_msg_idx: int = 0) -> None:
+        """لغو ایمن ورکرهای مستندات (`DocDecisionWorker`/`DocSearchWorker`) و پاک‌سازی اسکلت لودینگ مرتبط."""
+        if not chat_id:
+            return
+        for job in list(self._bg_jobs):
+            try:
+                if (
+                    isinstance(job, (DocDecisionWorker, DocSearchWorker))
+                    and getattr(job, "chat_id", "") == chat_id
+                    and int(getattr(job, "msg_idx", -1)) >= min_msg_idx
+                ):
+                    if hasattr(job, "cancel"):
+                        job.cancel()
+            except (RuntimeError, ValueError, TypeError):
+                continue
+
+        is_active = bool(self.current_chat and str(self.current_chat.get("id", "")) == chat_id)
+        for key in list(self._skeleton_loaders.keys()):
+            if isinstance(key, tuple) and len(key) == 2 and key[0] == chat_id and key[1] >= min_msg_idx:
+                self._skeleton_loaders.pop(key, None)
+                if is_active:
+                    self.view_controller.remove_skeleton(key[1])
+
+    def _cancel_aux_workers_for_chat(self, chat_id: str) -> None:
+        """لغو تمام ورکرهای فرعی (عنوان، رنگ و مستندات) متعلق به یک گفتگو و پاک‌سازی اسکلت‌های آن."""
+        if not chat_id:
+            return
+        for job in list(self._bg_jobs):
+            try:
+                if (
+                    isinstance(job, (TitleWorker, ColorWorker, DocDecisionWorker, DocSearchWorker))
+                    and getattr(job, "chat_id", "") == chat_id
+                ):
+                    if hasattr(job, "cancel"):
+                        job.cancel()
+            except RuntimeError:
+                continue
+
+        is_active = bool(self.current_chat and str(self.current_chat.get("id", "")) == chat_id)
+        for key in list(self._skeleton_loaders.keys()):
+            if isinstance(key, tuple) and len(key) == 2 and key[0] == chat_id:
+                self._skeleton_loaders.pop(key, None)
+                if is_active:
+                    self.view_controller.remove_skeleton(key[1])
+
+    def _reset_empty_active_chat(self, chat_id: str, restored_text: str = "") -> None:
+        """بازگرداندن ایمن پنل به حالت گفتگوی جدید هنگام خالی ماندن چت فعال پس از لغو یا خطای پیام اول."""
+        self._cancel_aux_workers_for_chat(chat_id)
+        self._clear_multimodal_cache_for_chat(chat_id, 0)
+        self._chat_states.pop(chat_id, None)
+        try:
+            storage.delete_chat(chat_id)
+        except Exception:
+            traceback.print_exc()
+
+        self.current_chat = None
+        self.header_bar.set_new_chat_mode()
+        self.set_chat_memory_enabled(self.is_global_memory_available())
+        self.set_generating_state(False)
+        self.input_bar.stop_spinner()
+        self.view_controller.clear_transcript()
+        if restored_text:
+            self.input_bar.set_text(restored_text)
+        self._adjust_input_height()
+
+        self.state_anim.stop()
+        self.state_anim.setEndValue(1.0)
+        self.state_anim.start()
+        self.chat_discarded.emit(chat_id)
+
+    def cleanup_deleted_chat(self, chat_id: str) -> None:
+        """
+        لغو ایمن تمام ورکرهای فعال/فرعی و پاک‌سازی وضعیت و کش تصاویر هنگام حذف یک گفتگو از سایدبار
+        (اعم از گفتگوی فعال یا گفتگوی در حال پردازش در پس‌زمینه).
+        """
+        clean_id = str(chat_id or "").strip()
+        if not clean_id:
+            return
+
+        state = self._chat_states.pop(clean_id, None)
+        if isinstance(state, dict):
+            state["is_processing"] = False
+            state["request_token"] = None
+            worker = state.get("worker")
+            state["worker"] = None
+            if worker is not None:
+                if hasattr(worker, "cancel"):
+                    worker.cancel()
+                try:
+                    if worker.isRunning() and worker not in self._orphaned_threads:
+                        self._orphaned_threads.append(worker)
+                except RuntimeError:
+                    pass
+
+        self._cancel_aux_workers_for_chat(clean_id)
+        self._clear_multimodal_cache_for_chat(clean_id, 0)
+
     def _cleanup_abandoned_chat(self, old_chat_id: str) -> None:
         if not old_chat_id:
             return
@@ -433,9 +564,16 @@ class ChatWidget(QWidget):
             if self._has_active_worker_for_chat(old_chat_id):
                 return
             chat_record = storage.get_chat_by_id(old_chat_id)
-            if chat_record is not None and not chat_record.get("messages"):
+            if chat_record is None:
+                self._chat_states.pop(old_chat_id, None)
+                self._clear_multimodal_cache_for_chat(old_chat_id, 0)
+                self._cancel_aux_workers_for_chat(old_chat_id)
+                return
+            if not chat_record.get("messages"):
                 storage.delete_chat(old_chat_id)
                 self._chat_states.pop(old_chat_id, None)
+                self._clear_multimodal_cache_for_chat(old_chat_id, 0)
+                self._cancel_aux_workers_for_chat(old_chat_id)
                 self.chat_discarded.emit(old_chat_id)
         except Exception:
             traceback.print_exc()
@@ -461,8 +599,8 @@ class ChatWidget(QWidget):
         elif enabled is not None:
             target_checked = bool(enabled)
         else:
-            saved_pref = storage.get_setting("use_skill_profile_in_chat", "").strip()
-            target_checked = False if saved_pref == "0" else True
+            saved_pref = storage.get_setting("use_skill_profile_in_chat", "").strip().lower()
+            target_checked = False if saved_pref in ("0", "false", "no", "off") else True
 
         self.input_bar.set_skill_profile_state(self._has_skill_profile, target_checked)
 
@@ -553,6 +691,8 @@ class ChatWidget(QWidget):
 
     def _maybe_request_memory_sync(self, chat_id: str, min_unsynced: int = 1) -> None:
         if not chat_id or not self.is_global_memory_available():
+            return
+        if hasattr(storage, "get_chat_memory_enabled") and not storage.get_chat_memory_enabled(chat_id):
             return
         try:
             state = self._chat_states.get(chat_id)
@@ -685,12 +825,8 @@ class ChatWidget(QWidget):
             return
 
         remaining_count = len(updated_chat.get("messages", []) or [])
-        stale_keys = [
-            key for key in list(self._session_multimodal_cache.keys())
-            if isinstance(key, tuple) and len(key) == 2 and key[0] == chat_id and key[1] >= remaining_count
-        ]
-        for key in stale_keys:
-            self._session_multimodal_cache.pop(key, None)
+        self._clear_multimodal_cache_for_chat(chat_id, remaining_count)
+        self._cancel_doc_workers_for_chat(chat_id, remaining_count)
 
         self.current_chat = updated_chat
         state["backup_messages"] = None
@@ -711,7 +847,7 @@ class ChatWidget(QWidget):
     # ---------------------------------------------------------------
 
     def _on_custom_context_action(self, action: str, role: str, idx: int) -> None:
-        if not self.submit_btn.isEnabled():
+        if action != "copy" and self.is_chat_processing():
             return
         if role == "ai":
             if action.startswith("regen:"):
@@ -728,7 +864,7 @@ class ChatWidget(QWidget):
                 self._resend_user_message(idx)
 
     def on_transcript_action(self, action: str, idx: int) -> None:
-        if not self.submit_btn.isEnabled() and action not in ("prev_var", "next_var"):
+        if action != "copy" and self.is_chat_processing():
             return
         if action == "copy":
             self._copy_action(idx)
@@ -750,7 +886,9 @@ class ChatWidget(QWidget):
             if action in ("copy_text", "copy_path", "copy_tree", "copy_code"):
                 text_to_copy = str(payload.get("text") or payload.get("path") or payload.get("value") or "")
                 if text_to_copy:
-                    QApplication.clipboard().setText(text_to_copy)
+                    clipboard = QApplication.clipboard()
+                    if clipboard is not None:
+                        clipboard.setText(text_to_copy)
                     if action == "copy_code":
                         self.code_copied.emit()
                     else:
@@ -816,14 +954,14 @@ class ChatWidget(QWidget):
                     )
                     summary_lines.append(f"- **{field_name}**: {val_str}")
                 formatted_prompt = "\n".join(summary_lines)
-                QTimer.singleShot(0, lambda p=formatted_prompt: self._send_automated_user_prompt(p))
+                QTimer.singleShot(0, self, lambda p=formatted_prompt: self._send_automated_user_prompt(p))
 
             elif action == "chip_click":
                 if self._get_state(chat_id)["is_processing"]:
                     return
                 prompt_text = str(payload.get("prompt") or payload.get("label") or "").strip()
                 if prompt_text:
-                    QTimer.singleShot(0, lambda p=prompt_text: self._send_automated_user_prompt(p))
+                    QTimer.singleShot(0, self, lambda p=prompt_text: self._send_automated_user_prompt(p))
         except Exception:
             traceback.print_exc()
 
@@ -903,11 +1041,13 @@ class ChatWidget(QWidget):
         raw_text, _ = parse_all_interactive_blocks(msg_obj.get("content", ""))
         if msg_obj.get("role") == "user":
             raw_text = strip_attached_file_tags_for_display(raw_text)
-        QApplication.clipboard().setText(raw_text)
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(raw_text)
         self.input_bar.trigger_spinner_success("✅ کپی شد")
 
     def _branch_chat(self, idx: int) -> None:
-        if not self.current_chat:
+        if not self.current_chat or self.is_chat_processing():
             return
         messages = self.current_chat["messages"]
         if idx < 0 or idx >= len(messages):
@@ -936,7 +1076,7 @@ class ChatWidget(QWidget):
         self.set_chat(new_chat)
 
     def _export_pdf_chromium(self, idx: int) -> None:
-        if not self.current_chat:
+        if not self.current_chat or self.is_chat_processing():
             return
         messages = self.current_chat.get("messages", [])
         if idx < 0 or idx >= len(messages):
@@ -962,32 +1102,68 @@ class ChatWidget(QWidget):
             .replace(" ", "_")
         ) or "Chat_Export"
         msg_number = sum(1 for m in messages[: idx + 1] if m.get("role") == "assistant")
-        file_path = os.path.join(self.pdf_export_dir, f"{safe_title}_{msg_number}.pdf")
-
+        export_dir = str(self.pdf_export_dir or "")
+        file_path = os.path.join(export_dir, f"{safe_title}_{msg_number}.pdf")
         if not self.is_chat_processing():
             accent_hex = get_theme_palette()["accent"]
             self.input_bar.start_spinner("ساخت PDF", accent_hex)
 
-        self.pdf_exporter = PdfExporter(self)
-        self.pdf_exporter.export_finished.connect(self._finish_pdf_export)
+        exporter = PdfExporter(self)
+        self._active_pdf_exporters.append(exporter)
+        self.pdf_exporter = exporter
+        exporter.export_finished.connect(
+            lambda ok, res, exp=exporter: self._finish_pdf_export(ok, res, exp)
+        )
         export_content = build_pdf_export_content(msg_data, idx)
-        self.pdf_exporter.export_message(export_content, file_path)
+        exporter.export_message(export_content, file_path)
 
-    def _finish_pdf_export(self, success: bool, filepath_or_error: str) -> None:
-        if self.current_chat and not self.is_chat_processing():
+    def _finish_pdf_export(
+        self,
+        success: bool,
+        filepath_or_error: str,
+        exporter: Optional[PdfExporter] = None,
+    ) -> None:
+        target_exp = exporter if exporter is not None else self.pdf_exporter
+        if target_exp is not None:
+            if target_exp in self._active_pdf_exporters:
+                self._active_pdf_exporters.remove(target_exp)
+            try:
+                target_exp.deleteLater()
+            except RuntimeError:
+                pass
+
+        self.pdf_exporter = self._active_pdf_exporters[-1] if self._active_pdf_exporters else None
+
+        if not self._active_pdf_exporters and not self.is_chat_processing():
             if success:
                 self.input_bar.stop_spinner(end_text="✅ ذخیره شد")
             else:
                 self.input_bar.stop_spinner(end_text="❌ خطا در PDF")
-                QTimer.singleShot(
-                    0,
-                    lambda err=filepath_or_error: QMessageBox.critical(
-                        self, "خطا", f"مشکلی در تولید فایل پیش آمد:\n{err}"
-                    ),
-                )
-        if hasattr(self, "pdf_exporter"):
-            self.pdf_exporter.deleteLater()
-            del self.pdf_exporter
+
+        if not success:
+            QTimer.singleShot(
+                0,
+                self,
+                lambda err=filepath_or_error: QMessageBox.critical(
+                    self, "خطا", f"مشکلی در تولید فایل پیش آمد:\n{err}"
+                ),
+            )
+
+    def cleanup_pdf_exporters(self) -> None:
+        """آزادسازی ایمن تمام نمونه‌های فعال `PdfExporter` هنگام بستن برنامه بدون حذف صفت `pdf_exporter`."""
+        exporters = list(self._active_pdf_exporters)
+        self._active_pdf_exporters.clear()
+        if self.pdf_exporter is not None and self.pdf_exporter not in exporters:
+            exporters.append(self.pdf_exporter)
+        self.pdf_exporter = None
+
+        for exp in exporters:
+            try:
+                if hasattr(exp, "_release_pdf_page"):
+                    exp._release_pdf_page()
+                exp.deleteLater()
+            except RuntimeError:
+                pass
 
     # ---------------------------------------------------------------
     # ارسال پیام، بازتولید پاسخ، لغو و مدیریت تردهای پس‌زمینه
@@ -1001,6 +1177,7 @@ class ChatWidget(QWidget):
             return
 
         chat_id = str(self.current_chat["id"])
+        self._cancel_doc_workers_for_chat(chat_id, idx)
         self._get_state(chat_id)["backup_messages"] = copy.deepcopy(messages)
         self.current_chat["messages"] = messages[: idx + 1]
         storage.update_chat(self.current_chat)
@@ -1024,6 +1201,7 @@ class ChatWidget(QWidget):
             selected_mode = "normal"
 
         chat_id = str(self.current_chat["id"])
+        self._cancel_doc_workers_for_chat(chat_id, idx)
         state = self._get_state(chat_id)
         state["regen_idx"] = idx
         state["regen_mode"] = selected_mode
@@ -1044,34 +1222,58 @@ class ChatWidget(QWidget):
         state = self._get_state(chat_id)
 
         state["is_processing"] = False
+        state["request_token"] = None
         self.input_bar.stop_spinner()
 
+        # گام ۱: لغو و جداسازی ورکر فعال (در صورت وجود)
         worker = state.get("worker")
+        state["worker"] = None
         if worker is not None:
             if hasattr(worker, "cancel"):
                 worker.cancel()
-            if worker.isRunning() and worker not in self._orphaned_threads:
-                self._orphaned_threads.append(worker)
-            self._orphaned_threads = [t for t in self._orphaned_threads if t.isRunning()]
+            try:
+                if worker.isRunning() and worker not in self._orphaned_threads:
+                    self._orphaned_threads.append(worker)
+            except RuntimeError:
+                pass
 
-        state["worker"] = None
-        state["thread"] = None
+        alive_orphans: List[QThread] = []
+        for t in self._orphaned_threads:
+            try:
+                if t.isRunning():
+                    alive_orphans.append(t)
+            except RuntimeError:
+                continue
+        self._orphaned_threads = alive_orphans
 
-        if state["backup_messages"] is not None:
+        # گام ۲ (مستقل از گام ۱): بازگردانی وضعیت تاریخچه گفتگو
+        if state.get("backup_messages") is not None:
             self.current_chat["messages"] = copy.deepcopy(state["backup_messages"])
             state["backup_messages"] = None
             storage.update_chat(self.current_chat)
         elif state.get("is_edit_resend"):
             state["is_edit_resend"] = False
-        elif self.current_chat["messages"] and self.current_chat["messages"][-1]["role"] == "user":
-            if state["regen_idx"] == -1:
-                popped = self.current_chat["messages"].pop()
-                failed_msg = strip_attached_file_tags_for_display(popped.get("content", ""))
-                self.input_bar.set_text(failed_msg)
-                storage.update_chat(self.current_chat)
+        elif (
+            state.get("regen_idx", -1) == -1
+            and self.current_chat.get("messages")
+            and self.current_chat["messages"][-1].get("role") == "user"
+        ):
+            popped_idx = len(self.current_chat["messages"]) - 1
+            popped = self.current_chat["messages"].pop()
+            self._clear_multimodal_cache_for_chat(chat_id, popped_idx)
+            failed_msg = strip_attached_file_tags_for_display(popped.get("content", ""))
+            if not self.current_chat["messages"]:
+                state["regen_idx"] = -1
+                state["regen_mode"] = "normal"
+                state["is_edit_resend"] = False
+                self._reset_empty_active_chat(chat_id, restored_text=failed_msg)
+                return
+            self.input_bar.set_text(failed_msg)
+            storage.update_chat(self.current_chat)
 
         state["regen_idx"] = -1
         state["regen_mode"] = "normal"
+        state["is_edit_resend"] = False
         self.set_generating_state(False)
         self._render_transcript(is_loading=False)
 
@@ -1129,8 +1331,11 @@ class ChatWidget(QWidget):
         storage.update_chat(self.current_chat)
 
         if is_new_chat:
+            self.header_bar.set_active_chat_mode(
+                self.current_chat["language"],
+                self.current_chat.get("model", "Deepseek"),
+            )
             self.chat_created.emit(self.current_chat)
-            self.set_chat(self.current_chat)
 
         self._render_transcript(is_loading=True)
         self.input_bar.clear_text()
@@ -1154,10 +1359,22 @@ class ChatWidget(QWidget):
             include_memory=self.is_chat_memory_enabled(),
         )
 
+    @staticmethod
+    def _is_worker_aborted(wk: Any) -> bool:
+        """بررسی ایمن لغو شدن ورکر بدون بروز `RuntimeError` در صورت حذف شیء C++ پس از اتمام عادی."""
+        if getattr(wk, "_is_cancelled", False):
+            return True
+        try:
+            if hasattr(wk, "_is_aborted"):
+                return bool(wk._is_aborted())
+        except RuntimeError:
+            return False
+        return False
+
     def _dispatch_api_request(
         self,
         chat_id: str,
-        custom_messages=None,
+        custom_messages: Optional[List[Dict[str, Any]]] = None,
         regen_mode: str = "normal",
         include_skill_profile: Optional[bool] = None,
         include_memory: Optional[bool] = None,
@@ -1168,32 +1385,38 @@ class ChatWidget(QWidget):
             include_memory = self.is_chat_memory_enabled()
 
         state = self._get_state(chat_id)
-        state["is_processing"] = True
-        state["include_skill_profile"] = bool(include_skill_profile)
-        state["include_memory"] = bool(include_memory)
-
-        is_active_chat = bool(self.current_chat and self.current_chat["id"] == chat_id)
-        if is_active_chat:
-            accent_hex = get_theme_palette()["accent"]
-            self.input_bar.start_spinner("توقف", accent_hex)
-            self.set_generating_state(True)
-
-        target_chat = storage.get_chat_by_id(chat_id)
+        is_active = bool(self.current_chat and str(self.current_chat.get("id", "")) == str(chat_id))
+        target_chat = (
+            self.current_chat
+            if is_active
+            else storage.get_chat_by_id(chat_id)
+        )
         if not target_chat:
             state["is_processing"] = False
-            state["is_edit_resend"] = False
-            if is_active_chat:
+            state["request_token"] = None
+            if is_active:
                 self.input_bar.stop_spinner()
                 self.set_generating_state(False)
             return
 
+        req_token = object()
+        state["is_processing"] = True
+        state["request_token"] = req_token
+        state["include_skill_profile"] = bool(include_skill_profile)
+        state["include_memory"] = bool(include_memory)
+
+        if is_active:
+            accent_hex = get_theme_palette()["accent"]
+            self.input_bar.start_spinner("توقف", accent_hex)
+            self.set_generating_state(True)
+
+        model_display = str(target_chat.get("model", "Deepseek") or "Deepseek")
+        actual_model_id = config.AVAILABLE_MODELS.get(model_display, model_display)
         api_messages = build_api_messages_payload(
-            target_chat=target_chat,
-            custom_messages=custom_messages,
-            session_multimodal_cache=self._session_multimodal_cache,
+            target_chat,
+            custom_messages,
+            self._session_multimodal_cache,
         )
-        current_model_name = target_chat.get("model", "Deepseek")
-        actual_model_id = config.AVAILABLE_MODELS.get(current_model_name, config.AVAILABLE_MODELS["Deepseek"])
 
         worker = SuggestionWorker(
             api_messages,
@@ -1205,37 +1428,78 @@ class ChatWidget(QWidget):
             plugin_manager=self.plugin_manager,
             chat_id=chat_id,
         )
-        self._bg_jobs.append(worker)
+        state["worker"] = worker
 
-        def _handle_worker_result(s: bool, r: str, cid: str = chat_id, w=worker) -> None:
-            if self._get_state(cid).get("worker") is w:
-                QTimer.singleShot(0, lambda: self.on_result_ready(s, r, cid))
+        def _handle_worker_result(
+            ok: bool,
+            res: str,
+            cid: str = chat_id,
+            w: SuggestionWorker = worker,
+            st: Dict[str, Any] = state,
+            token: object = req_token,
+        ) -> None:
+            if st.get("request_token") is not token or self._is_worker_aborted(w):
+                return
+            QTimer.singleShot(
+                0,
+                self,
+                lambda s=ok, r=res, c=cid, wk=w, cur_st=st, tok=token: (
+                    None
+                    if (cur_st.get("request_token") is not tok or self._is_worker_aborted(wk))
+                    else self.on_result_ready(s, r, c)
+                ),
+            )
 
-        def _cleanup_main_job(w=worker, cid: str = chat_id) -> None:
-            if w in self._bg_jobs:
-                self._bg_jobs.remove(w)
-            if w in self._orphaned_threads:
-                self._orphaned_threads.remove(w)
-            st = self._chat_states.get(cid)
-            if st and st.get("worker") is w:
-                st["worker"] = None
-                st["thread"] = None
-            w.deleteLater()
+        def _cleanup_worker(
+            w: SuggestionWorker = worker,
+            st: Dict[str, Any] = state,
+        ) -> None:
+            def _finalize_on_gui(wk: SuggestionWorker = w, cur_st: Dict[str, Any] = st) -> None:
+                if cur_st.get("worker") is wk:
+                    cur_st["worker"] = None
+                if wk in self._orphaned_threads:
+                    self._orphaned_threads.remove(wk)
+                try:
+                    wk.deleteLater()
+                except RuntimeError:
+                    pass
+
+            QTimer.singleShot(0, self, _finalize_on_gui)
 
         worker.result_ready.connect(_handle_worker_result)
-        worker.finished.connect(_cleanup_main_job)
-        state["worker"] = worker
-        state["thread"] = worker
+        worker.finished.connect(_cleanup_worker)
         worker.start()
 
-    def _run_worker(self, worker: QThread, on_finished) -> QThread:
+    def _run_worker(self, worker: Any, on_finished: Any) -> Any:
         self._bg_jobs.append(worker)
-        worker.result_ready.connect(lambda *args: QTimer.singleShot(0, lambda a=args: on_finished(*a)))
+
+        def _deliver(*args, w=worker) -> None:
+            if self._is_worker_aborted(w):
+                return
+            QTimer.singleShot(
+                0,
+                self,
+                lambda a=args, wk=w: (
+                    None
+                    if self._is_worker_aborted(wk)
+                    else on_finished(*a)
+                ),
+            )
+
+        result_signal = getattr(worker, "result_ready", None)
+        if result_signal is not None:
+            result_signal.connect(_deliver)
 
         def _cleanup_job(w=worker) -> None:
-            if w in self._bg_jobs:
-                self._bg_jobs.remove(w)
-            w.deleteLater()
+            def _finalize_job_on_gui(wk=w) -> None:
+                if wk in self._bg_jobs:
+                    self._bg_jobs.remove(wk)
+                try:
+                    wk.deleteLater()
+                except RuntimeError:
+                    pass
+
+            QTimer.singleShot(0, self, _finalize_job_on_gui)
 
         worker.finished.connect(_cleanup_job)
         worker.start()
@@ -1243,77 +1507,177 @@ class ChatWidget(QWidget):
 
     def _remove_skeleton_loading(self, chat_id: str, msg_idx: int) -> None:
         self._skeleton_loaders.pop((chat_id, msg_idx), None)
-        if self.current_chat and self.current_chat["id"] == chat_id:
+        if self.current_chat and str(self.current_chat.get("id", "")) == str(chat_id):
             self.view_controller.remove_skeleton(msg_idx)
-
-    # ---------------------------------------------------------------
-    # اسلات‌های دریافت نتایج ورکرهای پس‌زمینه
-    # ---------------------------------------------------------------
 
     def on_title_ready(self, title: str, chat_id: str) -> None:
         try:
-            chat = storage.get_chat_by_id(chat_id)
-            if chat:
-                chat["title"] = title
+            clean_title = str(title or "").strip()
+            clean_cid = str(chat_id or "").strip()
+            if not clean_title or not clean_cid:
+                return
+
+            chat = storage.get_chat_by_id(clean_cid)
+            if not chat:
+                return
+
+            chat["title"] = clean_title
+            try:
+                storage.update_chat(chat, touch_updated_at=False)
+            except TypeError:
                 storage.update_chat(chat)
-                if self.current_chat and self.current_chat["id"] == chat_id:
-                    self.current_chat["title"] = title
-                self.title_generated.emit(chat_id, title)
+
+            if self.current_chat and str(self.current_chat.get("id", "")) == clean_cid:
+                self.current_chat["title"] = clean_title
+
+            self.title_generated.emit(clean_cid, clean_title)
         except Exception:
             traceback.print_exc()
 
     def on_color_ready(self, color_hex: str, chat_id: str) -> None:
         try:
-            chat = storage.get_chat_by_id(chat_id)
-            if chat:
-                chat["color"] = color_hex
+            clean_color = str(color_hex or "").strip()
+            clean_cid = str(chat_id or "").strip()
+            if not clean_color or not clean_cid:
+                return
+
+            chat = storage.get_chat_by_id(clean_cid)
+            if not chat:
+                return
+
+            chat["color"] = clean_color
+            try:
+                storage.update_chat(chat, touch_updated_at=False)
+            except TypeError:
                 storage.update_chat(chat)
-                if self.current_chat and self.current_chat["id"] == chat_id:
-                    self.current_chat["color"] = color_hex
-                self.color_generated.emit(chat_id, color_hex)
+
+            if self.current_chat and str(self.current_chat.get("id", "")) == clean_cid:
+                self.current_chat["color"] = clean_color
+
+            self.color_generated.emit(clean_cid, clean_color)
         except Exception:
             traceback.print_exc()
 
-    def on_doc_decision_ready(self, chat_id: str, msg_idx: int, is_needed: bool) -> None:
+    def on_doc_decision_ready(
+        self,
+        chat_id: str,
+        msg_idx: int,
+        is_needed: bool,
+        *,
+        expected_msg_id: int = 0,
+        expected_variant_idx: int = -1,
+    ) -> None:
         try:
             if not is_needed:
                 self._remove_skeleton_loading(chat_id, msg_idx)
                 return
 
+            chat = (
+                self.current_chat
+                if (self.current_chat and self.current_chat["id"] == chat_id)
+                else storage.get_chat_by_id(chat_id)
+            )
+            messages = chat.get("messages", []) if isinstance(chat, dict) else []
+            if not (0 <= msg_idx < len(messages)):
+                self._remove_skeleton_loading(chat_id, msg_idx)
+                return
+
+            msg = messages[msg_idx]
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                self._remove_skeleton_loading(chat_id, msg_idx)
+                return
+
+            if expected_msg_id > 0 and int(msg.get("id") or 0) != expected_msg_id:
+                self._remove_skeleton_loading(chat_id, msg_idx)
+                return
+
             ai_response = ""
-            if self.current_chat and self.current_chat["id"] == chat_id:
-                if 0 <= msg_idx < len(self.current_chat["messages"]):
-                    ai_response = self.current_chat["messages"][msg_idx]["content"]
+            variants = msg.get("variants")
+            if expected_variant_idx >= 0 and isinstance(variants, list):
+                if expected_variant_idx >= len(variants):
+                    self._remove_skeleton_loading(chat_id, msg_idx)
+                    return
+                ai_response = str(variants[expected_variant_idx].get("content", "") or "")
             else:
-                chat = storage.get_chat_by_id(chat_id)
-                if chat and 0 <= msg_idx < len(chat["messages"]):
-                    ai_response = chat["messages"][msg_idx]["content"]
+                ai_response = str(msg.get("content", "") or "")
 
             if ai_response:
-                self._run_worker(DocSearchWorker(ai_response, chat_id, msg_idx, self), self.on_docs_ready)
+                doc_worker = DocSearchWorker(
+                    ai_response,
+                    chat_id,
+                    msg_idx,
+                    self,
+                    msg_id=expected_msg_id,
+                    variant_idx=expected_variant_idx,
+                )
+                self._run_worker(
+                    doc_worker,
+                    lambda cid, midx, res, mid=expected_msg_id, vidx=expected_variant_idx: self.on_docs_ready(
+                        cid, midx, res, expected_msg_id=mid, expected_variant_idx=vidx
+                    ),
+                )
             else:
                 self._remove_skeleton_loading(chat_id, msg_idx)
         except Exception:
             traceback.print_exc()
             self._remove_skeleton_loading(chat_id, msg_idx)
 
-    def on_docs_ready(self, chat_id: str, msg_idx: int, results: list) -> None:
+    def on_docs_ready(
+        self,
+        chat_id: str,
+        msg_idx: int,
+        results: list,
+        *,
+        expected_msg_id: int = 0,
+        expected_variant_idx: int = -1,
+    ) -> None:
         try:
             self._remove_skeleton_loading(chat_id, msg_idx)
             if not results:
                 return
 
             chat = storage.get_chat_by_id(chat_id)
-            if chat and 0 <= msg_idx < len(chat["messages"]):
-                chat["messages"][msg_idx]["docs"] = results
-                if "variants" in chat["messages"][msg_idx]:
-                    curr = chat["messages"][msg_idx].get("current_variant_idx", 0)
-                    if 0 <= curr < len(chat["messages"][msg_idx]["variants"]):
-                        chat["messages"][msg_idx]["variants"][curr]["docs"] = results
+            if not chat:
+                return
+            messages = chat.get("messages", [])
+            if not (0 <= msg_idx < len(messages)):
+                return
+
+            msg = messages[msg_idx]
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                return
+
+            if expected_msg_id > 0 and int(msg.get("id") or 0) != expected_msg_id:
+                return
+
+            variants = msg.get("variants")
+            if isinstance(variants, list) and variants:
+                curr_v = int(msg.get("current_variant_idx", 0))
+                if expected_variant_idx >= 0:
+                    if expected_variant_idx >= len(variants):
+                        return
+                    target_v = expected_variant_idx
+                else:
+                    target_v = curr_v
+
+                if 0 <= target_v < len(variants):
+                    variants[target_v]["docs"] = results
+                should_render_active_variant = curr_v == target_v
+                if should_render_active_variant:
+                    msg["docs"] = results
+            else:
+                msg["docs"] = results
+                should_render_active_variant = True
+
+            try:
+                storage.update_chat(chat, touch_updated_at=False)
+            except TypeError:
                 storage.update_chat(chat)
 
-                if self.current_chat and self.current_chat["id"] == chat_id and self.view_controller.is_loaded:
+            if self.current_chat and str(self.current_chat.get("id", "")) == str(chat_id):
+                if 0 <= msg_idx < len(self.current_chat.get("messages", [])):
                     self.current_chat["messages"][msg_idx] = chat["messages"][msg_idx]
+                if should_render_active_variant and self.view_controller.is_loaded:
                     self.view_controller.append_docs(msg_idx, results)
         except Exception:
             traceback.print_exc()
@@ -1325,9 +1689,14 @@ class ChatWidget(QWidget):
                 return
 
             state["is_processing"] = False
+            state["request_token"] = None
             is_active = bool(self.current_chat and self.current_chat["id"] == chat_id)
             target_chat = storage.get_chat_by_id(chat_id)
             if not target_chat:
+                state["backup_messages"] = None
+                state["is_edit_resend"] = False
+                state["regen_idx"] = -1
+                state["regen_mode"] = "normal"
                 return
 
             if success:
@@ -1335,6 +1704,8 @@ class ChatWidget(QWidget):
                 state["is_edit_resend"] = False
                 regen_idx = state["regen_idx"]
                 used_regen_mode = state.get("regen_mode", "normal")
+                state["regen_idx"] = -1
+                state["regen_mode"] = "normal"
 
                 clean_text, extracted_ui = parse_all_interactive_blocks(result)
                 new_variant = {
@@ -1361,8 +1732,6 @@ class ChatWidget(QWidget):
                     msg["docs"] = []
                     msg["ui_data"] = extracted_ui
                     msg["ui_state"] = {}
-                    state["regen_idx"] = -1
-                    state["regen_mode"] = "normal"
                     msg_idx = regen_idx
                 else:
                     target_chat["messages"].append({
@@ -1377,6 +1746,10 @@ class ChatWidget(QWidget):
 
                 storage.update_chat(target_chat)
 
+                saved_msg = target_chat["messages"][msg_idx]
+                target_msg_id = int(saved_msg.get("id") or 0)
+                target_variant_idx = int(saved_msg.get("current_variant_idx", 0))
+
                 sync_threshold = self.MEMORY_SYNC_MESSAGE_THRESHOLD if is_active else 1
                 self._maybe_request_memory_sync(chat_id, min_unsynced=sync_threshold)
 
@@ -1384,11 +1757,38 @@ class ChatWidget(QWidget):
                 if target_chat.get("color", "#808080") == "#808080":
                     self._run_worker(ColorWorker(clean_text, chat_id, self), self.on_color_ready)
 
+                self._cancel_doc_workers_for_chat(chat_id, msg_idx)
                 self._skeleton_loaders[(chat_id, msg_idx)] = True
                 if ai_msg_count <= 1:
-                    self._run_worker(DocSearchWorker(clean_text, chat_id, msg_idx, self), self.on_docs_ready)
+                    doc_worker = DocSearchWorker(
+                        clean_text,
+                        chat_id,
+                        msg_idx,
+                        self,
+                        msg_id=target_msg_id,
+                        variant_idx=target_variant_idx,
+                    )
+                    self._run_worker(
+                        doc_worker,
+                        lambda cid, midx, res, mid=target_msg_id, vidx=target_variant_idx: self.on_docs_ready(
+                            cid, midx, res, expected_msg_id=mid, expected_variant_idx=vidx
+                        ),
+                    )
                 else:
-                    self._run_worker(DocDecisionWorker(clean_text, chat_id, msg_idx, self), self.on_doc_decision_ready)
+                    dec_worker = DocDecisionWorker(
+                        clean_text,
+                        chat_id,
+                        msg_idx,
+                        self,
+                        msg_id=target_msg_id,
+                        variant_idx=target_variant_idx,
+                    )
+                    self._run_worker(
+                        dec_worker,
+                        lambda cid, midx, needed, mid=target_msg_id, vidx=target_variant_idx: self.on_doc_decision_ready(
+                            cid, midx, needed, expected_msg_id=mid, expected_variant_idx=vidx
+                        ),
+                    )
 
                 if is_active:
                     self.current_chat = target_chat
@@ -1396,12 +1796,16 @@ class ChatWidget(QWidget):
                     self._render_transcript(is_loading=False, animate_last=True)
                     self.input_bar.stop_spinner()
 
-                if hasattr(self.window(), "notification_manager"):
-                    self.window().notification_manager.notify_if_minimized(
+                win = self.window()
+                notif_mgr = getattr(win, "notification_manager", None)
+                if notif_mgr is not None:
+                    notif_mgr.notify_if_minimized(
                         "اتاق فرمان برنامه‌نویسی",
                         "پاسخ جدید هوش مصنوعی آماده است!",
                     )
             else:
+                failed_msg_to_restore = ""
+                popped_user_msg = False
                 if state["backup_messages"] is not None:
                     target_chat["messages"] = copy.deepcopy(state["backup_messages"])
                     state["backup_messages"] = None
@@ -1410,26 +1814,44 @@ class ChatWidget(QWidget):
                     state["is_edit_resend"] = False
                 elif target_chat["messages"] and target_chat["messages"][-1]["role"] == "user":
                     if state["regen_idx"] == -1:
+                        popped_idx = len(target_chat["messages"]) - 1
                         popped = target_chat["messages"].pop()
-                        failed_msg = strip_attached_file_tags_for_display(popped.get("content", ""))
-                        storage.update_chat(target_chat)
-                        if is_active:
-                            self.input_bar.set_text(failed_msg)
+                        self._clear_multimodal_cache_for_chat(chat_id, popped_idx)
+                        failed_msg_to_restore = strip_attached_file_tags_for_display(popped.get("content", ""))
+                        popped_user_msg = True
+                        if not (is_active and not target_chat["messages"]):
+                            storage.update_chat(target_chat)
+                            if is_active:
+                                self.input_bar.set_text(failed_msg_to_restore)
 
                 state["regen_idx"] = -1
                 state["regen_mode"] = "normal"
 
                 if is_active:
-                    self.current_chat = target_chat
-                    self.set_generating_state(False)
-                    self._render_transcript(is_loading=False)
-                    self.input_bar.stop_spinner()
+                    if popped_user_msg and not target_chat.get("messages"):
+                        self._reset_empty_active_chat(chat_id, restored_text=failed_msg_to_restore)
+                    else:
+                        self.current_chat = target_chat
+                        self.set_generating_state(False)
+                        self._render_transcript(is_loading=False)
+                        self.input_bar.stop_spinner()
                     QTimer.singleShot(
                         50,
+                        self,
                         lambda err=result: QMessageBox.critical(
                             self, "خطای ارتباط", "ارتباط با سرور در یکی از چت‌ها برقرار نشد.\n\n" + str(err)
                         ),
                     )
+                elif popped_user_msg and not target_chat.get("messages"):
+                    # حذف قطعی گفتگوی پس‌زمینه‌ای که در اولین پیام شکست خورده است (بدون گیر کردن به خاطر TitleWorker)
+                    self._cancel_aux_workers_for_chat(chat_id)
+                    self._clear_multimodal_cache_for_chat(chat_id, 0)
+                    self._chat_states.pop(chat_id, None)
+                    try:
+                        storage.delete_chat(chat_id)
+                    except Exception:
+                        traceback.print_exc()
+                    self.chat_discarded.emit(chat_id)
                 elif not target_chat.get("messages"):
                     self._cleanup_abandoned_chat(chat_id)
         except Exception:

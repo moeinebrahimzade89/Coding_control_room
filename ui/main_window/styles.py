@@ -3,10 +3,10 @@
 
 مسئولیت‌ها:
 ۱. متمرکزسازی ۱۰۰ درصدی رشته‌های QSS سطح پنجره اصلی (`MainWindow`، هدر سفارشی، Activity Bar،
-   میزبان کشویی سمت چپ، دکمه بازگشت سایدبار و خط جداکننده QSplitter).
+   میزبان کشویی سمت چپ، دکمه بازگشت سایدبار و خط جداکننده QSplitter) بر پایه منبع واحد `get_theme_palette`.
 ۲. ساخت شیء `QFont` معتبر و ایمن برای سراسر برنامه (`create_valid_app_font`).
 ۳. تولید توکن‌های رنگی تم فعال جهت تزریق به `PluginContext` افزونه‌های پایتونی (`get_plugin_theme_tokens`).
-۴. بارگذاری یا رسم برداری آیکون‌های دکمه مدیریت افزونه‌ها و دکمه به‌روزرسانی برنامه در Activity Bar.
+4. بارگذاری یا رسم برداری آیکون‌های دکمه مدیریت افزونه‌ها و دکمه به‌روزرسانی برنامه در Activity Bar.
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ import os
 from typing import Any, Dict
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 from data import storage
-from ui.widgets import ACCENTS, THEMES, build_stylesheet, get_theme_icon, hex_to_rgb_str
+from ui.widgets import build_stylesheet, get_theme_icon, get_theme_palette
 
 
 # ===================================================================
@@ -39,25 +39,8 @@ def create_valid_app_font(family: str, pt_size: int) -> QFont:
 
 
 def get_plugin_theme_tokens() -> Dict[str, Any]:
-    """تولید توکن‌های رنگی تم فعال جهت هماهنگی بصری ویجت‌های افزونه‌های پایتونی."""
-    actual_theme, accent_color = storage.get_effective_theme_settings()
-    th = THEMES.get(actual_theme, THEMES["dark"])
-    ac = ACCENTS.get(accent_color, ACCENTS["red"])
-    return {
-        "theme_mode": actual_theme,
-        "bg": th["bg"],
-        "panel": th["panel"],
-        "border": th["border"],
-        "text": th["text"],
-        "muted": th["muted"],
-        "hover": th["hover"],
-        "accent": ac["base"],
-        "accent_hover": ac["hover"],
-        "accent_pressed": ac["pressed"],
-        "panel_rgb": th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40"),
-        "text_rgb": th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241"),
-        "accent_rgb": ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59"),
-    }
+    """تولید توکن‌های رنگی تم فعال از منبع واحد حقیقت (`get_theme_palette`) برای افزونه‌های پایتونی."""
+    return get_theme_palette()
 
 
 # ===================================================================
@@ -139,37 +122,80 @@ def get_update_nav_icon(project_root: str, theme_mode: str) -> QIcon:
     return QIcon(pixmap)
 
 
+def get_tour_help_icon(project_root: str, theme_mode: str) -> QIcon:
+    """
+    بارگذاری آیکون راهنمای تعاملی (`help.svg`) از طریق `ui.widgets.get_theme_icon`
+    (سازگار با تم تاریک/روشن و بسته‌بندی PyInstaller / `_MEIPASS`).
+    تنها در صورت نبود فایل یا نامعتبر بودن تصویر، یک آیکون دایره‌ای `?` با `QPainter` رسم می‌کند.
+    """
+    _ = project_root
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icon = get_theme_icon("help.svg", resolved_mode)
+    if not icon.isNull():
+        return icon
+
+    stroke_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    pen = QPen(stroke_color)
+    pen.setWidthF(1.9)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    # حلقه دایره‌ای بیرونی
+    painter.drawEllipse(QRectF(3.0, 3.0, 18.0, 18.0))
+
+    # قوس و ساقه علامت سوال
+    q_path = QPainterPath(QPointF(9.3, 9.2))
+    q_path.cubicTo(QPointF(9.3, 6.9), QPointF(14.7, 6.9), QPointF(14.7, 9.4))
+    q_path.cubicTo(QPointF(14.7, 11.4), QPointF(12.0, 11.6), QPointF(12.0, 13.7))
+    painter.drawPath(q_path)
+
+    # نقطه پایین علامت سوال
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(stroke_color)
+    painter.drawEllipse(QRectF(11.0, 16.0, 2.0, 2.0))
+
+    painter.end()
+    return QIcon(pixmap)
+
+
 # ===================================================================
 # ۳. سازنده متمرکز استایل‌شیت (QSS) پنجره اصلی
 # ===================================================================
 
 def build_main_window_extra_stylesheet(actual_theme: str, accent_color: str) -> str:
     """تولید QSS اختصاصی قاب پنجره اصلی، نوار عنوان، Activity Bar، میزبان کشویی و QSplitter."""
-    th = THEMES.get(actual_theme, THEMES["dark"])
-    ac = ACCENTS.get(accent_color, ACCENTS["red"])
+    pal = get_theme_palette(actual_theme, accent_color)
 
     return f"""
         QFrame#mainContainer {{
-            background-color: {th['bg']};
-            border: 1px solid {th['border']};
+            background-color: {pal['bg']};
+            border: 1px solid {pal['border']};
             border-radius: 8px;
         }}
 
         QFrame#customTitleBar {{
-            background-color: {th['panel']};
-            border-bottom: 1px solid {th['border']};
+            background-color: {pal['panel']};
+            border-bottom: 1px solid {pal['border']};
             border-top-left-radius: 8px;
             border-top-right-radius: 8px;
         }}
 
         QPushButton#windowControlBtn {{
             background-color: transparent;
-            color: {th['muted']};
+            color: {pal['muted']};
             border: none;
             border-radius: 0px;
         }}
         QPushButton#windowControlBtn:hover {{
-            background-color: {th['hover']};
+            background-color: {pal['hover']};
         }}
 
         QPushButton#closeBtn {{
@@ -187,17 +213,17 @@ def build_main_window_extra_stylesheet(actual_theme: str, accent_color: str) -> 
 
         /* نوار عمودی سمت چپ (Activity Bar) */
         QFrame#activityBar {{
-            background-color: {th['bg']};
+            background-color: {pal['bg']};
             border: none;
-            border-right: 1px solid {th['border']};
+            border-right: 1px solid {pal['border']};
             border-bottom-left-radius: 8px;
         }}
 
         /* میزبان کشویی واحد سمت چپ بدون محدودیت min-width یا max-width ثابت جهت رشد پویا */
         QFrame#leftDrawerHost {{
-            background-color: {th['bg']};
+            background-color: {pal['bg']};
             border: none;
-            border-right: 1px solid {th['border']};
+            border-right: 1px solid {pal['border']};
             border-radius: 0px;
         }}
 
@@ -214,42 +240,45 @@ def build_main_window_extra_stylesheet(actual_theme: str, accent_color: str) -> 
         }}
 
         QPushButton#settingsToggleBtn,
+        QPushButton#tourHelpBtn,
         QPushButton#assessmentToggleBtn,
         QPushButton#pluginsManagerBtn,
         QPushButton#updateNavBtn,
         QPushButton#pluginDockBtn {{
             background-color: transparent;
-            color: {th['muted']};
+            color: {pal['muted']};
             font-size: 20px;
             border: none;
             border-radius: 0px;
         }}
         QPushButton#settingsToggleBtn:hover,
+        QPushButton#tourHelpBtn:hover,
         QPushButton#assessmentToggleBtn:hover,
         QPushButton#pluginsManagerBtn:hover,
         QPushButton#updateNavBtn:hover,
         QPushButton#pluginDockBtn:hover {{
-            background-color: {th['hover']};
+            background-color: {pal['hover']};
         }}
         QPushButton#settingsToggleBtn[active="true"],
+        QPushButton#tourHelpBtn[active="true"],
         QPushButton#assessmentToggleBtn[active="true"],
         QPushButton#pluginsManagerBtn[active="true"],
         QPushButton#updateNavBtn[active="true"],
         QPushButton#pluginDockBtn[active="true"] {{
-            background-color: {th['hover']};
-            border-left: 3px solid {ac['base']};
+            background-color: {pal['hover']};
+            border-left: 3px solid {pal['accent']};
         }}
 
         /* ========================================================
            استایل نوار رنگیِ دکمه بازگشت (در زمان بسته بودن سایدبار)
            ======================================================== */
         QPushButton#sidebarToggleBtn {{
-            background-color: {ac['base']};
+            background-color: {pal['accent']};
             border: none;
             border-radius: 0px;
         }}
         QPushButton#sidebarToggleBtn:hover {{
-            background-color: {ac['hover']};
+            background-color: {pal['accent_hover']};
         }}
 
         /* ========================================================
@@ -257,12 +286,12 @@ def build_main_window_extra_stylesheet(actual_theme: str, accent_color: str) -> 
            ======================================================== */
         QSplitter#mainSplitter::handle {{
             background-color: transparent;
-            border-right: 2px solid {th['border']};
+            border-right: 2px solid {pal['border']};
             margin: 0px;
         }}
         QSplitter#mainSplitter::handle:hover {{
-            background-color: {th['hover']};
-            border-right: 2px solid {ac['base']};
+            background-color: {pal['hover']};
+            border-right: 2px solid {pal['accent']};
         }}
     """
 
@@ -284,6 +313,7 @@ __all__ = [
     "get_plugin_theme_tokens",
     "get_plugins_manager_icon",
     "get_update_nav_icon",
+    "get_tour_help_icon",
     "build_main_window_extra_stylesheet",
     "build_main_window_full_stylesheet",
 ]

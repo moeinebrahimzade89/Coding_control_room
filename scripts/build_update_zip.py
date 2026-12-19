@@ -4,9 +4,10 @@
 مسئولیت‌ها:
 ۱. تولید خودکار و معتبر `update_manifest.json` در ریشه آرشیو `.zip` با ساختار استاندارد
    (`package_type: "ccr_app_update"`, `version`, `release_date`, `min_supported_version`, `changelog`).
-۲. بسته‌بندی تمام فایل‌های اجرایی و منابع پروژه با حذف قطعی مسیرهای حساس کاربر و فایل‌های توسعه
-   (`data/*.db*`، `data/*.sqlite*`، `data/plugins/`، `backups/`، `.git/`، `__pycache__/`، `*.pyc`،
-   `*.zip`، `venv/`، `.venv/`، `.env`، `dist/`، `build/`، `code_parts/` و فایل‌های موقت توسعه/ممیزی).
+۲. بسته‌بندی تمام فایل‌های اجرایی و منابع پروژه (از جمله پایگاه داده محتوایی `resources/questions.db`)
+   با حذف قطعی مسیرهای حساس کاربر و ابزارهای توسعه (`data/*.db*`، `data/*.sqlite*`، `data/plugins/`،
+   `tools/`، `backups/`، `.git/`، `__pycache__/`، `*.pyc`، `*.zip`، `venv/`، `.venv/`، `.env`،
+   `dist/`، `build/`، `code_parts/` و فایل‌های موقت توسعه/ممیزی).
 ۳. جلوگیری از افزودن لینک‌های نمادین (Symlink) و بررسی سقف تعداد فایل‌ها و حجم غیرفشرده.
 ۴. راستی‌آزمایی خودکار بسته ساخته‌شده با `core.updater.inspect_update_zip` برای اطمینان ۱۰۰٪
    از سازگاری کامل آن با پنل به‌روزرسانی CCR پیش از انتشار.
@@ -100,6 +101,7 @@ EXCLUDED_DIR_NAMES: Tuple[str, ...] = (
     "node_modules",
     ".eggs",
     "code_parts",
+    "tools",
 )
 
 # الگوهای نام فایل‌هایی که در هر عمقی باید حذف شوند
@@ -122,6 +124,12 @@ EXCLUDED_FILE_PATTERNS: Tuple[str, ...] = (
     "desktop.ini",
 )
 
+# مسیرهای نسبی محتوایی مجاز که باید علی‌رغم الگوهای کلی نام فایل (مانند *.db) در بسته انتشار قرار گیرند
+# (دیتابیس کاربر data/chat_history.db همچنان ۱۰۰٪ محافظت‌شده و حذف‌شده باقی می‌ماند)
+INCLUDED_EXPLICIT_RELATIVE_PATHS: Tuple[str, ...] = (
+    "resources/questions.db",
+)
+
 # مسیرهای نسبی مشخص (نسبت به ریشه پروژه) که نباید وارد بسته شوند
 EXCLUDED_RELATIVE_PATHS: Tuple[str, ...] = (
     ".env",
@@ -142,6 +150,8 @@ EXCLUDED_RELATIVE_PATHS: Tuple[str, ...] = (
     ".git/*",
     "code_parts",
     "code_parts/*",
+    "resources/questions",
+    "resources/questions/*",
     "project_structure.txt",
     "full_project_code.txt",
     "export_project_code.py",
@@ -231,7 +241,13 @@ def should_exclude_path(
             return True
 
     # ۲. بررسی الگوهای نام فایل‌های ممنوعه (مانند *.pyc، *.db و *.zip)
-    if not is_dir:
+    #    با استثنای صریح برای پایگاه داده محتوایی بانک سوالات (resources/questions.db)
+    norm_low = norm.lower()
+    explicitly_allowed_file = (
+        not is_dir
+        and norm_low in {p.replace("\\", "/").strip("/").lower() for p in INCLUDED_EXPLICIT_RELATIVE_PATHS}
+    )
+    if not is_dir and not explicitly_allowed_file:
         for pat in EXCLUDED_FILE_PATTERNS:
             if fnmatch.fnmatchcase(leaf_low, pat.lower()):
                 return True
@@ -304,6 +320,26 @@ def collect_project_files(
             total_bytes += fsize
 
     return collected, total_bytes
+
+
+def collect_update_files(
+    source_root: Optional[Path] = None,
+    output_zip_path: Optional[Path] = None,
+    extra_excludes: Sequence[str] = (),
+) -> List[Tuple[Path, str]]:
+    """واسط کوتاه و خوانا برای جمع‌آوری `(abs_path, rel_posix)` فایل‌های مجاز بسته به‌روزرسانی."""
+    root = Path(source_root).resolve() if source_root is not None else DEFAULT_PROJECT_ROOT.resolve()
+    out_zip = (
+        Path(output_zip_path).resolve()
+        if output_zip_path is not None
+        else (root / "dist" / "__update_filter_check__.zip")
+    )
+    files, _ = collect_project_files(
+        source_root=root,
+        output_zip_path=out_zip,
+        extra_excludes=extra_excludes,
+    )
+    return [(abs_path, rel_posix) for abs_path, rel_posix, _ in files]
 
 
 # ===================================================================

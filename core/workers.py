@@ -77,6 +77,7 @@ class SuggestionWorker(QThread):
     def cancel(self) -> None:
         """علامت‌گذاری ورکر به عنوان لغوشده تا نتیجه آن پس از بازگشت از شبکه نادیده گرفته شود."""
         self._is_cancelled = True
+        self.requestInterruption()
 
     def _is_aborted(self) -> bool:
         return self._is_cancelled or self.isInterruptionRequested()
@@ -163,6 +164,7 @@ class MemorySyncWorker(QThread):
         self._is_cancelled = True
         with self._queue_lock:
             self._task_queue.clear()
+        self.requestInterruption()
 
     def _is_aborted(self) -> bool:
         return self._is_cancelled or self.isInterruptionRequested()
@@ -227,6 +229,7 @@ class AssessmentWorker(QThread):
     def cancel(self) -> None:
         """علامت‌گذاری ورکر به عنوان لغوشده در صورت بستن برنامه یا انصراف کاربر."""
         self._is_cancelled = True
+        self.requestInterruption()
 
     def _is_aborted(self) -> bool:
         return self._is_cancelled or self.isInterruptionRequested()
@@ -260,13 +263,24 @@ class TitleWorker(QThread):
         super().__init__(parent)
         self.user_message = str(user_message or "")
         self.chat_id = str(chat_id or "")
+        self._is_cancelled: bool = False
+
+    def cancel(self) -> None:
+        """علامت‌گذاری ورکر به عنوان لغوشده تا نتیجه کهنه پس از لغو یا خروج منتشر نشود."""
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_aborted(self) -> bool:
+        return self._is_cancelled or self.isInterruptionRequested()
 
     def run(self) -> None:
+        if self._is_aborted():
+            return
         try:
             if not self.user_message.strip():
                 return
             title = generate_chat_title(self.user_message)
-            if title and str(title).strip():
+            if not self._is_aborted() and title and str(title).strip():
                 self.result_ready.emit(str(title).strip(), self.chat_id)
         except Exception:
             traceback.print_exc()
@@ -281,13 +295,24 @@ class ColorWorker(QThread):
         super().__init__(parent)
         self.project_text = str(project_text or "")
         self.chat_id = str(chat_id or "")
+        self._is_cancelled: bool = False
+
+    def cancel(self) -> None:
+        """علامت‌گذاری ورکر به عنوان لغوشده تا نتیجه کهنه پس از لغو یا خروج منتشر نشود."""
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_aborted(self) -> bool:
+        return self._is_cancelled or self.isInterruptionRequested()
 
     def run(self) -> None:
+        if self._is_aborted():
+            return
         try:
             if not self.project_text.strip():
                 return
             color_hex = detect_project_color(self.project_text)
-            if color_hex and str(color_hex).strip():
+            if not self._is_aborted() and color_hex and str(color_hex).strip():
                 self.result_ready.emit(str(color_hex).strip(), self.chat_id)
         except Exception:
             traceback.print_exc()
@@ -302,22 +327,47 @@ class DocDecisionWorker(QThread):
 
     result_ready = Signal(str, int, bool)  # (chat_id, message_index, is_needed)
 
-    def __init__(self, ai_response: str, chat_id: str, msg_idx: int, parent=None) -> None:
+    def __init__(
+        self,
+        ai_response: str,
+        chat_id: str,
+        msg_idx: int,
+        parent=None,
+        *,
+        msg_id: int = 0,
+        variant_idx: int = -1,
+    ) -> None:
         super().__init__(parent)
         self.ai_response = str(ai_response or "")
         self.chat_id = str(chat_id or "")
         self.msg_idx = int(msg_idx)
+        self.msg_id = int(msg_id or 0)
+        self.variant_idx = int(variant_idx)
+        self._is_cancelled: bool = False
+
+    def cancel(self) -> None:
+        """علامت‌گذاری ورکر به عنوان لغوشده تا سیگنال کهنه پس از لغو، ویرایش یا خروج منتشر نشود."""
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_aborted(self) -> bool:
+        return self._is_cancelled or self.isInterruptionRequested()
 
     def run(self) -> None:
+        if self._is_aborted():
+            return
         try:
             if not self.ai_response.strip():
-                self.result_ready.emit(self.chat_id, self.msg_idx, False)
+                if not self._is_aborted():
+                    self.result_ready.emit(self.chat_id, self.msg_idx, False)
                 return
             is_needed = bool(check_if_docs_needed(self.ai_response))
-            self.result_ready.emit(self.chat_id, self.msg_idx, is_needed)
+            if not self._is_aborted():
+                self.result_ready.emit(self.chat_id, self.msg_idx, is_needed)
         except Exception:
             traceback.print_exc()
-            self.result_ready.emit(self.chat_id, self.msg_idx, False)
+            if not self._is_aborted():
+                self.result_ready.emit(self.chat_id, self.msg_idx, False)
 
 
 class DocSearchWorker(QThread):
@@ -329,25 +379,50 @@ class DocSearchWorker(QThread):
 
     result_ready = Signal(str, int, list)  # (chat_id, message_index, list_of_results)
 
-    def __init__(self, ai_response: str, chat_id: str, msg_idx: int, parent=None) -> None:
+    def __init__(
+        self,
+        ai_response: str,
+        chat_id: str,
+        msg_idx: int,
+        parent=None,
+        *,
+        msg_id: int = 0,
+        variant_idx: int = -1,
+    ) -> None:
         super().__init__(parent)
         self.ai_response = str(ai_response or "")
         self.chat_id = str(chat_id or "")
         self.msg_idx = int(msg_idx)
+        self.msg_id = int(msg_id or 0)
+        self.variant_idx = int(variant_idx)
+        self._is_cancelled: bool = False
+
+    def cancel(self) -> None:
+        """علامت‌گذاری ورکر به عنوان لغوشده تا سیگنال کهنه پس از لغو، ویرایش یا خروج منتشر نشود."""
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def _is_aborted(self) -> bool:
+        return self._is_cancelled or self.isInterruptionRequested()
 
     def run(self) -> None:
+        if self._is_aborted():
+            return
         try:
             if not self.ai_response.strip():
-                self.result_ready.emit(self.chat_id, self.msg_idx, [])
+                if not self._is_aborted():
+                    self.result_ready.emit(self.chat_id, self.msg_idx, [])
                 return
             results = fetch_documentation_links(self.ai_response)
-            if isinstance(results, list):
-                self.result_ready.emit(self.chat_id, self.msg_idx, results)
-            else:
-                self.result_ready.emit(self.chat_id, self.msg_idx, [])
+            if not self._is_aborted():
+                if isinstance(results, list):
+                    self.result_ready.emit(self.chat_id, self.msg_idx, results)
+                else:
+                    self.result_ready.emit(self.chat_id, self.msg_idx, [])
         except Exception:
             traceback.print_exc()
-            self.result_ready.emit(self.chat_id, self.msg_idx, [])
+            if not self._is_aborted():
+                self.result_ready.emit(self.chat_id, self.msg_idx, [])
 
 
 __all__ = [

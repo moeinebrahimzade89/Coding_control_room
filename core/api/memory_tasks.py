@@ -33,6 +33,7 @@ from core.prompts import (
     strip_user_memory_from_prompt,
 )
 from data import storage
+from data.repositories.memory_repo import get_user_memory_revision
 
 
 # الگوهای پاک‌سازی قطعی کدهای فنس‌شده و تگ‌های غیرمتنی پیش از ارسال به ساب‌ایجنت حافظه
@@ -300,20 +301,28 @@ def sync_single_chat_memory(
     is_cancelled_cb: Optional[Callable[[], bool]] = None,
 ) -> Tuple[bool, str, str, bool]:
     """
-    همگام‌سازی افزایشی یک گفتگو با دقیقاً یک بار پاک‌سازی پیام‌ها و حفظ دقیق `last_msg_id`
-    از روی لیست خام اولیه (تا پیام‌های صرفاً کدی انتهای گفتگو نیز همگام‌شده علامت بخورند).
+    همگام‌سازی افزایشی یک گفتگو با رعایت قطعی سوییچ `use_memory` گفتگو، گارد نسخه `expected_revision`
+    برای محافظت از ویرایش/پاک‌سازی دستی کاربر، و کنترل سلامت طول تاریخچه پیش از ثبت `last_memory_msg_id`.
     """
+    if not storage.get_chat_memory_enabled(chat_id):
+        return True, storage.get_user_memory(), "حافظه میان‌چتی برای این گفتگو غیرفعال است.", False
+
     unsynced = storage.get_unsynced_messages(chat_id)
     if not unsynced:
         return True, storage.get_user_memory(), "پیام جدیدی برای همگام‌سازی در این گفتگو وجود ندارد.", False
 
     # محاسبه قطعی شناسه آخرین پیام از روی لیست خام پیش از حذف پیام‌های صرفاً کدی
     last_msg_id = max(int(m.get("msg_id", 0) or 0) for m in unsynced)
+    start_revision = get_user_memory_revision()
     current_summary = storage.get_user_memory()
 
     sanitized = _sanitize_messages_for_memory(unsynced)
     if not sanitized:
-        storage.mark_chat_memory_synced(chat_id, last_msg_id)
+        if (
+            storage.get_chat_memory_enabled(chat_id)
+            and len(storage.get_chat_messages(chat_id)) >= last_msg_id
+        ):
+            storage.mark_chat_memory_synced(chat_id, last_msg_id)
         return True, current_summary, "پیام‌های اخیر فاقد متن جدید برای ثبت در حافظه بودند.", False
 
     ok, new_summary_or_err = update_user_memory(current_summary, sanitized, pre_sanitized=True)
@@ -323,8 +332,21 @@ def sync_single_chat_memory(
     if is_cancelled_cb is not None and is_cancelled_cb():
         return False, "عملیات همگام‌سازی لغو شد.", "لغو شد.", False
 
-    storage.save_user_memory(new_summary_or_err)
-    storage.mark_chat_memory_synced(chat_id, last_msg_id)
+    if not storage.get_chat_memory_enabled(chat_id):
+        return True, storage.get_user_memory(), "حافظه میان‌چتی برای این گفتگو غیرفعال است.", False
+
+    saved = storage.save_user_memory(new_summary_or_err, expected_revision=start_revision)
+    if not saved:
+        return (
+            True,
+            storage.get_user_memory(),
+            "حافظه حین همگام‌سازی توسط کاربر تغییر کرد؛ تغییرات دستی شما حفظ شد.",
+            False,
+        )
+
+    fresh_chat = storage.get_chat_by_id(chat_id)
+    if fresh_chat is not None and len(fresh_chat.get("messages", [])) >= last_msg_id:
+        storage.mark_chat_memory_synced(chat_id, last_msg_id)
     return True, new_summary_or_err, "حافظه میان‌چتی با موفقیت به‌روزرسانی شد.", True
 
 
@@ -333,8 +355,8 @@ def sync_all_unsynced_chats_memory(
 ) -> Tuple[bool, str, str, bool]:
     """
     ساخت اولیه تاریخچه (Bootstrapping) یا همگام‌سازی دستی کامل:
-    پردازش چت‌های همگام‌نشده از قدیمی‌ترین به جدیدترین با دقیقاً یک بار پاک‌سازی پیام‌ها
-    و حفظ قطعی `latest_msg_id` خام هر گفتگو.
+    پردازش چت‌های همگام‌نشده دارای حافظه فعال از قدیمی‌ترین به جدیدترین با گارد نسخه
+    `expected_revision` و بررسی سلامت تاریخچه و `use_memory` پیش از به‌روزرسانی نشانگرها.
     """
     pending_chats = storage.get_all_unsynced_chats()
     current_summary = storage.get_user_memory()
@@ -359,7 +381,11 @@ def sync_all_unsynced_chats_memory(
         sanitized_msgs = _sanitize_messages_for_memory(chat_entry.get("messages", []))
 
         if not sanitized_msgs:
-            storage.mark_chat_memory_synced(cid, latest_id)
+            if (
+                storage.get_chat_memory_enabled(cid)
+                and len(storage.get_chat_messages(cid)) >= latest_id
+            ):
+                storage.mark_chat_memory_synced(cid, latest_id)
             continue
 
         entry_chars = sum(len(str(m.get("content", ""))) + 64 for m in sanitized_msgs)
@@ -385,15 +411,35 @@ def sync_all_unsynced_chats_memory(
         for _, _, s_msgs in batch:
             combined_msgs.extend(s_msgs)
 
+        batch_start_rev = get_user_memory_revision()
+        running_summary = storage.get_user_memory()
+
         ok, result_or_err = update_user_memory(running_summary, combined_msgs, pre_sanitized=True)
         if not ok:
             return False, result_or_err, "خطای شبکه هنگام به‌روزرسانی حافظه؛ داده‌های همگام‌نشده حفظ شدند.", any_changed
 
+        if is_cancelled_cb is not None and is_cancelled_cb():
+            return False, "عملیات همگام‌سازی لغو شد.", "لغو شد.", any_changed
+
+        saved = storage.save_user_memory(result_or_err, expected_revision=batch_start_rev)
+        if not saved:
+            return (
+                True,
+                storage.get_user_memory(),
+                "حافظه حین همگام‌سازی توسط کاربر تغییر کرد؛ تغییرات دستی شما حفظ شد.",
+                any_changed,
+            )
+
         running_summary = result_or_err
-        storage.save_user_memory(running_summary)
         for cid, latest_id, _ in batch:
-            storage.mark_chat_memory_synced(cid, latest_id)
-            synced_chats_count += 1
+            fresh_chat = storage.get_chat_by_id(cid)
+            if fresh_chat is None:
+                continue
+            raw_use_mem = fresh_chat.get("use_memory", 1)
+            chat_mem_on = True if raw_use_mem is None else bool(int(raw_use_mem))
+            if chat_mem_on and len(fresh_chat.get("messages", [])) >= latest_id:
+                storage.mark_chat_memory_synced(cid, latest_id)
+                synced_chats_count += 1
         any_changed = True
 
     return (

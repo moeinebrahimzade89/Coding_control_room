@@ -135,6 +135,187 @@ def build_attach_btn_stylesheet(tokens: Optional[Dict[str, str]] = None) -> str:
     """
 
 
+def build_tools_menu_btn_stylesheet(
+    has_active: bool,
+    is_open: bool,
+    tokens: Optional[Dict[str, str]] = None,
+) -> str:
+    """تولید QSS استاندارد Qt 6 برای دکمه `+` بازکننده منوی شناور ابزارهای گفتگو."""
+    t = tokens if tokens is not None else get_chat_theme_tokens()
+    if is_open:
+        return f"""
+            QPushButton#toolsMenuBtn {{
+                background-color: rgba({t['accent_rgb']}, 0.18);
+                border: 1.5px solid {t['accent']};
+                border-radius: 9px;
+                padding: 4px;
+            }}
+            QPushButton#toolsMenuBtn:hover {{
+                background-color: rgba({t['accent_rgb']}, 0.25);
+                border: 1.5px solid {t['accent_hover']};
+            }}
+            QPushButton#toolsMenuBtn:pressed {{
+                background-color: rgba({t['accent_rgb']}, 0.30);
+            }}
+        """
+    if has_active:
+        return f"""
+            QPushButton#toolsMenuBtn {{
+                background-color: rgba({t['text_rgb']}, 0.06);
+                border: 1px solid rgba({t['accent_rgb']}, 0.45);
+                border-radius: 9px;
+                padding: 4px;
+            }}
+            QPushButton#toolsMenuBtn:hover {{
+                background-color: rgba({t['accent_rgb']}, 0.14);
+                border: 1px solid {t['accent']};
+            }}
+            QPushButton#toolsMenuBtn:pressed {{
+                background-color: rgba({t['accent_rgb']}, 0.24);
+            }}
+        """
+    return f"""
+        QPushButton#toolsMenuBtn {{
+            background-color: rgba({t['text_rgb']}, 0.06);
+            border: 1px solid rgba({t['text_rgb']}, 0.14);
+            border-radius: 9px;
+            padding: 4px;
+        }}
+        QPushButton#toolsMenuBtn:hover {{
+            background-color: rgba({t['text_rgb']}, 0.12);
+            border: 1px solid {t['accent']};
+        }}
+        QPushButton#toolsMenuBtn:pressed {{
+            background-color: rgba({t['accent_rgb']}, 0.22);
+        }}
+    """
+
+
+def build_tools_popover_stylesheet(tokens: Optional[Dict[str, str]] = None) -> str:
+    """تولید QSS استاندارد Qt 6 برای کارت منوی شناور `ChatToolsPopover` و ردیف‌های داخلی آن."""
+    t = tokens if tokens is not None else get_chat_theme_tokens()
+    return f"""
+        QFrame#toolsPopoverRoot {{
+            background: transparent;
+            border: none;
+        }}
+        QFrame#toolsPopoverCard {{
+            background-color: {t['panel']};
+            border: 1px solid {t['border']};
+            border-radius: 14px;
+        }}
+        QLabel#toolsSectionHeader {{
+            color: {t['muted']};
+            font-size: 11px;
+            font-weight: bold;
+            padding: 4px 10px 2px 10px;
+            background: transparent;
+            border: none;
+        }}
+        QFrame#toolsMenuSeparator {{
+            background-color: rgba({t['text_rgb']}, 0.10);
+            border: none;
+            max-height: 1px;
+            margin: 4px 8px;
+        }}
+        QPushButton#toolsActionRow {{
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 10px;
+            padding: 0px;
+            text-align: right;
+        }}
+        QPushButton#toolsActionRow:hover {{
+            background-color: rgba({t['text_rgb']}, 0.07);
+            border: 1px solid rgba({t['text_rgb']}, 0.10);
+        }}
+        QPushButton#toolsActionRow:pressed {{
+            background-color: rgba({t['accent_rgb']}, 0.14);
+            border: 1px solid rgba({t['accent_rgb']}, 0.32);
+        }}
+        QFrame#toolsToggleRow {{
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 10px;
+        }}
+        QFrame#toolsToggleRow:hover {{
+            background-color: rgba({t['text_rgb']}, 0.07);
+            border: 1px solid rgba({t['text_rgb']}, 0.10);
+        }}
+        QFrame#toolsToggleRow[disabledRow="true"] {{
+            background-color: transparent;
+            border: 1px solid transparent;
+        }}
+        QFrame#toolsToggleRow[disabledRow="true"]:hover {{
+            background-color: transparent;
+            border: 1px solid transparent;
+        }}
+        QLabel#toolsRowIconBox {{
+            background-color: rgba({t['text_rgb']}, 0.06);
+            border: 1px solid rgba({t['text_rgb']}, 0.10);
+            border-radius: 8px;
+        }}
+        QLabel#toolsRowIconBox[active="true"] {{
+            background-color: rgba({t['accent_rgb']}, 0.14);
+            border: 1px solid rgba({t['accent_rgb']}, 0.34);
+        }}
+        QLabel#toolsRowTitle {{
+            color: {t['text']};
+            font-size: 12.5px;
+            font-weight: bold;
+            background: transparent;
+            border: none;
+        }}
+        QLabel#toolsRowSubtitle {{
+            color: {t['muted']};
+            font-size: 10.5px;
+            background: transparent;
+            border: none;
+        }}
+    """
+
+
+def build_expand_btn_stylesheet(
+    is_expanded: bool,
+    tokens: Optional[Dict[str, str]] = None,
+) -> str:
+    """تولید QSS استاندارد Qt 6 برای دکمه بزرگ‌نمایی/کوچک‌نمایی کادر ورودی (`QPushButton#expandInputBtn`)."""
+    t = tokens if tokens is not None else get_chat_theme_tokens()
+    if is_expanded:
+        return f"""
+            QPushButton#expandInputBtn {{
+                background-color: rgba({t['accent_rgb']}, 0.14);
+                border: 1px solid rgba({t['accent_rgb']}, 0.45);
+                border-radius: 6px;
+                padding: 4px;
+            }}
+            QPushButton#expandInputBtn:hover {{
+                background-color: rgba({t['accent_rgb']}, 0.22);
+                border: 1px solid {t['accent']};
+            }}
+            QPushButton#expandInputBtn:pressed {{
+                background-color: rgba({t['accent_rgb']}, 0.30);
+                border: 1px solid {t['accent_pressed']};
+            }}
+        """
+    return f"""
+        QPushButton#expandInputBtn {{
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            padding: 4px;
+        }}
+        QPushButton#expandInputBtn:hover {{
+            background-color: rgba({t['text_rgb']}, 0.10);
+            border: 1px solid rgba({t['text_rgb']}, 0.16);
+        }}
+        QPushButton#expandInputBtn:pressed {{
+            background-color: rgba({t['accent_rgb']}, 0.18);
+            border: 1px solid {t['accent']};
+        }}
+    """
+
+
 def build_skill_profile_btn_stylesheet(
     is_on: bool,
     tokens: Optional[Dict[str, str]] = None,
@@ -411,6 +592,78 @@ def get_attach_button_icon(project_root: str, theme_mode: str) -> QIcon:
     return QIcon(pixmap)
 
 
+def get_plus_menu_icon(project_root: str, theme_mode: str) -> QIcon:
+    """بارگذاری آیکون `plus.svg` از طریق `ui.widgets.get_theme_icon` (سازگار با تم و PyInstaller) با پشتیبان برداری QPainter."""
+    _ = project_root
+    icon = get_theme_icon("plus.svg", theme_mode)
+    if not icon.isNull():
+        return icon
+
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icon_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = painter.pen()
+    pen.setColor(icon_color)
+    pen.setWidthF(2.1)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.drawLine(12, 5, 12, 19)
+    painter.drawLine(5, 12, 19, 12)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def get_expand_input_icon(project_root: str, theme_mode: str, is_expanded: bool) -> QIcon:
+    """
+    بارگذاری آیکون `collapse.svg` (حالت باز) یا `expand.svg` (حالت بسته) از `resources/icons/`
+    و در صورت نبود فایل، رسم برداری آیکون دو فلش مورب مینیمال (`⤢` برای باز کردن و `⤡` برای بستن).
+    """
+    _ = project_root
+    icon_name = "collapse.svg" if is_expanded else "expand.svg"
+    icon = get_theme_icon(icon_name, theme_mode)
+    if not icon.isNull():
+        return icon
+
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icon_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = painter.pen()
+    pen.setColor(icon_color)
+    pen.setWidthF(2.0)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+
+    if not is_expanded:
+        # دو فلش مورب رو به بیرون (⤢) برای بزرگ‌نمایی کادر
+        painter.drawLine(14, 5, 19, 5)
+        painter.drawLine(19, 5, 19, 10)
+        painter.drawLine(19, 5, 13, 11)
+
+        painter.drawLine(10, 19, 5, 19)
+        painter.drawLine(5, 19, 5, 14)
+        painter.drawLine(5, 19, 11, 13)
+    else:
+        # دو فلش مورب رو به داخل (⤡) برای کوچک‌نمایی کادر
+        painter.drawLine(14, 5, 14, 10)
+        painter.drawLine(14, 10, 19, 10)
+        painter.drawLine(14, 10, 19, 5)
+
+        painter.drawLine(10, 19, 10, 14)
+        painter.drawLine(10, 14, 5, 14)
+        painter.drawLine(10, 14, 5, 19)
+
+    painter.end()
+    return QIcon(pixmap)
+
+
 def get_skill_profile_icon(project_root: str, theme_mode: str, is_checked: bool, accent_hex: str) -> QIcon:
     """بارگذاری آیکون کلاه فارغ‌التحصیلی (`assessment.svg`) با رنگ‌آمیزی پویا در حالت روشن/خاموش."""
     icons_dir = os.path.join(project_root, "resources", "icons")
@@ -519,12 +772,17 @@ __all__ = [
     "build_combo_stylesheet",
     "build_attachment_chip_stylesheet",
     "build_attach_btn_stylesheet",
+    "build_tools_menu_btn_stylesheet",
+    "build_tools_popover_stylesheet",
+    "build_expand_btn_stylesheet",
     "build_skill_profile_btn_stylesheet",
     "build_memory_toggle_btn_stylesheet",
     "build_context_menu_stylesheet",
     "build_web_dynamic_theme_css",
     "build_skeleton_html",
     "get_attach_button_icon",
+    "get_plus_menu_icon",
+    "get_expand_input_icon",
     "get_skill_profile_icon",
     "get_memory_toggle_icon",
 ]

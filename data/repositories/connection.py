@@ -3,9 +3,9 @@
 
 مسئولیت‌ها:
 ۱. تعیین مسیر مطلق پایگاه داده (`DB_FILE` / `DB_PATH`) بدون وابستگی به دایرکتوری جاری (cwd)
-   و پشتیبانی از تغییر پویای مسیر دیتابیس در تست‌ها.
+   و پشتیبانی از تغییر پویای مسیر دیتابیس در تست‌ها همراه با شمارنده نسل (`get_db_generation`).
 ۲. مدیریت ایمن و ردیابی‌شده اتصالات SQLite (`_ManagedConnection` و `get_connection`) همراه با
-   ثبت تابع سفارشی `ccr_norm` برای نرمال‌سازی دقیق متون فارسی/عربی و انگلیسی در کوئری‌ها.
+   بستن قطعی اتصال در خروج از بلوک `with` و ثبت تابع سفارشی `ccr_norm` برای نرمال‌سازی فارسی/انگلیسی.
 ۳. آماده‌سازی قطعی دیتابیس پیش از پشتیبان‌گیری و به‌روزرسانی آفلاین (`prepare_for_update`)
    شامل بستن تمام کانکشن‌های باز، اجرای `PRAGMA wal_checkpoint(TRUNCATE)` و آزادسازی قفل فایل در ویندوز.
 """
@@ -18,26 +18,34 @@ import sqlite3
 import sys
 import threading
 import weakref
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 
 # ===================================================================
 # ۱. تعریف مسیرهای مطلق لایه داده و ثابت‌های ردیابی اتصال
 # ===================================================================
 
-# پوشه data/ (والد پوشه repositories/) و پوشه ریشه پروژه
-DATA_DIR: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+def _resolve_project_root() -> str:
+    """تشخیص مسیر ریشه برنامه در هر دو حالت اجرای سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+# مسیر ریشه پروژه و پوشه data/ (در حالت PyInstaller در کنار فایل اجرایی قرار می‌گیرد نه _MEIPASS)
+PROJECT_ROOT: str = _resolve_project_root()
+DATA_DIR: str = os.path.join(PROJECT_ROOT, "data")
 CURRENT_DIR: str = DATA_DIR
-PROJECT_ROOT: str = os.path.dirname(DATA_DIR)
 
 # مسیر پیش‌فرض فایل دیتابیس SQLite درون پوشه data/
 _DEFAULT_DB_FILE: str = os.path.join(DATA_DIR, "chat_history.db")
 DB_FILE: str = _DEFAULT_DB_FILE
 DB_PATH: str = DB_FILE
 
-# قفل ترد و رجیستری سبک (WeakSet) جهت نگهداری کانکشن‌های باز بدون نشت حافظه
+# قفل ترد، رجیستری سبک (WeakSet) جهت نگهداری کانکشن‌های باز و شمارنده نسل دیتابیس برای ابطال کش‌ها
 _CONN_LOCK = threading.RLock()
 _OPEN_CONNECTIONS: "weakref.WeakSet[_ManagedConnection]" = weakref.WeakSet()
+_DB_GENERATION: int = 0
 
 # جدول نرمال‌سازی کاراکترهای فارسی/عربی برای تابع سفارشی ccr_norm در SQLite و موتور جستجو
 _SEARCH_CHAR_NORM_MAP: Dict[str, str] = {
@@ -107,9 +115,35 @@ normalize_search_text = _normalize_search_text
 class _ManagedConnection(sqlite3.Connection):
     """
     زیرکلاس سبک `sqlite3.Connection` با پشتیبانی کامل از weakref در تمام نسخه‌های پایتون
-    جهت ردیابی و بستن بدون نشت حافظه کانکشن‌های فعال هنگام `prepare_for_update()`.
+    و بستن قطعی اتصال پس از اتمام بلوک `with` (Commit/Rollback + Close) جهت حذف کامل
+    نشت هندل فایل و خطای `database is locked` در ویندوز.
     """
-    pass
+
+    def __enter__(self) -> "_ManagedConnection":
+        super().__enter__()
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Literal[False]:
+        try:
+            super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+        return False
+
+    def close(self) -> None:
+        """حذف ایمن اتصال از رجیستری و بستن تکرارپذیر (Idempotent) اتصال SQLite."""
+        with _CONN_LOCK:
+            _OPEN_CONNECTIONS.discard(self)
+        try:
+            super().close()
+        except Exception:
+            pass
+
+
+def get_db_generation() -> int:
+    """برگرداندن شمارنده نسل فعلی دیتابیس جهت اعتبارسنجی خودکار کش‌های لایه داده."""
+    with _CONN_LOCK:
+        return _DB_GENERATION
 
 
 def get_db_path() -> str:
@@ -131,11 +165,13 @@ def get_db_path() -> str:
 
 
 def set_db_path(db_path: str) -> None:
-    """تنظیم پویا و همگام مسیر فایل دیتابیس SQLite (مفید در تست‌های ایزوله)."""
-    global DB_FILE, DB_PATH
+    """تنظیم پویا و همگام مسیر فایل دیتابیس SQLite همراه با افزایش نسل دیتابیس (مفید در تست‌های ایزوله)."""
+    global DB_FILE, DB_PATH, _DB_GENERATION
     cleaned = str(db_path or _DEFAULT_DB_FILE).strip() or _DEFAULT_DB_FILE
-    DB_FILE = cleaned
-    DB_PATH = cleaned
+    with _CONN_LOCK:
+        DB_FILE = cleaned
+        DB_PATH = cleaned
+        _DB_GENERATION += 1
 
 
 def get_connection() -> _ManagedConnection:
@@ -145,6 +181,11 @@ def get_connection() -> _ManagedConnection:
     و ثبت سبک اتصال جهت آزادسازی قطعی در زمان آپدیت آفلاین.
     """
     target_db = get_db_path()
+    # ساخت خودکار پوشه والد دیتابیس (مانند data/ کنار exe در اولین اجرا یا مسیرهای تستی)
+    if target_db and target_db != ":memory:" and not target_db.startswith("file:"):
+        parent_dir = os.path.dirname(os.path.abspath(target_db))
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
     conn = sqlite3.connect(target_db, timeout=15.0, factory=_ManagedConnection)
     conn.row_factory = sqlite3.Row
     try:
@@ -166,16 +207,19 @@ _get_connection = get_connection
 def prepare_for_update() -> None:
     """
     آماده‌سازی قطعی پایگاه داده SQLite پیش از پشتیبان‌گیری و خروج برای نصب نسخه جدید:
-    ۱. تمام کانکشن‌های ردیابی‌شده باز را commit و close کرده و از رجیستری آزاد می‌کند.
+    ۱. تمام کانکشن‌های ردیابی‌شده باز را commit و close کرده، از رجیستری آزاد می‌کند
+       و شمارنده نسل دیتابیس را برای ابطال کش‌ها افزایش می‌دهد.
     ۲. در صورت وجود فایل دیتابیس، دستور `PRAGMA wal_checkpoint(TRUNCATE);` را داخل
        `try/except` اجرا می‌کند تا تمامی پیام‌ها و تراکنش‌های معلق از فایل `-wal` به داخل
        فایل اصلی `chat_history.db` منتقل و فایل‌های جانبی تخلیه شوند.
     ۳. کانکشن موقت را بلافاصله commit و close کرده و با `gc.collect()` اطمینان می‌دهد
        هیچ قفل فایلی روی دیتابیس در سیستم‌عامل ویندوز باقی نماند.
     """
+    global _DB_GENERATION
     with _CONN_LOCK:
         active_conns = list(_OPEN_CONNECTIONS)
         _OPEN_CONNECTIONS.clear()
+        _DB_GENERATION += 1
 
     for conn in active_conns:
         try:
@@ -228,6 +272,7 @@ __all__ = [
     "_normalize_search_text_with_map",
     "_normalize_search_text",
     "normalize_search_text",
+    "get_db_generation",
     "get_db_path",
     "set_db_path",
     "get_connection",

@@ -28,9 +28,13 @@ from ui.chat.styles import (
     build_memory_toggle_btn_stylesheet,
     build_skeleton_html,
     build_skill_profile_btn_stylesheet,
+    build_tools_menu_btn_stylesheet,
+    build_tools_popover_stylesheet,
     build_web_dynamic_theme_css,
     get_chat_theme_tokens,
+    get_plus_menu_icon,
 )
+from ui.chat.tools_menu import ChatToolsPopover
 from ui.chat.view_controller import (
     ChatViewController,
     ChatWebBridge,
@@ -42,6 +46,7 @@ __all__ = [
     "ChatHeaderBar",
     "ChatInputBar",
     "ChatAttachmentsBar",
+    "ChatToolsPopover",
     "_FallbackAttachmentChipWidget",
     "ChatViewController",
     "InteractiveWebPage",
@@ -61,9 +66,12 @@ __all__ = [
     "build_combo_stylesheet",
     "build_attachment_chip_stylesheet",
     "build_attach_btn_stylesheet",
+    "build_tools_menu_btn_stylesheet",
+    "build_tools_popover_stylesheet",
     "build_skill_profile_btn_stylesheet",
     "build_memory_toggle_btn_stylesheet",
     "build_context_menu_stylesheet",
     "build_web_dynamic_theme_css",
     "build_skeleton_html",
+    "get_plus_menu_icon",
 ]

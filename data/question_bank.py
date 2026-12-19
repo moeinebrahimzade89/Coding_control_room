@@ -3,16 +3,16 @@
 (مسیر: data/question_bank.py)
 
 مسئولیت‌ها (Single Source of Truth — کاملاً مستقل و بدون وابستگی به GUI):
-۱. تعیین مسیر مطلق پوشه بانک سوالات (`resources/questions/`) با پشتیبانی از هر دو حالت
-   اجرای سورس پایتون و بسته اجرایی `PyInstaller` (`sys._MEIPASS`).
+۱. تعیین مسیر مطلق پایگاه داده بانک سوالات (`resources/questions.db`) و پوشه پشتیبان
+   (`resources/questions/`) با پشتیبانی از هر دو حالت اجرای سورس پایتون و `PyInstaller` (`sys._MEIPASS`).
 ۲. نگهداری ثابت‌های قطعی ظرفیت آزمون (حداکثر ۱ زبان، حداکثر ۳ مهارت، سقف ۲۵ سوال)،
    تعاریف ۵ سطح ایزوله، نام‌های نمایشی دسته‌ها و نگاشت‌های فارسی/انگلیسی.
 ۳. ارائه توابع مرجع و واحد نرمال‌سازی دسته (`normalize_category`، `canonical_category_key`)،
    نرمال‌سازی سطح با پشتیبانی از تطبیق زیررشته‌ای فارسی و امتیاز عددی (`normalize_level`)،
    قانون آستانه صعود/نزول (`compute_tier_recommendation`، `get_adjacent_level`، `get_tier_recommendation`)
    و محاسبه‌گر قطعی امتیاز وزنی (`compute_deterministic_score`).
-۴. بارگذاری تنبل (Lazy Loading) با کش درون‌حافظه‌ای از ۱۰ فایل JSON بانک سوالات
-   و ساخت آزمون استاندارد (`build_assessment_exam`).
+۴. بارگذاری تنبل (Lazy Loading) با کش نسخه‌مند درون‌حافظه‌ای با اولویت خواندن فقط‌خواندنی (`mode=ro`)
+   از پایگاه داده SQLite (`data/question_db_store.py`) و مسیر پشتیبان ایمن JSON جهت ساخت آزمون استاندارد.
 """
 
 from __future__ import annotations
@@ -25,11 +25,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from data.question_db_store import (
+    fetch_active_questions as _db_fetch_active_questions,
+    resolve_questions_db_path,
+)
+
 logger = logging.getLogger(__name__)
 
 
 # ==============================================================================
-# مسیر پوشه سوالات ماژولار (۱۰ فایل JSON: ۷ زبان + ۳ مهارت در resources/questions/)
+# مسیر پایگاه داده SQLite و پوشه پشتیبان سوالات (resources/questions.db و resources/questions/)
 # ==============================================================================
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 
@@ -53,6 +58,7 @@ def _resolve_questions_dir() -> Path:
 
 
 QUESTIONS_DIR: Path = _resolve_questions_dir()
+QUESTIONS_DB_PATH: Path = resolve_questions_db_path()
 
 
 # ==============================================================================
@@ -284,9 +290,9 @@ _PERSIAN_LEVEL_SUBSTRINGS: Tuple[Tuple[str, str], ...] = (
     ("متخصص", "expert"),
     ("ارشد", "expert"),
 )
-
-# کش درون‌حافظه‌ای برای جلوگیری از خواندن تکراری فایل‌های JSON از دیسک
+# کش درون‌حافظه‌ای با امضای فایل جهت جلوگیری از خواندن تکراری از SQLite/JSON و تازه‌سازی خودکار پس از تغییر فایل
 _CATEGORY_CACHE: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+_CATEGORY_CACHE_SIG: Dict[str, Tuple[Any, ...]] = {}
 
 
 # ==============================================================================
@@ -501,7 +507,7 @@ def _normalize_question_object(
     target_level: str,
 ) -> Dict[str, Any]:
     """
-    ساختار یک سوال خوانده‌شده از JSON را استانداردسازی و تکمیل می‌کند تا
+    ساختار یک سوال خوانده‌شده از SQLite یا JSON را استانداردسازی و تکمیل می‌کند تا
     تمامی کلیدهای مورد نیاز UI و API Client تضمین شوند.
     """
     sub_diff = str(
@@ -516,7 +522,7 @@ def _normalize_question_object(
     except (TypeError, ValueError):
         weight = default_weight
 
-    q_type = str(raw_q.get("type", "mcq")).strip().lower()
+    q_type = str(raw_q.get("type") or raw_q.get("question_type") or "mcq").strip().lower()
     if q_type in ("bug_hunt", "bug", "bughunt", "code_bug", "debug"):
         q_type = "bug_trap"
     elif q_type not in ("mcq", "bug_trap", "short_answer"):
@@ -533,31 +539,46 @@ def _normalize_question_object(
     if clean_options and correct_answer in clean_options:
         correct_option = clean_options.index(correct_answer)
 
+    raw_code = raw_q.get("code") if raw_q.get("code") is not None else raw_q.get("code_snippet")
+    clean_code = str(raw_code) if raw_code else None
+    raw_question_text = (
+        raw_q.get("question")
+        if raw_q.get("question") is not None
+        else (raw_q.get("question_text") if raw_q.get("question_text") is not None else raw_q.get("prompt", ""))
+    )
+
     return {
-        "id": str(raw_q.get("id", f"{category}_{target_level}_q")),
+        "id": str(raw_q.get("id") or raw_q.get("question_uid") or f"{category}_{target_level}_q"),
         "category": category,
         "target_level": target_level,
         "type": q_type,
         "sub_difficulty": sub_diff,
         "difficulty": sub_diff,
         "weight": weight,
-        "topic": str(raw_q.get("topic", "مفاهیم هسته")),
-        "question": str(raw_q.get("question", "")),
-        "code": raw_q.get("code") if raw_q.get("code") else None,
+        "topic": str(raw_q.get("topic") or "مفاهیم هسته"),
+        "question": str(raw_question_text or ""),
+        "code": clean_code,
         "options": clean_options,
         "correct_answer": correct_answer,
         "correct_option": correct_option,
         "ai_rubric": str(
-            raw_q.get(
-                "ai_rubric",
-                f"ارزیابی دقت علمی پاسخ در سطح {LEVEL_METADATA[target_level]['title_fa']}.",
-            )
+            raw_q.get("ai_rubric")
+            or f"ارزیابی دقت علمی پاسخ در سطح {LEVEL_METADATA[target_level]['title_fa']}."
         ),
     }
 
 
+def _file_cache_signature(source_kind: str, path_obj: Path) -> Tuple[Any, ...]:
+    """تولید امضای سبک (نوع منبع، مسیر، زمان تغییر و اندازه فایل) برای اعتبارسنجی کش."""
+    try:
+        st = path_obj.stat()
+        return (source_kind, str(path_obj), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (source_kind, str(path_obj), None, None)
+
+
 # ==============================================================================
-# موتور بارگذاری تنبل (Lazy Loader) از فایل‌های JSON پوشه resources/questions
+# موتور بارگذاری تنبل (Lazy Loader): اولویت اول SQLite فقط‌خواندنی و پشتیبان JSON
 # ==============================================================================
 
 def load_category_bank(
@@ -565,33 +586,78 @@ def load_category_bank(
     force_reload: bool = False,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
-    فایل JSON مربوط به یک زبان یا مهارت را از پوشه `resources/questions/<category>.json`
-    بارگذاری و در کش ذخیره می‌کند. خروجی دیکشنری ۵ کلیدی (`novice` تا `expert`) است.
+    سوالات فعال یک زبان یا مهارت را در ۵ سطح استاندارد (`novice` تا `expert`) بارگذاری می‌کند:
+    ۱. اولویت اول: خواندن فقط‌خواندنی (`mode=ro`) از پایگاه داده مستقل `resources/questions.db`
+       از طریق `data.question_db_store.fetch_active_questions`.
+    ۲. مسیر پشتیبان ایمن: در صورتی که فایل `resources/questions.db` هنوز ایجاد نشده باشد،
+       هشدار واضح در لاگ ثبت شده و فایل پشتیبان `resources/questions/<category>.json` خوانده می‌شود.
     """
     norm_cat = normalize_category(category)
     if norm_cat not in ALL_CATEGORIES:
         logger.warning("Requested unknown assessment category: %s", category)
         return {lvl: [] for lvl in VALID_LEVELS}
 
-    if not force_reload and norm_cat in _CATEGORY_CACHE:
-        return copy.deepcopy(_CATEGORY_CACHE[norm_cat])
-
-    json_path = QUESTIONS_DIR / f"{norm_cat}.json"
     tiered_bank: Dict[str, List[Dict[str, Any]]] = {lvl: [] for lvl in VALID_LEVELS}
 
+    # اولویت اول: خواندن مستقیم و فقط‌خواندنی از پایگاه داده SQLite (`resources/questions.db`)
+    db_path = resolve_questions_db_path()
+    if db_path.is_file():
+        db_sig = _file_cache_signature("sqlite", db_path)
+        if (
+            not force_reload
+            and norm_cat in _CATEGORY_CACHE
+            and _CATEGORY_CACHE_SIG.get(norm_cat) == db_sig
+        ):
+            return copy.deepcopy(_CATEGORY_CACHE[norm_cat])
+
+        try:
+            db_rows = _db_fetch_active_questions(norm_cat, target_level=None, db_path=db_path)
+            for item in db_rows:
+                if not isinstance(item, dict):
+                    continue
+                lvl_key = normalize_level(item.get("target_level"), default="")
+                if lvl_key in tiered_bank:
+                    tiered_bank[lvl_key].append(_normalize_question_object(item, norm_cat, lvl_key))
+
+            _CATEGORY_CACHE[norm_cat] = tiered_bank
+            _CATEGORY_CACHE_SIG[norm_cat] = db_sig
+            return copy.deepcopy(tiered_bank)
+        except Exception as exc:
+            logger.error(
+                "Failed to read category '%s' from SQLite question bank (%s): %s. Falling back to JSON.",
+                norm_cat,
+                db_path,
+                exc,
+            )
+    else:
+        logger.warning(
+            "SQLite question bank not found at %s. Falling back to JSON files in %s.",
+            db_path,
+            QUESTIONS_DIR,
+        )
+
+    # مسیر پشتیبان ایمن: بارگذاری از فایل JSON در صورت نبود یا خطای پایگاه داده SQLite
+    json_path = QUESTIONS_DIR / f"{norm_cat}.json"
     if not json_path.exists():
         logger.warning(
-            "Question file not found at %s. Ensure %s.json is placed in resources/questions/.",
+            "Fallback JSON question file not found at %s.",
             json_path,
-            norm_cat,
         )
         return tiered_bank
+
+    json_sig = _file_cache_signature("json", json_path)
+    if (
+        not force_reload
+        and norm_cat in _CATEGORY_CACHE
+        and _CATEGORY_CACHE_SIG.get(norm_cat) == json_sig
+    ):
+        return copy.deepcopy(_CATEGORY_CACHE[norm_cat])
 
     try:
         raw_content = json_path.read_text(encoding="utf-8")
         parsed_data = json.loads(raw_content)
     except Exception as exc:
-        logger.error("Failed to read/parse question file %s: %s", json_path, exc)
+        logger.error("Failed to read/parse fallback JSON question file %s: %s", json_path, exc)
         return tiered_bank
 
     levels_container = (
@@ -611,12 +677,14 @@ def load_category_bank(
                 ]
 
     _CATEGORY_CACHE[norm_cat] = tiered_bank
+    _CATEGORY_CACHE_SIG[norm_cat] = json_sig
     return copy.deepcopy(tiered_bank)
 
 
 def clear_question_cache() -> None:
-    """پاکسازی کش حافظه (مفید هنگام به‌روزرسانی فایل‌های JSON در زمان اجرا)."""
+    """پاکسازی کش حافظه (مفید هنگام به‌روزرسانی پایگاه داده سوالات یا تست‌ها)."""
     _CATEGORY_CACHE.clear()
+    _CATEGORY_CACHE_SIG.clear()
 
 
 def get_questions_for_tier(
@@ -626,7 +694,7 @@ def get_questions_for_tier(
     sort_by_difficulty: bool = True,
 ) -> List[Dict[str, Any]]:
     """
-    سوالات یک دسته در یک سطح خاص را به صورت کاملاً ایزوله استخراج می‌کند:
+    سوالات یک دسته در یک سطح خاص را به صورت کاملاً ایزوله از لایه خواندن SQLite (یا پشتیبان JSON) استخراج می‌کند:
       - برای هر زبان برنامه‌نویسی: دقیقاً QUESTIONS_PER_LANGUAGE (۱۰ سوال)
       - برای هر مهارت توسعه: دقیقاً QUESTIONS_PER_SKILL (۵ سوال)
     """
@@ -667,6 +735,7 @@ def build_assessment_exam(
     selected_languages: Optional[Union[List[str], Dict[str, str]]] = None,
     selected_skills: Optional[Union[List[str], Dict[str, str]]] = None,
     claimed_level: Union[str, Dict[str, str]] = "intermediate",
+    per_category_levels: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     """
     بر اساس زبان (۰ یا ۱ مورد)، مهارت‌ها (۰ تا ۳ مورد) و سطح انتخابی کاربر،
@@ -674,24 +743,28 @@ def build_assessment_exam(
     """
     lang_cats, skill_cats = validate_exam_selection(selected_languages, selected_skills)
 
-    per_category_levels: Dict[str, str] = {}
+    resolved_levels: Dict[str, str] = {}
+    if isinstance(per_category_levels, dict):
+        for k, v in per_category_levels.items():
+            norm_k = normalize_category(str(k)) if str(k).lower() != "default" else "default"
+            resolved_levels[norm_k] = normalize_level(str(v))
     if isinstance(claimed_level, dict):
         for k, v in claimed_level.items():
             norm_k = normalize_category(str(k)) if str(k).lower() != "default" else "default"
-            per_category_levels[norm_k] = normalize_level(str(v))
+            resolved_levels[norm_k] = normalize_level(str(v))
     if isinstance(selected_languages, dict):
         for k, v in selected_languages.items():
             norm_k = normalize_category(str(k))
             if norm_k in ALL_CATEGORIES:
-                per_category_levels[norm_k] = normalize_level(str(v))
+                resolved_levels[norm_k] = normalize_level(str(v))
     if isinstance(selected_skills, dict):
         for k, v in selected_skills.items():
             norm_k = normalize_category(str(k))
             if norm_k in ALL_CATEGORIES:
-                per_category_levels[norm_k] = normalize_level(str(v))
+                resolved_levels[norm_k] = normalize_level(str(v))
 
     default_level = (
-        per_category_levels.get("default", "intermediate")
+        resolved_levels.get("default", "intermediate")
         if isinstance(claimed_level, dict)
         else normalize_level(claimed_level)
     )
@@ -700,7 +773,7 @@ def build_assessment_exam(
     exam_questions: List[Dict[str, Any]] = []
 
     for cat in ordered_categories:
-        cat_level = per_category_levels.get(cat, default_level)
+        cat_level = resolved_levels.get(cat, default_level)
         cat_questions = get_questions_for_tier(
             category=cat,
             level=cat_level,
@@ -925,6 +998,7 @@ QUESTION_BANK: Dict[str, Any] = _LazyQuestionBankMapping()
 __all__ = [
     "PROJECT_ROOT",
     "QUESTIONS_DIR",
+    "QUESTIONS_DB_PATH",
     "MAX_LANGUAGES_PER_EXAM",
     "MAX_SKILLS_PER_EXAM",
     "QUESTIONS_PER_LANGUAGE",

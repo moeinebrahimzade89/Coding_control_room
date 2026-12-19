@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import html
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -28,8 +29,32 @@ from ui.assessment.styles import get_assessment_theme_tokens
 from utils import template as utils_template
 
 
-PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent.parent
-RESOURCES_DIR: Path = PROJECT_ROOT / "resources"
+def _resolve_project_root() -> Path:
+    """تشخیص مسیر ریشه برنامه در هر دو حالت سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _resolve_resources_dir() -> Path:
+    """
+    یافتن مسیر پوشه `resources/` برای بارگذاری `assets/chart.umd.min.js` و ذخیره فایل runtime.
+    در حالت `frozen` ابتدا کنار `sys.executable` و در صورت نبود `assets/` به `sys._MEIPASS` ارجاع می‌دهد.
+    """
+    primary = _resolve_project_root() / "resources"
+    if getattr(sys, "frozen", False):
+        if (primary / "assets").is_dir():
+            return primary
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = Path(str(meipass)).resolve() / "resources"
+            if (bundled / "assets").is_dir():
+                return bundled
+    return primary
+
+
+PROJECT_ROOT: Path = _resolve_project_root()
+RESOURCES_DIR: Path = _resolve_resources_dir()
 RESULTS_RUNTIME_HTML_PATH: Path = RESOURCES_DIR / "_assessment_results_runtime.html"
 
 

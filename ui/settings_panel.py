@@ -41,7 +41,13 @@ from PySide6.QtWidgets import (
 )
 
 from data import storage
-from ui.widgets import RIGHT, add_custom_accent, force_rtl, get_theme_palette
+from ui.widgets import (
+    RIGHT,
+    add_custom_accent,
+    ensure_custom_accents_loaded,
+    force_rtl,
+    get_theme_palette,
+)
 
 # مپ کردن نام‌های نمایشی به مقادیر داخلی
 THEME_MAP: Dict[str, str] = {
@@ -163,6 +169,7 @@ class SettingsDrawer(QFrame):
 
     # سیگنال‌های ناوبری و کنترل کشو
     assessment_requested = Signal()
+    tour_requested = Signal()
     open_requested = Signal()
     close_requested = Signal()
 
@@ -216,18 +223,12 @@ class SettingsDrawer(QFrame):
         return self
 
     def _load_custom_colors_from_db(self) -> None:
-        """رنگ‌های سفارشی ذخیره‌شده در دیتابیس را خوانده و به پالت اضافه می‌کند."""
-        customs_json = storage.get_setting("custom_accents", "{}")
-        try:
-            customs = json.loads(customs_json)
-            if isinstance(customs, dict):
-                for fa_name, hex_code in customs.items():
-                    internal_key = f"custom_{str(hex_code).replace('#', '')}"
-                    COLOR_MAP[fa_name] = internal_key
-                    REV_COLOR_MAP[internal_key] = fa_name
-                    add_custom_accent(internal_key, str(hex_code))
-        except Exception:
-            pass
+        """رنگ‌های سفارشی ذخیره‌شده در دیتابیس را از منبع واحد `ui.widgets` خوانده و به منوی انتخاب اضافه می‌کند."""
+        customs = ensure_custom_accents_loaded(force=True)
+        for fa_name, hex_code in customs.items():
+            internal_key = f"custom_{str(hex_code).replace('#', '')}"
+            COLOR_MAP[fa_name] = internal_key
+            REV_COLOR_MAP[internal_key] = fa_name
 
     def update_icons(self, theme_mode: str = "dark") -> None:
         """همگام‌سازی استایل پنل تنظیمات با تم فعال (حفظ امضای سازگار با MainWindow)."""
@@ -589,6 +590,19 @@ class SettingsDrawer(QFrame):
         pdf_path_layout.addLayout(pdf_row)
         content_layout.addLayout(pdf_path_layout)
 
+        # خط جداکننده و دکمه بازپخش راهنمای تعاملی برنامه
+        divider4 = QFrame()
+        divider4.setObjectName("divider")
+        content_layout.addWidget(divider4)
+
+        self.btn_replay_tour = QPushButton("🧭 شروع مجدد راهنمای تعاملی (F1)")
+        self.btn_replay_tour.setObjectName("sortBtn")
+        self.btn_replay_tour.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_replay_tour.setToolTip("اجرای مجدد راهنمای تعاملی شناور برای آشنایی با بخش‌های برنامه")
+        self._configure_responsive_button(self.btn_replay_tour)
+        self.btn_replay_tour.clicked.connect(self.tour_requested.emit)
+        content_layout.addWidget(self.btn_replay_tour)
+
         content_layout.addStretch(1)
         self.scroll_area.setWidget(self.content_widget)
         exp_layout.addWidget(self.scroll_area, stretch=1)
@@ -625,7 +639,7 @@ class SettingsDrawer(QFrame):
             self.groq_api_input.setText(saved_groq_key)
 
         # بارگذاری تنظیمات رابط کاربری
-        saved_ui_font = storage.get_setting("ui_font_family", "سیستم (پیش‌فرض)")
+        saved_ui_font = storage.get_setting("ui_font_family", "سیستم (پیش‌فرض)").strip() or "سیستم (پیش‌فرض)"
         if saved_ui_font in self.available_fonts:
             self.ui_font_combo.blockSignals(True)
             self.ui_font_combo.setCurrentText(saved_ui_font)
@@ -640,8 +654,8 @@ class SettingsDrawer(QFrame):
         self.ui_size_slider.setValue(saved_ui_size)
         self.ui_size_slider.blockSignals(False)
 
-        # بارگذاری تنظیمات محیط چت
-        saved_chat_font = storage.get_setting("chat_font_family", "سیستم (پیش‌فرض)")
+        # بارگذاری تنظیمات محیط چت (ارث‌بری هم‌تراز با storage.get_chat_font در صورت تعیین نشدن جداگانه)
+        saved_chat_font = storage.get_setting("chat_font_family", saved_ui_font).strip() or saved_ui_font
         if saved_chat_font in self.available_fonts:
             self.chat_font_combo.blockSignals(True)
             self.chat_font_combo.setCurrentText(saved_chat_font)
@@ -1057,6 +1071,7 @@ class SettingsDrawer(QFrame):
 
                 customs[name] = hex_code
                 storage.set_setting("custom_accents", json.dumps(customs, ensure_ascii=False))
+                ensure_custom_accents_loaded(force=True)
 
                 self.color_combo.blockSignals(True)
                 self.color_combo.clear()
@@ -1080,6 +1095,10 @@ class SettingsDrawer(QFrame):
 
     def _on_ui_font_selected(self, font_name: str) -> None:
         storage.set_setting("ui_font_family", font_name)
+        if not storage.get_setting("chat_font_family", "").strip() and font_name in self.available_fonts:
+            self.chat_font_combo.blockSignals(True)
+            self.chat_font_combo.setCurrentText(font_name)
+            self.chat_font_combo.blockSignals(False)
         self.ui_font_changed.emit(font_name)
 
     def _on_ui_size_selected(self, size_val: int) -> None:

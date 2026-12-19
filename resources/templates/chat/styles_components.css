@@ -388,10 +388,14 @@ background-color: var(--text-color);
 .icon-md     { -webkit-mask-image: url('icons/Markdown.svg'); mask-image: url('icons/Markdown.svg'); }
 .icon-branch { -webkit-mask-image: url('icons/branch.svg'); mask-image: url('icons/branch.svg'); }
 
-/* غیرفعال‌سازی دکمه‌های خروجی PDF و Markdown در حین تولید پاسخ مدل /
+/* غیرفعال‌سازی دکمه‌های خروجی PDF، Markdown، بازتولید و ارسال تعاملی در حین تولید پاسخ مدل */
 body.is-generating .actions a.md-export-btn,
-body.is-generating .actions a[href="/markdown/"],
-body.is-generating .actions a[href*="/pdf/"] {
+body.is-generating .actions a[href*="/markdown/"],
+body.is-generating .actions a[href*="/pdf/"],
+body.is-generating .regen-split-group,
+body.is-generating .gen-form-submit,
+body.is-generating .gen-chips-container .action-chip,
+body.is-generating .gen-chips-container .gen-chip {
 opacity: 0.42;
 pointer-events: none;
 }

@@ -55,7 +55,7 @@ def _current_db_path() -> str:
 
 
 def _current_db_generation() -> int:
-    """واکشی ایمن شمارنده نسل دیتابیس جهت جلوگیری از نشت کش بین دیتابیس‌های مختلف."""
+    """واکشی ایمن شمارنده نسل دیتابیس از `connection.get_db_generation()` جهت ابطال خودکار کش تنظیمات."""
     getter = getattr(_conn_mod, "get_db_generation", None)
     if callable(getter):
         try:
@@ -136,18 +136,24 @@ def get_setting(key: str, default_value: str = "") -> str:
 def set_setting(key: str, value: str) -> None:
     """
     یک تنظیم را در دیتابیس ذخیره یا به‌روزرسانی کرده و پس از commit موفق،
-    مقدار متناظر در کش داخلی را به‌صورت اتمیک همگام می‌کند.
+    مقدار متناظر در کش داخلی را (در صورت یکسان ماندن مسیر و نسل دیتابیس) همگام می‌کند.
     """
     str_key = str(key)
     str_val = str(value)
+    db_path = _current_db_path()
+    db_gen = _current_db_generation()
     try:
         with _get_connection() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                 (str_key, str_val),
             )
-        if str_key not in _UNCACHED_SETTING_KEYS:
-            cache_key = (_current_db_path(), _current_db_generation(), str_key)
+        if (
+            str_key not in _UNCACHED_SETTING_KEYS
+            and _current_db_path() == db_path
+            and _current_db_generation() == db_gen
+        ):
+            cache_key = (db_path, db_gen, str_key)
             with _SETTINGS_CACHE_LOCK:
                 if len(_SETTINGS_CACHE) > _SETTINGS_CACHE_MAX_SIZE:
                     _SETTINGS_CACHE.clear()

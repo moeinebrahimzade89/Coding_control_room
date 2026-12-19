@@ -34,6 +34,10 @@ from utils.file_processor import (
 )
 
 
+# نشانگر صریح HTML ازپیش‌رندرشده برای جلوگیری از رندر دوگانه مارک‌داون در PdfExporter
+PDF_PRERENDERED_HTML_MARKER: str = "<!-- CCR_PDF_PRERENDERED_HTML -->"
+
+
 # ===================================================================
 # ۱. استخراج‌کننده یکپارچه بلوک‌های Generative UI (متصل به SSOT در core/api/stream_parser.py)
 # ===================================================================
@@ -1065,20 +1069,57 @@ def build_transcript_payload(
 
 
 def build_pdf_export_content(msg_data: Dict[str, Any], idx: int) -> str:
-    """آماده‌سازی متن تمیز به همراه کارت‌های تحلیلی، چک‌لیست و مستندات برای خروجی PDF (بدون Action Chips)."""
+    """
+    آماده‌سازی HTML یکپارچه و آماده چاپ PDF برای یک پیام (بدون رندر دوگانه مارک‌داون):
+    - ابتدا صرفاً متن مارک‌داون خام پیام به HTML تبدیل می‌شود.
+    - سپس HTML ازپیش‌رندرشده کامپوننت‌های Generative UI (بدون Action Chips) و کارت‌های مستندات
+      به‌صورت مستقیم به انتهای آن الحاق می‌گردد و با نشانگر `PDF_PRERENDERED_HTML_MARKER`
+      علامت‌گذاری می‌شود تا `PdfExporter` مجدداً آن را از پارسر مارک‌داون عبور ندهد.
+    """
+    if not isinstance(msg_data, dict):
+        return f"{PDF_PRERENDERED_HTML_MARKER}\n"
+
     raw_content = str(msg_data.get("content", "") or "")
+    role = str(msg_data.get("role", "assistant") or "assistant").strip().lower()
+
+    if role == "user":
+        attachments_html = build_in_chat_attachments_html(msg_data.get("attachments", []))
+        display_user_text = strip_attached_file_tags_for_display(raw_content)
+        try:
+            parsed_body = markdown.markdown(
+                display_user_text,
+                extensions=["fenced_code", "tables", "nl2br", "sane_lists"],
+            )
+        except Exception:
+            parsed_body = f"<p>{html.escape(display_user_text)}</p>"
+        return f"{PDF_PRERENDERED_HTML_MARKER}\n{attachments_html}{parsed_body}"
+
     clean_content, ui_data = _extract_merged_ui_data(raw_content, msg_data.get("ui_data"))
+    try:
+        parsed_body = markdown.markdown(
+            clean_content,
+            extensions=["fenced_code", "tables", "nl2br", "sane_lists"],
+        )
+    except Exception:
+        parsed_body = f"<p>{html.escape(clean_content)}</p>"
 
-    export_content = clean_content
-    gen_ui_pdf_html = build_generative_ui_html(idx, ui_data, msg_data.get("ui_state", {}), include_chips=False)
+    parts: List[str] = [parsed_body]
+
+    gen_ui_pdf_html = build_generative_ui_html(
+        idx,
+        ui_data,
+        msg_data.get("ui_state", {}),
+        include_chips=False,
+    )
     if gen_ui_pdf_html:
-        export_content += f"\n\n{gen_ui_pdf_html}"
+        parts.append(gen_ui_pdf_html)
 
-    if "docs" in msg_data and msg_data["docs"]:
+    if msg_data.get("docs"):
         docs_html = build_docs_html(msg_data["docs"])
-        export_content += f"\n\n{docs_html}"
+        if docs_html:
+            parts.append(docs_html)
 
-    return export_content
+    return f"{PDF_PRERENDERED_HTML_MARKER}\n" + "\n".join(parts)
 
 
 def build_message_export_payload(
@@ -1179,6 +1220,7 @@ def build_api_messages_payload(
 
 
 __all__ = [
+    "PDF_PRERENDERED_HTML_MARKER",
     "safe_parse_json_block",
     "parse_all_interactive_blocks",
     "build_in_chat_attachments_html",

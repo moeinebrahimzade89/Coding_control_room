@@ -157,7 +157,12 @@ def get_web_message_animation_js() -> str:
                 requestAnimationFrame(() => {
                     el.classList.remove('fade-slide-start');
                     el.classList.add('fade-slide-end');
-                    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                    const sc = document.getElementById('scroll-container');
+                    if (sc) {
+                        sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+                    } else {
+                        window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                    }
                 });
             });
         }

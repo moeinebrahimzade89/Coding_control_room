@@ -7,9 +7,9 @@
 ۲. مالکیت `PluginManager`، تزریق کال‌بک‌های امن `PluginContext`، ساخت صفحات کشویی افزونه‌ها
    (`_plugin_drawer_pages`) و داک آیکون‌های سبز سمت چپ (`_plugin_dock_buttons`).
 ۳. اتصال و هماهنگی پنل‌های `PluginsPanel`، `SettingsDrawer`، `AssessmentPanel`، `UpdatePanel`
-   و میان‌برهای سراسری (`ShortcutManager` و `Ctrl+K`).
+   و میان‌برهای سراسری (`ShortcutManager` و `Ctrl+K`) همراه با مسیر سبک تغییر فونت محیط گفتگو.
 ۴. اجرای توالی ایمن ۸ مرحله‌ای به‌روزرسانی آفلاین (`on_update_apply_requested`)،
-   بررسی نتیجه پس از ری‌استارت (`check_post_update_result`) و تخلیه تمیز افزونه‌ها در `shutdown()`.
+   بررسی نتیجه پس از ری‌استارت (`check_post_update_result`) و توقف ایمن پنل آزمون و افزونه‌ها در `shutdown()`.
 """
 
 from __future__ import annotations
@@ -50,7 +50,6 @@ from core.updater import (
 from data import storage
 from ui.main_window.styles import get_plugin_theme_tokens
 from ui.plugins_panel import load_plugin_record_icon
-from ui.widgets import ACCENTS
 from utils.shortcut_manager import ShortcutManager
 
 if TYPE_CHECKING:
@@ -170,19 +169,61 @@ class IntegrationsController(QObject):
         settings_drawer = self.window.settings_drawer
         if hasattr(settings_drawer, "open_requested"):
             settings_drawer.open_requested.connect(self.window._on_settings_open_requested)
+        if hasattr(settings_drawer, "close_requested"):
+            settings_drawer.close_requested.connect(self.window.close_left_drawer)
         settings_drawer.assessment_requested.connect(self.window._toggle_assessment_view)
         self.window.assessment_panel.back_to_chat_requested.connect(self.window._show_chat_view)
         self.window.assessment_panel.profile_updated.connect(
             self.window.chat_controller.on_skill_profile_updated
         )
 
+        # تغییرات سراسری رابط کاربری و تم -> بازسازی استایل پنجره اصلی
         settings_drawer.ui_font_changed.connect(lambda _: self.window._update_global_font())
         settings_drawer.ui_font_size_changed.connect(lambda _: self.window._update_global_font())
         settings_drawer.theme_mode_changed.connect(lambda _: self.window._update_global_font())
         settings_drawer.accent_color_changed.connect(lambda _: self.window._update_global_font())
-        settings_drawer.chat_font_changed.connect(lambda _: self.window._update_global_font())
-        settings_drawer.chat_font_size_changed.connect(lambda _: self.window._update_global_font())
+
+        # تغییرات فونت/سایز محیط گفتگو -> مسیر سبک صرفاً روی نمای وب گفتگو و کارنامه باز
+        settings_drawer.chat_font_changed.connect(self.on_chat_font_settings_changed)
+        settings_drawer.chat_font_size_changed.connect(self.on_chat_font_settings_changed)
         settings_drawer.api_keys_updated.connect(init_clients)
+
+    def on_chat_font_settings_changed(self, _value: Any = None) -> None:
+        """
+        به‌روزرسانی سریع و سبک فونت و اندازه فونت محیط گفتگو بدون بازسازی QSS کل پنجره اصلی:
+        ۱. تزریق مجدد متغیرهای CSS روی نمای وب گفتگو (`chat_panel.view_controller.apply_theme`).
+        ۲. در صورتی که داشبورد کارنامه آزمون هم‌اکنون در نمای نتایج باز باشد، بازرندر سبک آن.
+        """
+        try:
+            chat_panel = getattr(self.window, "chat_panel", None)
+            if chat_panel is not None:
+                view_controller = getattr(chat_panel, "view_controller", None)
+                if view_controller is not None and hasattr(view_controller, "apply_theme"):
+                    view_controller.apply_theme()
+                elif hasattr(chat_panel, "reload_chat_settings"):
+                    chat_panel.reload_chat_settings()
+
+            assessment_panel = getattr(self.window, "assessment_panel", None)
+            if assessment_panel is not None:
+                stack = getattr(assessment_panel, "stack", None)
+                view_results_idx = getattr(assessment_panel, "VIEW_RESULTS", 3)
+                engine = getattr(assessment_panel, "engine", None)
+                current_profile = (
+                    getattr(engine, "current_profile", None)
+                    if engine is not None
+                    else getattr(assessment_panel, "current_profile", None)
+                )
+                if (
+                    stack is not None
+                    and stack.currentIndex() == view_results_idx
+                    and isinstance(current_profile, dict)
+                    and current_profile
+                ):
+                    results_view = getattr(assessment_panel, "results_view", None)
+                    if results_view is not None and hasattr(results_view, "render_dashboard"):
+                        results_view.render_dashboard(current_profile)
+        except Exception:
+            traceback.print_exc()
 
     def setup_shortcuts(self) -> None:
         """ثبت میان‌برهای سراسری برنامه و میان‌بر جستجوی پیشرفته (`Ctrl+K`)."""
@@ -349,8 +390,7 @@ class IntegrationsController(QObject):
             btn.deleteLater()
         self._plugin_dock_buttons.clear()
 
-        _, accent_key = storage.get_effective_theme_settings()
-        ac = ACCENTS.get(accent_key, ACCENTS["red"])
+        accent_hex = self.get_plugin_theme_tokens()["accent"]
 
         for rec in sidebar_records:
             pid = rec.plugin_id
@@ -361,7 +401,7 @@ class IntegrationsController(QObject):
             btn.setIconSize(QSize(22, 22))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(f"{rec.name} (v{rec.manifest.version})")
-            btn.setIcon(load_plugin_record_icon(rec, ac["base"], size=24))
+            btn.setIcon(load_plugin_record_icon(rec, accent_hex, size=24))
             btn.clicked.connect(lambda checked=False, p=pid: self.window.toggle_left_drawer(f"plugin:{p}"))
 
             self.window.plugin_dock_layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -405,18 +445,15 @@ class IntegrationsController(QObject):
             self.window.title_bar.btn_close.setEnabled(enabled)
 
     def stop_all_background_workers_for_update(self) -> None:
-        """توقف ایمن تمام تایمرها و تردهای پس‌زمینه (چت، حافظه و آزمون) پیش از فلاش SQLite."""
+        """توقف ایمن تمام تایمرها، انیمیشن‌ها و تردهای پس‌زمینه (چت، حافظه و آزمون) پیش از فلاش SQLite."""
         if hasattr(self.window, "theme_timer") and self.window.theme_timer.isActive():
             self.window.theme_timer.stop()
 
-        workers_to_wait = list(self.window.chat_controller.collect_and_cancel_workers())
+        assessment_panel = getattr(self.window, "assessment_panel", None)
+        if assessment_panel is not None and hasattr(assessment_panel, "shutdown"):
+            assessment_panel.shutdown()
 
-        if hasattr(self.window, "assessment_panel"):
-            active_w = getattr(self.window.assessment_panel, "_active_worker", None)
-            if active_w is not None:
-                if hasattr(active_w, "cancel"):
-                    active_w.cancel()
-                workers_to_wait.append(active_w)
+        workers_to_wait = list(self.window.chat_controller.collect_and_cancel_workers())
 
         seen_ids = set()
         for w in workers_to_wait:
@@ -494,11 +531,25 @@ class IntegrationsController(QObject):
 
             self._update_launching_exit = True
             update_panel.set_busy(True, "در حال بستن برنامه برای اعمال به‌روزرسانی...", 100)
+
+            # مخفی‌سازی فوری آیکون System Tray جهت جلوگیری از باقی ماندن آیکون شبح در ویندوز
+            notif_mgr = getattr(self.window, "notification_manager", None)
+            tray_icon = getattr(notif_mgr, "tray_icon", None) if notif_mgr is not None else None
+            if tray_icon is not None:
+                try:
+                    tray_icon.hide()
+                except Exception:
+                    pass
+
+            if app is not None:
+                app.processEvents()
+
+            # عبور قطعی از MainWindow.closeEvent جهت اجرای shutdown(is_update_exit=True)
+            self.window.close()
+
             if app is not None:
                 app.processEvents()
                 app.quit()
-            else:
-                self.window.close()
 
         except Exception as exc:
             traceback.print_exc()
@@ -561,20 +612,11 @@ class IntegrationsController(QObject):
             traceback.print_exc()
 
     def shutdown(self, *, is_update_exit: bool = False) -> None:
-        """توقف ایمن ترد آزمون، تخلیه مرتب افزونه‌ها و آزادسازی رفرنس‌های سراسری هنگام خروج."""
+        """توقف ایمن پنل آزمون، تخلیه مرتب افزونه‌ها و آزادسازی رفرنس‌های سراسری هنگام خروج."""
         try:
-            if not is_update_exit and hasattr(self.window, "assessment_panel"):
-                active_w = getattr(self.window.assessment_panel, "_active_worker", None)
-                if active_w is not None:
-                    if hasattr(active_w, "cancel"):
-                        active_w.cancel()
-                    try:
-                        if hasattr(active_w, "isRunning") and active_w.isRunning():
-                            active_w.wait(1500)
-                            if active_w.isRunning():
-                                active_w.setParent(None)
-                    except RuntimeError:
-                        pass
+            assessment_panel = getattr(self.window, "assessment_panel", None)
+            if not is_update_exit and assessment_panel is not None and hasattr(assessment_panel, "shutdown"):
+                assessment_panel.shutdown()
 
             if self.plugin_manager is not None:
                 if not is_update_exit:

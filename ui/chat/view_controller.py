@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
@@ -43,7 +44,28 @@ from ui.widgets import get_theme_icon
 from utils.template import HTML_TEMPLATE
 
 
-_PROJECT_ROOT: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+def _resolve_project_root() -> str:
+    """تشخیص مسیر ریشه پروژه در هر دو حالت اجرای سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _resolve_resources_dir() -> str:
+    """تشخیص مسیر پوشه `resources/` سازگار با `sys.frozen` و `sys._MEIPASS`."""
+    primary = os.path.join(_resolve_project_root(), "resources")
+    if getattr(sys, "frozen", False):
+        if os.path.isdir(os.path.join(primary, "assets")) or os.path.isdir(os.path.join(primary, "icons")):
+            return primary
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = os.path.join(str(meipass), "resources")
+            if os.path.isdir(bundled):
+                return bundled
+    return primary
+
+
+_PROJECT_ROOT: str = _resolve_project_root()
 
 
 def _safe_js_json(value: Any) -> str:
@@ -244,7 +266,7 @@ class ChatWebView(QWebEngineView):
 
                 md_icon_file = (
                     "Markdown.svg"
-                    if os.path.exists(os.path.join(_PROJECT_ROOT, "resources", "icons", "Markdown.svg"))
+                    if os.path.exists(os.path.join(_resolve_resources_dir(), "icons", "Markdown.svg"))
                     else "File-down.svg"
                 )
                 md_act = QAction(get_theme_icon(md_icon_file, theme_mode), "دانلود MD", self)
@@ -423,7 +445,7 @@ class ChatViewController(QWidget):
         self.web_view.setPage(self.web_page)
         self.web_view.loadFinished.connect(self._on_load_finished)
 
-        resources_dir = os.path.join(_PROJECT_ROOT, "resources")
+        resources_dir = _resolve_resources_dir()
         modified_template = HTML_TEMPLATE.replace("</style>", WEB_EXTRA_STYLES_CSS + "\n</style>", 1)
         initial_font_css = build_web_dynamic_theme_css()
         final_html = modified_template.replace("/*DYNAMIC_FONT*/", initial_font_css)
@@ -525,8 +547,8 @@ class ChatViewController(QWidget):
     ) -> None:
         """ارسال کل تاریخچه رندرشده به تابع `initChat` در نمای وب."""
         self._is_generating_ui = bool(is_generating)
-        js_payload = json.dumps(html_parts, ensure_ascii=False)
-        js_user_meta = json.dumps(user_messages_meta, ensure_ascii=False)
+        js_payload = _safe_js_json(html_parts)
+        js_user_meta = _safe_js_json(user_messages_meta)
         gen_flag_js = "true" if self._is_generating_ui else "false"
 
         js_code = (

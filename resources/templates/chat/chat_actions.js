@@ -226,6 +226,10 @@ function toggleRegenMenu(event, msgIdx) {
         event.preventDefault();
         event.stopPropagation();
     }
+    if (document.body.classList.contains('is-generating')) {
+        closeAllRegenMenus();
+        return;
+    }
 
     let group = document.querySelector(`.regen-split-group[data-msg-idx="${msgIdx}"]`);
     if (!group) return;
@@ -259,6 +263,9 @@ function onRegenOptionSelect(event, msgIdx, mode) {
         event.stopPropagation();
     }
     closeAllRegenMenus();
+    if (document.body.classList.contains('is-generating')) {
+        return;
+    }
     let selectedMode = mode || 'normal';
     window.location.href = `http://app.action/regenerate?idx=${msgIdx}&mode=${encodeURIComponent(selectedMode)}`;
 }
@@ -591,8 +598,14 @@ function onTechPillToggle(pillEl) {
 }
 
 function onInteractiveFormSubmit(msgIdx, formId, btnEl) {
-    let formCard = btnEl.closest('.gen-form-card');
+    if (document.body.classList.contains('is-generating')) {
+        return;
+    }
+    let formCard = btnEl ? btnEl.closest('.gen-form-card') : null;
     if (!formCard) return;
+    if (formCard.getAttribute('data-submitted') === 'true') {
+        return;
+    }
 
     let selections = {};
 
@@ -622,6 +635,9 @@ function onInteractiveFormSubmit(msgIdx, formId, btnEl) {
 }
 
 function onActionChipClick(msgIdx, chipLabel, chipPrompt) {
+    if (document.body.classList.contains('is-generating')) {
+        return;
+    }
     triggerPythonAction('chip_click', msgIdx, {
         label: chipLabel,
         prompt: chipPrompt || chipLabel

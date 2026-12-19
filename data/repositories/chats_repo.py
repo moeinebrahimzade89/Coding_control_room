@@ -52,16 +52,19 @@ def _normalize_chat_row(row: sqlite3.Row) -> dict:
     return chat
 
 
-def load_chats() -> list:
+def load_chats() -> List[dict]:
     """
-    تمام گفتگوهای ذخیره‌شده را برمی‌گرداند؛ گفتگوهای پین‌شده همواره در بالاترین بخش لیست
-    و بر اساس جدیدترین زمان پین شدن (`pinned_at DESC`) و سپس سایر گفتگوها بر اساس جدیدترین زمان قرار می‌گیرند.
+    بارگذاری فهرست گفتگوها از SQLite با اولویت گفتگوهای پین‌شده در بالای لیست
+    و مرتب‌سازی نزولی بر اساس زمان آخرین به‌روزرسانی یا ایجاد.
     """
-    chats = []
+    chats: List[dict] = []
     try:
         with _get_connection() as conn:
             rows = conn.execute(
-                "SELECT * FROM chats ORDER BY is_pinned DESC, pinned_at DESC, COALESCE(updated_at, created_at) DESC"
+                """
+                SELECT * FROM chats
+                ORDER BY is_pinned DESC, pinned_at DESC, COALESCE(updated_at, created_at) DESC
+                """
             ).fetchall()
             for row in rows:
                 chats.append(_normalize_chat_row(row))
@@ -76,9 +79,12 @@ def get_chat_by_id(chat_id: str) -> Optional[dict]:
     همراه با فیلدهای `is_pinned` (نوع bool) و `pinned_at`.
     جایگزین فراخوانی سنگین load_chats در پردازش‌های پس‌زمینه.
     """
+    clean_id = str(chat_id or "").strip()
+    if not clean_id:
+        return None
     try:
         with _get_connection() as conn:
-            row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            row = conn.execute("SELECT * FROM chats WHERE id = ?", (clean_id,)).fetchone()
             if row:
                 return _normalize_chat_row(row)
     except sqlite3.Error:
@@ -198,7 +204,7 @@ def create_chat(
     return chat_dict
 
 
-def update_chat(chat: dict) -> None:
+def update_chat(chat: dict, *, touch_updated_at: bool = True) -> None:
     """
     فقط یک گفتگوی خاص را (بدون دست زدن به بقیه تاریخچه و بدون تغییر مقادیر `is_pinned` و `pinned_at`)
     در دیتابیس آپدیت می‌کند.
@@ -207,6 +213,8 @@ def update_chat(chat: dict) -> None:
       نشانگر `last_memory_msg_id` به صورت خودکار به سقف طول جدید پیام‌ها محدود می‌شود تا پیام‌های بعدی
       در همگام‌سازی حافظه از دست نروند.
     - در صورت وجود کلید `use_memory` در دیکشنری چت، وضعیت اختصاصی حافظه این گفتگو نیز همگام‌سازی می‌شود.
+    - در حالت پیش‌فرض (`touch_updated_at=True`)، ستون `updated_at` در SQLite و کلید `chat["updated_at"]`
+      به زمان فعلی ISO به‌روزرسانی می‌شوند.
     """
     if not isinstance(chat, dict) or not chat.get("id"):
         return
@@ -217,46 +225,38 @@ def update_chat(chat: dict) -> None:
         msg_count = len(clean_messages)
         messages_json = "[]" if not clean_messages else json.dumps(clean_messages, ensure_ascii=False)
         has_use_memory = ("use_memory" in chat) and (chat.get("use_memory") is not None)
+        now_iso = datetime.now().isoformat(timespec="seconds") if touch_updated_at else None
+
+        set_clauses = [
+            "title = ?",
+            "color = ?",
+            "messages = ?",
+            "last_memory_msg_id = MIN(COALESCE(last_memory_msg_id, 0), ?)",
+        ]
+        params: list = [
+            chat.get("title", "بدون عنوان"),
+            chat.get("color", "#808080"),
+            messages_json,
+            msg_count,
+        ]
+
+        if has_use_memory:
+            use_memory_flag = 1 if chat.get("use_memory") else 0
+            set_clauses.append("use_memory = ?")
+            params.append(use_memory_flag)
+
+        if touch_updated_at and now_iso is not None:
+            set_clauses.append("updated_at = ?")
+            params.append(now_iso)
+
+        params.append(chat["id"])
+        sql = f"UPDATE chats SET {', '.join(set_clauses)} WHERE id = ?"
+
         with _get_connection() as conn:
-            if has_use_memory:
-                use_memory_flag = 1 if chat.get("use_memory") else 0
-                conn.execute(
-                    """
-                    UPDATE chats
-                    SET title = ?,
-                        color = ?,
-                        messages = ?,
-                        last_memory_msg_id = MIN(COALESCE(last_memory_msg_id, 0), ?),
-                        use_memory = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        chat.get("title", "بدون عنوان"),
-                        chat.get("color", "#808080"),
-                        messages_json,
-                        msg_count,
-                        use_memory_flag,
-                        chat["id"],
-                    ),
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE chats
-                    SET title = ?,
-                        color = ?,
-                        messages = ?,
-                        last_memory_msg_id = MIN(COALESCE(last_memory_msg_id, 0), ?)
-                    WHERE id = ?
-                    """,
-                    (
-                        chat.get("title", "بدون عنوان"),
-                        chat.get("color", "#808080"),
-                        messages_json,
-                        msg_count,
-                        chat["id"],
-                    ),
-                )
+            conn.execute(sql, tuple(params))
+
+        if touch_updated_at and now_iso is not None:
+            chat["updated_at"] = now_iso
     except sqlite3.Error:
         pass
 

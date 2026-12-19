@@ -473,6 +473,7 @@ class _SidebarChatItemWidget(QWidget):
                         background-color: rgba({accent_rgb}, {bg_alpha});
                         border: 1px solid rgba({accent_rgb}, {border_alpha});
                         border-radius: 6px;
+                        margin: 3px 2px;
                     }}
                 """)
             else:
@@ -481,6 +482,7 @@ class _SidebarChatItemWidget(QWidget):
                         background-color: transparent;
                         border: 1px solid transparent;
                         border-radius: 6px;
+                        margin: 3px 2px;
                     }
                 """)
             self._applied_style_sig = style_sig
@@ -516,6 +518,8 @@ class SidebarWidget(QWidget):
     chat_deleted = Signal(str)         # وقتی چتی حذف می‌شود (تا اگر باز بود، پنل چت پاک شود)
     pin_chat_requested = Signal(str)   # وقتی کاربر از منوی سه‌نقطه درخواست پین/آنپین گفتگو می‌دهد
     search_requested = Signal()        # وقتی کاربر روی دکمه آیکون ذره‌بین جستجو کلیک می‌کند
+    chat_renamed = Signal(str, str)        # (chat_id, new_title) پس از تغییر عنوان دستی در سایدبار
+    chat_color_changed = Signal(str, str)  # (chat_id, new_color_hex) پس از تغییر رنگ دستی در سایدبار
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -667,6 +671,11 @@ class SidebarWidget(QWidget):
         cid = current_item.data(Qt.ItemDataRole.UserRole)
         return str(cid) if cid else None
 
+    @staticmethod
+    def _chat_activity_timestamp(chat: dict) -> str:
+        """استخراج زمان آخرین فعالیت گفتگو (`updated_at` با پشتیبان `created_at`) هم‌تراز با SQLite."""
+        return str(chat.get("updated_at") or chat.get("created_at") or "")
+
     def _sort_chat_groups(self) -> tuple[list[dict], list[dict]]:
         """
         جداسازی گفتگوها به دو گروه `pinned` و `unpinned` و مرتب‌سازی هر گروه مطابق
@@ -677,21 +686,21 @@ class SidebarWidget(QWidget):
 
         if self.current_sort_mode == "time":
             pinned_chats.sort(
-                key=lambda c: (str(c.get("pinned_at") or ""), str(c.get("created_at") or "")),
+                key=lambda c: (str(c.get("pinned_at") or ""), self._chat_activity_timestamp(c)),
                 reverse=self.time_descending,
             )
             unpinned_chats.sort(
-                key=lambda c: str(c.get("created_at") or ""),
+                key=self._chat_activity_timestamp,
                 reverse=self.time_descending,
             )
         else:
-            # ابتدا مرتب‌سازی ثانویه بر اساس جدیدترین زمان (پین/ایجاد)، سپس مرتب‌سازی پایدار بر اساس معیار انتخابی
+            # ابتدا مرتب‌سازی ثانویه بر اساس جدیدترین زمان فعالیت/پین، سپس مرتب‌سازی پایدار بر اساس معیار انتخابی
             pinned_chats.sort(
-                key=lambda c: (str(c.get("pinned_at") or ""), str(c.get("created_at") or "")),
+                key=lambda c: (str(c.get("pinned_at") or ""), self._chat_activity_timestamp(c)),
                 reverse=True,
             )
             unpinned_chats.sort(
-                key=lambda c: str(c.get("created_at") or ""),
+                key=self._chat_activity_timestamp,
                 reverse=True,
             )
 
@@ -863,7 +872,10 @@ class SidebarWidget(QWidget):
             new_title = dialog.textValue().strip()
             if new_title:
                 chat["title"] = new_title
-                storage.update_chat(chat)
+                try:
+                    storage.update_chat(chat, touch_updated_at=False)
+                except TypeError:
+                    storage.update_chat(chat)
 
                 for i, c in enumerate(self.chats):
                     if c["id"] == chat_id:
@@ -876,6 +888,8 @@ class SidebarWidget(QWidget):
                     if isinstance(widget, _SidebarChatItemWidget):
                         widget.update_text(chat["language"], new_title)
 
+                self.chat_renamed.emit(str(chat_id), new_title)
+
     def change_chat_color(self, chat_id: str, new_color_hex: str) -> None:
         """ذخیره و اعمال رنگ انتخاب‌شده از زیرمنو"""
         fresh_chat = storage.get_chat_by_id(chat_id)
@@ -884,7 +898,10 @@ class SidebarWidget(QWidget):
             return
 
         chat["color"] = new_color_hex
-        storage.update_chat(chat)
+        try:
+            storage.update_chat(chat, touch_updated_at=False)
+        except TypeError:
+            storage.update_chat(chat)
 
         for i, c in enumerate(self.chats):
             if c["id"] == chat_id:
@@ -894,6 +911,11 @@ class SidebarWidget(QWidget):
         item = self._find_list_item(chat_id)
         if item:
             item.setData(int(Qt.ItemDataRole.UserRole) + 1, new_color_hex)
+
+        if self.current_sort_mode == "color":
+            self.refresh_list()
+
+        self.chat_color_changed.emit(str(chat_id), new_color_hex)
 
     def remove_chat_item(self, chat_id: str) -> None:
         """
@@ -952,6 +974,7 @@ class SidebarWidget(QWidget):
         color_hex: Optional[str] = None,
         is_pinned: Optional[bool] = None,
         pinned_at: Optional[str] = None,
+        updated_at: Optional[str] = None,
     ) -> None:
         for chat in self.chats:
             if chat["id"] == chat_id:
@@ -962,9 +985,11 @@ class SidebarWidget(QWidget):
                 if is_pinned is not None:
                     chat["is_pinned"] = bool(is_pinned)
                     chat["pinned_at"] = pinned_at if chat["is_pinned"] else None
+                if updated_at:
+                    chat["updated_at"] = str(updated_at)
                 break
 
-        if is_pinned is not None:
+        if is_pinned is not None or (updated_at and self.current_sort_mode == "time"):
             self.refresh_list()
             return
 

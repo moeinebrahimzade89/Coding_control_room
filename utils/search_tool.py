@@ -5,8 +5,8 @@
 معماری ۴ لایه‌ای ضدقطعی (Anti-Freeze 4-Layer Hybrid):
 ۱. لایه اول: جستجوی اولیه با Tavily API (سریع و دقیق برای AI)
 ۲. لایه دوم: جستجوی جایگزین با Serper.dev API (پایدار بر پایه موتور گوگل)
-۳. لایه سوم: جستجوی پشتیبان با DDGS با قطع‌کننده غیرمسدودکننده ۶ ثانیه‌ای (`shutdown(wait=False)`)
-۴. لایه چهارم: جستجوی موازی SearxNG با خروج زودهنگام واقعی (Early Exit) و تایم‌اوت سراسری ۸ ثانیه‌ای
+۳. لایه سوم: جستجوی پشتیبان با DDGS در ترد `daemon=True` با تایم‌اوت ۶ ثانیه‌ای بدون مسدود کردن خروج برنامه
+۴. لایه چهارم: جستجوی موازی SearxNG با تردهای `daemon=True`، خروج زودهنگام واقعی (Early Exit) و تایم‌اوت سراسری ۸ ثانیه‌ای
 
 * پشتیبانی از جستجوی ترتیبی در چندین دامنه دلخواه به صورت آرایه یا رشته.
 * کنترل سراسری: محدود کردن خروجی نهایی به حداکثر ۵ لینک با مکانیزم خروج زودهنگام.
@@ -14,9 +14,12 @@
 
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import os
+import queue
+import sys
+import threading
+import time
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlparse
 
@@ -58,13 +61,26 @@ def _extract_clean_domain(raw_entry: str) -> str:
     return domain.strip().lower()
 
 
+def _resolve_data_file_candidates(filename: str) -> List[str]:
+    """فهرست مسیرهای مجاز برای فایل‌های پوشه data/ در هر دو حالت سورس و PyInstaller."""
+    candidates: List[str] = []
+    if getattr(sys, "frozen", False):
+        exe_root = os.path.dirname(os.path.abspath(sys.executable))
+        candidates.append(os.path.join(exe_root, "data", filename))
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = os.path.join(str(meipass), "data", filename)
+            if bundled not in candidates:
+                candidates.append(bundled)
+    else:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        project_root = os.path.dirname(current_dir)
+        candidates.append(os.path.join(project_root, "data", filename))
+    return candidates
+
+
 def load_approved_sites() -> List[str]:
     """بارگذاری لیست دامنه‌های معتبر برای جستجو از فایل data/site.txt (با پشتیبانی از JSON و لیست پیش‌فرض)."""
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(current_dir)
-    site_txt_path = os.path.join(project_root, "data", "site.txt")
-    json_path = os.path.join(project_root, "data", "approved_sites.json")
-
     default_sites = [
         "stackoverflow.com",
         "github.com",
@@ -75,30 +91,32 @@ def load_approved_sites() -> List[str]:
     ]
 
     # ۱. اولویت اول: خواندن از فایل متنی data/site.txt و پاکسازی آدرس‌ها
-    try:
-        if os.path.exists(site_txt_path):
-            sites: List[str] = []
-            with open(site_txt_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    domain = _extract_clean_domain(line)
-                    if domain and domain not in sites:
-                        sites.append(domain)
-            if sites:
-                return sites
-    except Exception:
-        pass
-
-    # ۲. اولویت دوم (پشتیبانی سازگار): خواندن از approved_sites.json در صورت وجود
-    try:
-        if os.path.exists(json_path):
-            with open(json_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                raw_list = data.get("sites", [])
-                sites = [_extract_clean_domain(s) for s in raw_list if _extract_clean_domain(s)]
+    for site_txt_path in _resolve_data_file_candidates("site.txt"):
+        try:
+            if os.path.isfile(site_txt_path):
+                sites: List[str] = []
+                with open(site_txt_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        domain = _extract_clean_domain(line)
+                        if domain and domain not in sites:
+                            sites.append(domain)
                 if sites:
                     return sites
-    except Exception:
-        pass
+        except Exception:
+            continue
+
+    # ۲. اولویت دوم (پشتیبانی سازگار): خواندن از approved_sites.json در صورت وجود
+    for json_path in _resolve_data_file_candidates("approved_sites.json"):
+        try:
+            if os.path.isfile(json_path):
+                with open(json_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    raw_list = data.get("sites", [])
+                    sites = [_extract_clean_domain(s) for s in raw_list if _extract_clean_domain(s)]
+                    if sites:
+                        return sites
+        except Exception:
+            continue
 
     return default_sites
 
@@ -246,23 +264,27 @@ def _ddgs_search_sync(query: str, site_domain: str, max_results: int) -> List[Di
 
 
 def _ddgs_search_async(query: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
-    """اجرای لایه سوم در یک رشته مجزا (Thread) با قطع‌کننده غیرمسدودکننده ۶ ثانیه‌ای"""
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(_ddgs_search_sync, query, site_domain, max_results)
-    try:
-        return future.result(timeout=6.0)
-    except concurrent.futures.TimeoutError:
-        future.cancel()
+    """اجرای لایه سوم در یک ترد daemon با تایم‌اوت ۶ ثانیه‌ای بدون مسدود کردن خروج برنامه."""
+    result_holder: List[List[Dict[str, Any]]] = []
+    done_event = threading.Event()
+
+    def _worker() -> None:
+        try:
+            res = _ddgs_search_sync(query, site_domain, max_results)
+            result_holder.append(res)
+        except Exception as exc:
+            print(f"[Search Engine] DDGS fallback failed: {exc}")
+        finally:
+            done_event.set()
+
+    t = threading.Thread(target=_worker, name="ccr-ddgs-search", daemon=True)
+    t.start()
+
+    if not done_event.wait(timeout=6.0):
         print("[Search Engine] DDGS timeout! Dropping request to save UI performance.")
         return []
-    except Exception as e:
-        print(f"[Search Engine] DDGS fallback failed: {e}")
-        return []
-    finally:
-        try:
-            executor.shutdown(wait=False, cancel_futures=True)
-        except TypeError:
-            executor.shutdown(wait=False)
+
+    return result_holder[0] if result_holder else []
 
 
 def _parse_searxng_html(html_text: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
@@ -307,9 +329,13 @@ def _fetch_single_searxng(
     query: str,
     site_domain: str,
     max_results: int,
+    stop_event: Optional[threading.Event] = None,
 ) -> List[Dict[str, Any]]:
     """تابع کمکی برای ارسال درخواست با جعل TLS مرورگر کروم واقعی و استخراج HTML"""
     if not _has_curl_bs4 or curl_requests is None:
+        return []
+
+    if stop_event is not None and stop_event.is_set():
         return []
 
     url = f"{instance.rstrip('/')}/search"
@@ -326,7 +352,7 @@ def _fetch_single_searxng(
         if response.status_code == 200:
             results = _parse_searxng_html(response.text, site_domain, max_results)
 
-            if not results:
+            if not results and (stop_event is None or not stop_event.is_set()):
                 response = curl_requests.get(
                     url,
                     params={"q": query},
@@ -347,7 +373,7 @@ def _fetch_single_searxng(
 
 
 def _searxng_search_parallel(query: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
-    """لایه چهارم: اجرای موازی روی سرورهای SearxNG با خروج زودهنگام واقعی و بدون انتظار برای سرورهای کند"""
+    """لایه چهارم: اجرای موازی با تردهای daemon روی سرورهای SearxNG همراه با خروج زودهنگام واقعی."""
     if not _has_curl_bs4:
         print("[Search Engine] SearxNG layer skipped. Libraries 'curl_cffi' or 'beautifulsoup4' are missing.")
         return []
@@ -365,31 +391,49 @@ def _searxng_search_parallel(query: str, site_domain: str, max_results: int) -> 
         "https://searx.dresden.network/",
     ]
 
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(instances))
-    future_to_instance = {
-        executor.submit(_fetch_single_searxng, inst, query, site_domain, max_results): inst
-        for inst in instances
-    }
+    result_queue: "queue.Queue[tuple[str, List[Dict[str, Any]]]]" = queue.Queue()
+    stop_event = threading.Event()
+
+    def _worker(inst: str) -> None:
+        res: List[Dict[str, Any]] = []
+        try:
+            if not stop_event.is_set():
+                res = _fetch_single_searxng(inst, query, site_domain, max_results, stop_event=stop_event)
+        except Exception as exc:
+            print(f"[Search Engine] SearxNG instance {inst} parallel error: {exc}")
+        finally:
+            result_queue.put((inst, res))
+
+    for idx, inst in enumerate(instances):
+        t = threading.Thread(
+            target=_worker,
+            args=(inst,),
+            name=f"ccr-searxng-{idx}",
+            daemon=True,
+        )
+        t.start()
+
+    deadline = time.monotonic() + 8.0
+    completed = 0
+    total = len(instances)
 
     try:
-        for future in concurrent.futures.as_completed(future_to_instance, timeout=8.0):
-            inst = future_to_instance[future]
+        while completed < total:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                print("[Search Engine] SearxNG parallel search timed out after 8.0s.")
+                break
             try:
-                result = future.result()
-                if result:
-                    print(f"[Search Engine] SearxNG parallel success with instance: {inst}")
-                    return result
-            except Exception as e:
-                print(f"[Search Engine] SearxNG instance {inst} parallel error: {e}")
-    except concurrent.futures.TimeoutError:
-        print("[Search Engine] SearxNG parallel search timed out after 8.0s.")
+                inst, res = result_queue.get(timeout=remaining)
+            except queue.Empty:
+                print("[Search Engine] SearxNG parallel search timed out after 8.0s.")
+                break
+            completed += 1
+            if res:
+                print(f"[Search Engine] SearxNG parallel success with instance: {inst}")
+                return res
     finally:
-        for f in future_to_instance:
-            f.cancel()
-        try:
-            executor.shutdown(wait=False, cancel_futures=True)
-        except TypeError:
-            executor.shutdown(wait=False)
+        stop_event.set()
 
     return []
 

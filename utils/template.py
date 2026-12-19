@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Dict
 
@@ -34,8 +35,29 @@ from utils.assessment_template import (
 # ۱. تعریف مسیرهای مطلق پوشه پروژه، آیکون‌ها و قالب‌ها (مستقل از cwd)
 # ===================================================================
 
-PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
-RESOURCES_DIR: Path = PROJECT_ROOT / "resources"
+def _resolve_project_root() -> Path:
+    """تشخیص مسیر ریشه پروژه در هر دو حالت اجرای سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def _resolve_resources_dir() -> Path:
+    """تشخیص مسیر پوشه `resources/` سازگار با `sys.frozen` و `sys._MEIPASS`."""
+    primary = _resolve_project_root() / "resources"
+    if getattr(sys, "frozen", False):
+        if (primary / "templates").is_dir():
+            return primary
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = Path(str(meipass)).resolve() / "resources"
+            if (bundled / "templates").is_dir():
+                return bundled
+    return primary
+
+
+PROJECT_ROOT: Path = _resolve_project_root()
+RESOURCES_DIR: Path = _resolve_resources_dir()
 TEMPLATES_DIR: Path = RESOURCES_DIR / "templates"
 ICONS_DIR: Path = RESOURCES_DIR / "icons"
 

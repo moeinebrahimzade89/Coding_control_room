@@ -26,6 +26,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -60,7 +61,15 @@ logger = logging.getLogger("ccr.plugins.manager")
 # ۱. ثابت‌های امنیتی، مسیرها و وضعیت‌های رسمی افزونه
 # ===================================================================
 
-PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+
+def _resolve_project_root() -> Path:
+    """تشخیص مسیر پایدار ریشه برنامه در هر دو حالت سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+PROJECT_ROOT: Path = _resolve_project_root()
 DEFAULT_PLUGINS_DIR: Path = PROJECT_ROOT / "data" / "plugins"
 
 # محدودیت‌های امنیتی دفاع در برابر Zip Bomb
@@ -81,6 +90,30 @@ PLUGIN_MODULE_PREFIX: str = "ccr_plugin_"
 
 # الگوی تشخیص درایو ویندوزی یا مسیر نامعتبر در نام اعضای ZIP
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
+
+
+def _clear_readonly_and_retry(func: Callable[..., Any], path: str, _exc_info: Any = None) -> None:
+    """رفع ویژگی ReadOnly روی فایل‌ها/پوشه‌های ویندوز و تلاش مجدد هنگام حذف پوشه افزونه."""
+    try:
+        mode = stat.S_IRWXU if os.path.isdir(path) else (stat.S_IWRITE | stat.S_IREAD)
+        os.chmod(path, mode)
+        func(path)
+    except OSError:
+        pass
+
+
+def _rmtree_force(target_dir: Path, *, ignore_errors: bool = False) -> None:
+    """حذف ایمن پوشه حتی در صورت وجود فایل‌های ReadOnly (سازگار با Python 3.10 تا 3.13+)."""
+    if not target_dir.exists():
+        return
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(target_dir, onexc=_clear_readonly_and_retry)
+        else:
+            shutil.rmtree(target_dir, onerror=_clear_readonly_and_retry)
+    except Exception:
+        if not ignore_errors:
+            raise
 
 
 # ===================================================================
@@ -410,6 +443,19 @@ class PluginManager(QObject):
                     rec = self._records[pid]
                     rec.manifest = manifest
                     rec.plugin_dir = child.resolve()
+                    # اگر افزونه هم‌اکنون در حافظه بارگذاری نشده (مثلاً پس از unload_all_plugins در Rollback آپدیت)،
+                    # وضعیت enabled/error آن را با حقیقت پایدار SQLite همگام کن
+                    if rec.instance is None and pid in db_states:
+                        raw_en = db_row.get("enabled", 1)
+                        db_en = bool(int(raw_en)) if raw_en is not None else True
+                        db_st = str(db_row.get("status", "ok") or "ok").strip().lower()
+                        if db_st == STATUS_ERROR:
+                            rec.status = STATUS_ERROR
+                            rec.enabled = False
+                            rec.last_error = str(db_row.get("last_error", "") or "")
+                        else:
+                            rec.status = STATUS_DISABLED
+                            rec.enabled = db_en
                     continue
 
                 raw_enabled = db_row.get("enabled", 1)
@@ -715,13 +761,13 @@ class PluginManager(QObject):
                 except Exception as copy_err:
                     # بازگردانی نسخه قبلی در صورت بروز خطای نوشتن روی دیسک
                     if final_dir.exists():
-                        shutil.rmtree(final_dir, ignore_errors=True)
+                        _rmtree_force(final_dir, ignore_errors=True)
                     if backup_dir and backup_dir.exists():
                         shutil.move(str(backup_dir), str(final_dir))
                     raise PluginError(f"خطا در کپی فایل‌های افزونه به مسیر نهایی: {copy_err}") from copy_err
                 else:
                     if backup_dir and backup_dir.exists():
-                        shutil.rmtree(backup_dir, ignore_errors=True)
+                        _rmtree_force(backup_dir, ignore_errors=True)
 
                 now_iso = datetime.now().isoformat(timespec="seconds")
                 with self._lock:
@@ -915,6 +961,7 @@ class PluginManager(QObject):
         target_status: str = STATUS_DISABLED,
         keep_error: bool = False,
         emit_signal: bool = True,
+        preserve_enabled: bool = False,
     ) -> bool:
         """
         تخلیه کامل یک افزونه از حافظه:
@@ -936,7 +983,8 @@ class PluginManager(QObject):
             rec.context = None
             rec.module_name = ""
             rec.status = target_status
-            rec.enabled = False
+            if not preserve_enabled:
+                rec.enabled = False
             if not keep_error:
                 rec.last_error = ""
 
@@ -1031,7 +1079,7 @@ class PluginManager(QObject):
             resolved_dir = plugin_dir.resolve()
             resolved_dir.relative_to(self.plugins_dir.resolve())
             if resolved_dir.exists() and resolved_dir.is_dir():
-                shutil.rmtree(resolved_dir)
+                _rmtree_force(resolved_dir, ignore_errors=False)
         except Exception as exc:
             logger.error("Failed to remove plugin directory '%s': %s", plugin_dir, exc)
             return False, f"خطا در حذف پوشه فایل‌های افزونه «{plugin_name}»:\n{exc}"
@@ -1045,14 +1093,21 @@ class PluginManager(QObject):
         return True, f"افزونه «{plugin_name}» به‌طور کامل حذف شد."
 
     def unload_all_plugins(self) -> None:
-        """تخلیه مرتب تمام افزونه‌های فعال هنگام خروج از برنامه."""
+        """تخلیه مرتب تمام افزونه‌های فعال هنگام خروج از برنامه یا آماده‌سازی آپدیت."""
         with self._lock:
             pids = list(self._records.keys())
         for pid in pids:
             try:
                 rec = self.get_plugin(pid)
                 if rec and rec.instance is not None:
-                    self.unload_plugin(pid, target_status=rec.status, keep_error=True, emit_signal=False)
+                    next_status = STATUS_ERROR if rec.status == STATUS_ERROR else STATUS_DISABLED
+                    self.unload_plugin(
+                        pid,
+                        target_status=next_status,
+                        keep_error=True,
+                        emit_signal=False,
+                        preserve_enabled=True,
+                    )
             except Exception:
                 pass
 

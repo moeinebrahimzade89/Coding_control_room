@@ -159,6 +159,46 @@ def build_panel_stylesheet(tokens: Optional[Dict[str, Any]] = None) -> str:
             border: 1.5px solid {t['accent']};
             background-color: rgba({t['panel_rgb']}, 0.95);
         }}
+        QComboBox#evalModelCombo {{
+            background-color: {t['panel']};
+            color: {t['text']};
+            border: 1px solid {t['border']};
+            border-radius: 8px;
+            padding: 4px 24px 4px 6px;
+            text-align: left;
+        }}
+        QComboBox#evalModelCombo::drop-down {{
+            subcontrol-origin: padding;
+            subcontrol-position: top right;
+            width: 24px;
+            border: none;
+            background-color: transparent;
+        }}
+        QComboBox#evalModelCombo QAbstractItemView {{
+            background-color: {t['panel']};
+            color: {t['text']};
+            border: 1px solid {t['border']};
+            border-radius: 4px;
+            selection-background-color: {t['accent']};
+            outline: none;
+        }}
+        QComboBox#evalModelCombo QAbstractItemView::item {{
+            min-height: 24px;
+            padding: 6px 10px;
+            background-color: {t['panel']};
+            color: {t['text']};
+        }}
+        QComboBox#evalModelCombo QAbstractItemView::item:selected {{
+            background-color: {t['accent']};
+            color: white;
+        }}
+        QComboBox#evalModelCombo QAbstractItemView::item:hover {{
+            background-color: {t['hover']};
+            color: {t['text']};
+        }}
+        QComboBox#evalModelCombo:focus {{
+            border: 1px solid {t['accent']};
+        }}
     """
 
 

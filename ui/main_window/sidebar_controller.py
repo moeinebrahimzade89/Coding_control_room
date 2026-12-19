@@ -29,7 +29,7 @@ class SidebarController(QObject):
     """کنترلر تخصصی مدیریت فهرست تاریخچه گفتگوها، عملیات پین و پنجره جستجوی پیشرفته."""
 
     def __init__(self, window: "MainWindow") -> None:
-        super().__init__(window)
+        super().__init__(window if isinstance(window, QObject) else None)
         self.window = window
 
     def connect_signals(self) -> None:
@@ -44,6 +44,10 @@ class SidebarController(QObject):
             sidebar.pin_chat_requested.connect(self.on_toggle_chat_pin)
         if hasattr(sidebar, "search_requested"):
             sidebar.search_requested.connect(self.open_search_dialog)
+        if hasattr(sidebar, "chat_renamed"):
+            sidebar.chat_renamed.connect(self.on_chat_renamed)
+        if hasattr(sidebar, "chat_color_changed"):
+            sidebar.chat_color_changed.connect(self.on_chat_color_changed)
 
         chat_panel.chat_created.connect(sidebar.add_new_chat)
         chat_panel.chat_discarded.connect(sidebar.remove_chat_item)
@@ -119,6 +123,38 @@ class SidebarController(QObject):
         curr_chat = getattr(self.window.chat_panel, "current_chat", None)
         if isinstance(curr_chat, dict) and curr_chat.get("id") == deleted_chat_id:
             self.on_new_chat_requested()
+
+    def on_chat_renamed(self, chat_id: str, new_title: str) -> None:
+        """
+        همگام‌سازی فوری عنوان دستی ویرایش‌شده در سایدبار با `chat_panel.current_chat`
+        تا هنگام ارسال پیام بعدی یا خروجی PDF/MD، عنوان قدیمی بازنویسی نشود.
+        """
+        clean_id = str(chat_id or "").strip()
+        clean_title = str(new_title or "").strip()
+        if not clean_id or not clean_title:
+            return
+
+        chat_panel = getattr(self.window, "chat_panel", None)
+        curr_chat = getattr(chat_panel, "current_chat", None) if chat_panel is not None else None
+        if isinstance(curr_chat, dict) and str(curr_chat.get("id", "")) == clean_id:
+            curr_chat["title"] = clean_title
+            if curr_chat.get("needs_new_title"):
+                curr_chat["needs_new_title"] = False
+
+    def on_chat_color_changed(self, chat_id: str, new_color_hex: str) -> None:
+        """
+        همگام‌سازی فوری رنگ موضوع تغییریافته در سایدبار با `chat_panel.current_chat`
+        تا هنگام ارسال پیام بعدی یا شاخه‌سازی، رنگ قدیمی بازنویسی نشود.
+        """
+        clean_id = str(chat_id or "").strip()
+        clean_color = str(new_color_hex or "").strip()
+        if not clean_id or not clean_color:
+            return
+
+        chat_panel = getattr(self.window, "chat_panel", None)
+        curr_chat = getattr(chat_panel, "current_chat", None) if chat_panel is not None else None
+        if isinstance(curr_chat, dict) and str(curr_chat.get("id", "")) == clean_id:
+            curr_chat["color"] = clean_color
 
     def on_toggle_chat_pin(self, chat_id: str) -> None:
         """

@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+import json
 import os
-from typing import Any, Dict, Optional, Tuple
+import sys
+from typing import Any, Dict, Iterable, Optional, Tuple
 
-from PySide6.QtCore import QByteArray, Qt, Signal
+from PySide6.QtCore import QByteArray, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QGuiApplication,
@@ -26,6 +28,7 @@ from PySide6.QtGui import (
     QTextOption,
 )
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -33,6 +36,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStyledItemDelegate,
     QVBoxLayout,
+    QWidget,
 )
 
 from data import storage
@@ -42,7 +46,44 @@ from utils.file_processor import shorten_filename
 # تنظیمات مسیردهی برای دسترسی به آیکون‌ها
 # ===================================================================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
+
+
+def _resolve_project_root() -> str:
+    """تشخیص مسیر ریشه برنامه در هر دو حالت سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(CURRENT_DIR)
+
+
+def _resolve_icons_dir() -> str:
+    """یافتن مسیر پوشه `resources/icons` در حالت سورس و بسته PyInstaller (`_MEIPASS`)."""
+    primary = os.path.join(_resolve_project_root(), "resources", "icons")
+    if os.path.isdir(primary):
+        return primary
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = os.path.join(str(meipass), "resources", "icons")
+            if os.path.isdir(bundled):
+                return bundled
+    return primary
+
+
+def resolve_icon_png_dir() -> str:
+    """یافتن مسیر پوشه `resources/icon_png` در حالت سورس و بسته PyInstaller (`_MEIPASS`)."""
+    primary = os.path.join(_resolve_project_root(), "resources", "icon_png")
+    if os.path.isdir(primary):
+        return primary
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = os.path.join(str(meipass), "resources", "icon_png")
+            if os.path.isdir(bundled):
+                return bundled
+    return primary
+
+
+PROJECT_ROOT = _resolve_project_root()
 
 RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
 
@@ -50,29 +91,35 @@ RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
 _COLOR_ICON_CACHE: Dict[str, QIcon] = {}
 _THEME_ICON_CACHE: Dict[Tuple[str, str], QIcon] = {}
 
+# کش نسخه‌مند رنگ‌های سفارشی کاربر (مبتنی بر مسیر دیتابیس، نسل دیتابیس و متن JSON)
+_CUSTOM_ACCENTS_CACHE_SIG: Optional[Tuple[str, int, str]] = None
+_CUSTOM_ACCENTS_MAP: Dict[str, str] = {}
 
-def hex_to_rgb_str(hex_color: str, fallback: str = "229, 56, 59") -> str:
-    """تبدیل کد رنگ HEX به رشته تفکیک‌شده RGB (مانند '33, 33, 40') جهت استفاده در rgba()."""
-    color = QColor(hex_color)
+
+def hex_to_rgb_str(hex_color: str, default: str = "229, 56, 59") -> str:
+    """تبدیل کد رنگ HEX (یا نام رنگ معتبر) به رشته استاندارد `R, G, B` جهت استفاده در `rgba(...)`."""
+    raw = str(hex_color or "").strip()
+    if not raw:
+        return default
+    color = QColor(raw)
     if color.isValid():
         return f"{color.red()}, {color.green()}, {color.blue()}"
-    return fallback
+    return default
 
 
 # ===================================================================
-# ۱. پالت‌های رنگی پویا (تم‌ها و رنگ‌های مکمل همراه با توکن‌های شیشه‌ای و تحلیلی)
+# ۱. پالت تم‌های پایه (تاریک و روشن) و رنگ‌های مکمل (Accents)
 # ===================================================================
-
 THEMES: Dict[str, Dict[str, str]] = {
     "dark": {
-        "bg": "#17171c",
+        "bg": "#18181f",
         "panel": "#212128",
         "border": "#33333d",
         "text": "#f1f1f1",
         "muted": "#9a9aa5",
-        "hover": "#2a2a35",
+        "hover": "#2c2c36",
         "input_bg": "transparent",
-        # توکن‌های مکمل برای کامپوننت‌های تعاملی و سطوح شیشه‌ای (Glassmorphism)
+        # توکن‌های مکمل برای کامپوننت‌های تعاملی و سطوح شیشه‌ای در تم تاریک
         "panel_rgb": "33, 33, 40",
         "text_rgb": "241, 241, 241",
         "border_rgb": "51, 51, 61",
@@ -145,6 +192,25 @@ PROJECT_COLORS: Dict[str, str] = {
     "نامشخص / عمومی": "#808080",
 }
 
+# منبع واحد حقیقت نگاشت نام زبان‌های برنامه‌نویسی و مدل‌های هوش مصنوعی به فایل آیکون در resources/icon_png/
+MODEL_LANGUAGE_ICONS: Dict[str, str] = {
+    "Python": "python.png",
+    "C": "C.png",
+    "C++": "c++.png",
+    "JavaScript": "javascript.png",
+    "Java": "java.png",
+    "HTML": "html.png",
+    "Rust": "rust.png",
+    "Deepseek": "deepseek.png",
+    "GPT": "chatgpt.png",
+    "Gemma": "Gemma.png",
+    "Gemini": "gemin.png",
+    "Qwen": "qwen.png",
+    "Grok": "grok.png",
+    "Claude": "claude.png",
+    "GPT OSS 120": "chatgpt.png",
+}
+
 
 # ===================================================================
 # ۲. منبع واحد حقیقت پالت تم و توابع تولید آیکون (با کش ایمن)
@@ -173,6 +239,50 @@ def add_custom_accent(color_name: str, base_hex: str) -> None:
         }
 
 
+def ensure_custom_accents_loaded(*, force: bool = False) -> Dict[str, str]:
+    """
+    بارگذاری تنبل و همگام رنگ‌های سفارشی ذخیره‌شده (`custom_accents`) از SQLite به درون `ACCENTS`.
+    به لطف کش O(1) در `settings_repo` و بررسی امضای `(db_path, db_gen, raw_json)`،
+    در فراخوانی‌های تکراری هیچ پارس JSON مجددی انجام نمی‌شود و با تغییر دیتابیس خودکار تازه می‌گردد.
+    خروجی: کپی دیکشنری `{نام_فارسی_رنگ: hex_code}`.
+    """
+    global _CUSTOM_ACCENTS_CACHE_SIG, _CUSTOM_ACCENTS_MAP
+
+    try:
+        raw_json = storage.get_setting("custom_accents", "{}") or "{}"
+        db_path = storage.get_db_path() if hasattr(storage, "get_db_path") else ""
+        db_gen = storage.get_db_generation() if hasattr(storage, "get_db_generation") else 0
+    except Exception:
+        return dict(_CUSTOM_ACCENTS_MAP)
+
+    sig = (str(db_path), int(db_gen), str(raw_json))
+    if (
+        not force
+        and _CUSTOM_ACCENTS_CACHE_SIG == sig
+        and all(f"custom_{h.replace('#', '')}" in ACCENTS for h in _CUSTOM_ACCENTS_MAP.values())
+    ):
+        return dict(_CUSTOM_ACCENTS_MAP)
+
+    parsed_map: Dict[str, str] = {}
+    try:
+        loaded = json.loads(raw_json)
+        if isinstance(loaded, dict):
+            for fa_name, hex_code in loaded.items():
+                clean_name = str(fa_name or "").strip()
+                clean_hex = str(hex_code or "").strip()
+                if not clean_name or not clean_hex:
+                    continue
+                internal_key = f"custom_{clean_hex.replace('#', '')}"
+                add_custom_accent(internal_key, clean_hex)
+                parsed_map[clean_name] = clean_hex
+    except Exception:
+        pass
+
+    _CUSTOM_ACCENTS_CACHE_SIG = sig
+    _CUSTOM_ACCENTS_MAP = parsed_map
+    return dict(_CUSTOM_ACCENTS_MAP)
+
+
 def get_theme_palette(
     theme_mode: Optional[str] = None,
     accent_color: Optional[str] = None,
@@ -182,6 +292,8 @@ def get_theme_palette(
     - در صورت `None` بودن `theme_mode` یا `accent_color`، مقدار مؤثر از `storage` خوانده می‌شود.
     - هر فراخوانی یک دیکشنری کپی جدید برمی‌گرداند تا تغییر آن توسط مصرف‌کنندگان اثری روی سایر بخش‌ها نگذارد.
     """
+    ensure_custom_accents_loaded()
+
     eff_theme: Optional[str] = None
     eff_accent: Optional[str] = None
     if theme_mode is None or accent_color is None or accent_color not in ACCENTS:
@@ -286,7 +398,7 @@ def get_theme_icon(icon_filename: str, theme_mode: str) -> QIcon:
     if has_gui and cache_key in _THEME_ICON_CACHE:
         return _THEME_ICON_CACHE[cache_key]
 
-    icons_dir = os.path.join(PROJECT_ROOT, "resources", "icons")
+    icons_dir = _resolve_icons_dir()
     path = os.path.join(icons_dir, icon_filename)
     if not icon_filename or not os.path.isfile(path):
         return QIcon()
@@ -305,6 +417,42 @@ def get_theme_icon(icon_filename: str, theme_mode: str) -> QIcon:
     if has_gui:
         _THEME_ICON_CACHE[cache_key] = icon
     return icon
+
+
+def populate_icon_combo(
+    combo: QComboBox,
+    items: Iterable[str],
+    icon_size: int = 18,
+) -> None:
+    """
+    پر کردن یکپارچه `QComboBox` با آیکون زبان‌ها و مدل‌های هوش مصنوعی از `resources/icon_png/`:
+    - جهت هر دو کومبوباکس و لیست بازشوی آن (`combo.view()`) را چپ‌به‌راست تنظیم می‌کند.
+    - برای هر آیتم در صورت وجود فایل آیکون متناظر، آن را همراه با تراز چپ اضافه می‌نماید.
+    """
+    safe_size = max(1, int(icon_size))
+    combo.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+    view = combo.view()
+    if view is not None:
+        view.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+    combo.setIconSize(QSize(safe_size, safe_size))
+
+    icon_dir = resolve_icon_png_dir()
+    align_flags = int(
+        Qt.AlignmentFlag.AlignAbsolute
+        | Qt.AlignmentFlag.AlignLeft
+        | Qt.AlignmentFlag.AlignVCenter
+    )
+
+    for item_name in items:
+        label = str(item_name)
+        icon_file = MODEL_LANGUAGE_ICONS.get(label)
+        icon_path = os.path.join(icon_dir, icon_file) if icon_file else ""
+        item_idx = combo.count()
+        if icon_path and os.path.isfile(icon_path):
+            combo.addItem(QIcon(icon_path), label)
+        else:
+            combo.addItem(label)
+        combo.setItemData(item_idx, align_flags, Qt.ItemDataRole.TextAlignmentRole)
 
 
 def force_rtl(text_widget: Any) -> None:
@@ -330,7 +478,7 @@ class AttachmentChipWidget(QFrame):
 
     remove_requested = Signal(str)
 
-    def __init__(self, attachment: Any, parent: Optional[Any] = None) -> None:
+    def __init__(self, attachment: Any, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.attachment_id = getattr(attachment, "id", "")
         self.setObjectName("attachmentChip")
@@ -397,7 +545,7 @@ class AttachmentChipWidget(QFrame):
         self.remove_btn.setFixedSize(20, 20)
         self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_btn.setToolTip("حذف پیوست")
-        self.remove_btn.clicked.connect(lambda: self.remove_requested.emit(self.attachment_id))
+        self.remove_btn.clicked.connect(lambda _checked=False: self.remove_requested.emit(self.attachment_id))
 
         layout.addWidget(self.icon_lbl)
         layout.addLayout(text_col)
@@ -566,6 +714,9 @@ def build_stylesheet(
     accent_color: str = "red",
 ) -> str:
     """شیت استایل (QSS) کامل برنامه را با توجه به تم و رنگ مکمل محاسبه‌شده می‌سازد."""
+    if accent_color not in ACCENTS:
+        ensure_custom_accents_loaded()
+
     th = THEMES.get(theme_mode, THEMES["dark"])
     ac = ACCENTS.get(accent_color, ACCENTS["red"])
 
@@ -865,12 +1016,16 @@ __all__ = [
     "THEMES",
     "ACCENTS",
     "PROJECT_COLORS",
+    "MODEL_LANGUAGE_ICONS",
     "RIGHT",
     "hex_to_rgb_str",
     "add_custom_accent",
+    "ensure_custom_accents_loaded",
     "get_theme_palette",
     "create_color_icon",
     "get_theme_icon",
+    "resolve_icon_png_dir",
+    "populate_icon_combo",
     "clear_icon_caches",
     "force_rtl",
     "AttachmentChipWidget",

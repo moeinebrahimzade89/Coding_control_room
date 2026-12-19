@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent
@@ -41,35 +41,12 @@ from core.updater import (
     get_current_app_version,
     inspect_update_zip,
 )
-from data import storage
-from ui.widgets import ACCENTS, RIGHT, THEMES, hex_to_rgb_str
+from ui.widgets import RIGHT, get_theme_palette
 
 
 # ===================================================================
-# ۱. توابع کمکی پالت رنگی، فرمت‌دهی حجم و ساخت ویجت‌های واکنش‌گرا
+# ۱. توابع کمکی فرمت‌دهی حجم و ساخت ویجت‌های واکنش‌گرا
 # ===================================================================
-
-def _get_theme_palette() -> Dict[str, str]:
-    """استخراج توکن‌های رنگی تم فعال و رنگ مکمل برنامه برای هماهنگی کامل با سایر پنل‌ها."""
-    theme_mode, accent_key = storage.get_effective_theme_settings()
-    th = THEMES.get(theme_mode, THEMES["dark"])
-    ac = ACCENTS.get(accent_key, ACCENTS["red"])
-    return {
-        "theme_mode": theme_mode,
-        "bg": th["bg"],
-        "panel": th["panel"],
-        "border": th["border"],
-        "text": th["text"],
-        "muted": th["muted"],
-        "hover": th["hover"],
-        "panel_rgb": th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40"),
-        "text_rgb": th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241"),
-        "accent": ac["base"],
-        "accent_hover": ac["hover"],
-        "accent_pressed": ac["pressed"],
-        "accent_rgb": ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59"),
-    }
-
 
 def _format_size_bytes(size_bytes: int) -> str:
     """تبدیل حجم بر حسب بایت به رشته خوانا (B / KB / MB)."""
@@ -654,7 +631,7 @@ class UpdatePanel(QFrame):
 
     def apply_theme(self, *_args, **_kwargs) -> None:
         """به‌روزرسانی کامل استایل‌های پنل متناسب با تم تاریک/روشن و رنگ تاکیدی فعال برنامه."""
-        pal = _get_theme_palette()
+        pal = get_theme_palette()
         self.setStyleSheet(f"""
             QFrame#updatePanel {{
                 background-color: transparent;

@@ -55,6 +55,7 @@ from data.repositories.connection import (
     _normalize_search_text,
     _normalize_search_text_with_map,
     get_connection,
+    get_db_generation,
     get_db_path,
     normalize_search_text,
     prepare_for_update,
@@ -62,6 +63,7 @@ from data.repositories.connection import (
 )
 from data.repositories.memory_repo import (
     MEMORY_ENABLED_SETTING_KEY,
+    USER_MEMORY_REVISION_KEY,
     USER_MEMORY_SUMMARY_KEY,
     USER_MEMORY_UPDATED_AT_KEY,
     clear_user_memory,
@@ -71,6 +73,7 @@ from data.repositories.memory_repo import (
     get_unsynced_message_count,
     get_unsynced_messages,
     get_user_memory,
+    get_user_memory_revision,
     get_user_memory_updated_at,
     is_memory_enabled,
     mark_chat_memory_synced,
@@ -135,6 +138,7 @@ from data.repositories.settings_repo import (
     get_setting,
     get_theme_settings,
     get_ui_font,
+    invalidate_setting_cache,
     register_fonts,
     resolve_font_family,
     resolve_theme,
@@ -150,12 +154,12 @@ init_db()
 __all__ = [
     # زیرساخت اتصال، مسیر دیتابیس و آماده‌سازی آپدیت
     "DATA_DIR", "CURRENT_DIR", "PROJECT_ROOT", "DB_FILE", "DB_PATH",
-    "get_db_path", "set_db_path", "get_connection", "_get_connection",
+    "get_db_generation", "get_db_path", "set_db_path", "get_connection", "_get_connection",
     "normalize_search_text", "_normalize_search_text", "_normalize_search_text_with_map",
     "init_db", "prepare_for_update",
     # تنظیمات برنامه، فونت، تم و پوشه خروجی مشترک
     "EXPORT_DIR_SETTING_KEY", "register_fonts", "resolve_font_family",
-    "get_setting", "set_setting", "get_ui_font", "get_chat_font",
+    "invalidate_setting_cache", "get_setting", "set_setting", "get_ui_font", "get_chat_font",
     "resolve_theme", "get_theme_settings", "get_effective_theme_settings",
     "set_theme_settings", "get_export_dir", "set_export_dir",
     "get_pdf_export_path", "set_pdf_export_path",
@@ -165,13 +169,14 @@ __all__ = [
     "set_use_skill_profile_in_chat", "clear_skill_profile",
     # حافظه بلندمدت میان‌چتی
     "USER_MEMORY_SUMMARY_KEY", "MEMORY_ENABLED_SETTING_KEY", "USER_MEMORY_UPDATED_AT_KEY",
+    "USER_MEMORY_REVISION_KEY",
     "get_memory_enabled", "is_memory_enabled", "set_memory_enabled",
-    "get_user_memory", "get_user_memory_updated_at", "save_user_memory",
+    "get_user_memory", "get_user_memory_updated_at", "get_user_memory_revision", "save_user_memory",
     "update_user_memory_manual", "clear_user_memory", "reset_all_chat_memory_sync",
     "get_chat_memory_enabled", "set_chat_memory_enabled", "get_unsynced_messages",
     "get_unsynced_message_count", "mark_chat_memory_synced", "get_all_unsynced_chats",
     # گفتگوها و پین کردن
-    "load_chats", "get_chat_by_id", "set_chat_pinned", "toggle_chat_pin",
+    "_normalize_chat_row", "load_chats", "get_chat_by_id", "set_chat_pinned", "toggle_chat_pin",
     "create_chat", "update_chat", "delete_chat", "cleanup_empty_chats",
     # پیام‌ها، پیوست‌ها، ویرایش درون‌خطی و وضعیت تعاملی UI
     "sanitize_attachment_metadata", "get_chat_messages", "get_messages",

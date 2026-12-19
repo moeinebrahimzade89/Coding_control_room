@@ -13,16 +13,18 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import sys
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QParallelAnimationGroup,
+    QPoint,
     QPropertyAnimation,
     QSize,
     Qt,
@@ -62,12 +64,14 @@ from ui.main_window.styles import (
     build_main_window_full_stylesheet,
     create_valid_app_font,
     get_plugins_manager_icon,
+    get_tour_help_icon,
     get_update_nav_icon,
 )
 from ui.plugins_panel import PluginsPanel
 from ui.settings_panel import SettingsDrawer
 from ui.sidebar_panel import SidebarWidget
 from ui.toast import ToastNotification
+from ui.tour_callout import TourController, TourStep
 from ui.update_panel import UpdatePanel
 from ui.widgets import ACCENTS, get_theme_icon
 from utils.notification_manager import NotificationManager
@@ -114,6 +118,7 @@ class CustomTitleBar(QFrame):
     def __init__(self, parent: "MainWindow") -> None:
         super().__init__(parent)
         self.parent_window = parent
+        self._start_pos: Optional[QPoint] = None
         self.setObjectName("customTitleBar")
         self.setFixedHeight(45)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -179,7 +184,7 @@ class CustomTitleBar(QFrame):
             self._start_pos = event.globalPosition().toPoint()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if sys.platform != "win32" and hasattr(self, "_start_pos") and self._start_pos is not None:
+        if sys.platform != "win32" and self._start_pos is not None:
             delta = event.globalPosition().toPoint() - self._start_pos
             self.parent_window.move(self.parent_window.pos() + delta)
             self._start_pos = event.globalPosition().toPoint()
@@ -228,6 +233,7 @@ class MainWindow(QWidget):
         self._drawer_anim_group: Optional[QParallelAnimationGroup] = None
         self._drawer_anim_min: Optional[QPropertyAnimation] = None
         self._drawer_anim_max: Optional[QPropertyAnimation] = None
+        self._drawer_anim_on_finished: Optional[Callable[[], None]] = None
         self._last_applied_effective_theme: Optional[str] = None
 
         # ساخت چهار کنترلر تخصصی با مالکیت شفاف و Parent=self
@@ -238,6 +244,9 @@ class MainWindow(QWidget):
 
         # ساخت رابط کاربری، مقداردهی ورکر حافظه و اتصال سیگنال‌ها با حفظ ترتیب دقیق استارتاپ
         self._build_ui()
+        self.tour_controller = TourController(self, self._build_tour_steps)
+        self.tour_controller.tour_started.connect(lambda: self._set_tour_btn_active(True))
+        self.tour_controller.tour_finished.connect(lambda: self._set_tour_btn_active(False))
         self.chat_controller.init_memory_sync_worker()
         self._connect_signals()
         self.chat_controller.sync_initial_states()
@@ -260,6 +269,8 @@ class MainWindow(QWidget):
         # Bootstrapping غیرمسدودکننده حافظه و بررسی گزارش پس از آپدیت آفلاین
         QTimer.singleShot(2500, self.chat_controller.maybe_bootstrap_memory)
         QTimer.singleShot(400, self.integrations_controller.check_post_update_result)
+        # اجرای خودکار راهنمای تعاملی شناور در اولین ورود کاربر
+        QTimer.singleShot(900, self, lambda: self.start_tour(force=False))
 
     # ---------------------------------------------------------------
     # خواص سازگار با نسخه قبل و دسترسی‌های یکپارچه (Single Source of Truth)
@@ -386,6 +397,16 @@ class MainWindow(QWidget):
         self.plugin_dock_scroll.setWidget(self.plugin_dock_container)
         layout.addWidget(self.plugin_dock_scroll, stretch=1)
 
+        self.btn_tour_help = QPushButton()
+        self.btn_tour_help.setObjectName("tourHelpBtn")
+        self.btn_tour_help.setProperty("active", "false")
+        self.btn_tour_help.setFixedSize(self.ACTIVITY_BAR_WIDTH, 44)
+        self.btn_tour_help.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_tour_help.setIconSize(QSize(22, 22))
+        self.btn_tour_help.setToolTip("راهنمای تعاملی برنامه (F1)")
+        self.btn_tour_help.clicked.connect(lambda: self.start_tour(force=True))
+        layout.addWidget(self.btn_tour_help, alignment=Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter)
+
         self.btn_settings_toggle = QPushButton()
         self.btn_settings_toggle.setObjectName("settingsToggleBtn")
         self.btn_settings_toggle.setProperty("active", "false")
@@ -416,25 +437,9 @@ class MainWindow(QWidget):
         self.left_drawer_stack.setMinimumWidth(0)
         self.left_drawer_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-        # صفحه ۰: پنل تنظیمات تعبیه‌شده درون میزبان کشویی واحد
+        # صفحه ۰: پنل تنظیمات تعبیه‌شده درون میزبان کشویی واحد (سیگنال close_requested در IntegrationsController متصل می‌شود)
         self.settings_drawer = SettingsDrawer(self.available_fonts)
         self.settings_panel = self.settings_drawer
-        self.settings_drawer.collapsed_widget.hide()
-        self.settings_drawer.expanded_widget.show()
-        self.settings_drawer.setMinimumWidth(0)
-        self.settings_drawer.setMaximumWidth(16777215)
-        self.settings_drawer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-
-        try:
-            self.settings_drawer.btn_close.clicked.disconnect()
-        except Exception:
-            pass
-        self.settings_drawer.btn_close.clicked.connect(self.close_left_drawer)
-        self.settings_drawer.toggle_drawer = lambda *args, **kwargs: self.toggle_left_drawer("settings")
-        self.settings_drawer.open_panel = lambda *args, **kwargs: self.open_left_drawer("settings", parent_width=self.width())
-        self.settings_drawer.close_panel = lambda *args, **kwargs: self.close_left_drawer()
-        self.settings_drawer.is_expanded = lambda: self.is_left_drawer_open("settings")
-        self.settings_drawer.sync_width = lambda pw: self._sync_left_drawer_width(pw)
 
         # صفحه ۱: پنل مدیریت افزونه‌ها
         self.plugins_panel = PluginsPanel(self.plugin_manager)
@@ -457,9 +462,9 @@ class MainWindow(QWidget):
         self.main_container.setObjectName("mainContainer")
         self.main_container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
-        outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
-        outer_layout.addWidget(self.main_container)
+        self._outer_layout = QVBoxLayout(self)
+        self._outer_layout.setContentsMargins(0, 0, 0, 0)
+        self._outer_layout.addWidget(self.main_container)
 
         container_layout = QVBoxLayout(self.main_container)
         container_layout.setContentsMargins(0, 0, 0, 0)
@@ -540,7 +545,180 @@ class MainWindow(QWidget):
         self.chat_controller.connect_signals()
         self.export_controller.connect_signals()
         self.integrations_controller.connect_signals()
+        if hasattr(self.settings_drawer, "tour_requested"):
+            self.settings_drawer.tour_requested.connect(lambda: self.start_tour(force=True))
         self.splitter.splitterMoved.connect(self._on_splitter_moved)
+
+    # ---------------------------------------------------------------
+    # راهنمای تعاملی شناور ۷ مرحله‌ای (Floating Callout Tour)
+    # ---------------------------------------------------------------
+
+    def _set_tour_btn_active(self, active: bool) -> None:
+        if hasattr(self, "btn_tour_help"):
+            val = "true" if active else "false"
+            if self.btn_tour_help.property("active") != val:
+                self.btn_tour_help.setProperty("active", val)
+                self.btn_tour_help.style().unpolish(self.btn_tour_help)
+                self.btn_tour_help.style().polish(self.btn_tour_help)
+
+    def _build_tour_steps(self) -> List[TourStep]:
+        """تعریف ۱۲ مرحله کامل راهنمای تعاملی شناور (سایدبار، فضای گفتگو و نوار Activity Bar)."""
+
+        def _ensure_sidebar_open() -> None:
+            if hasattr(self, "splitter") and (
+                self._sidebar_user_collapsed or self.splitter.sizes()[0] == 0
+            ):
+                self._restore_sidebar()
+
+        def _ensure_chat_view() -> None:
+            if (
+                hasattr(self, "central_stack")
+                and self.central_stack.currentWidget() != self.chat_wrapper
+            ):
+                self._show_chat_view()
+
+        return [
+            TourStep(
+                step_id="new_chat",
+                target_getter=lambda: self.sidebar.new_chat_btn,
+                title="شروع گفتگوی جدید",
+                description=(
+                    "برای شروع یک مکالمه تازه روی این دکمه کلیک کنید؛ "
+                    "تمام گفتگوهای قبلی شما به‌صورت خودکار در تاریخچه ذخیره می‌مانند."
+                ),
+                preferred_side="left",
+                before_show=_ensure_sidebar_open,
+            ),
+            TourStep(
+                step_id="search_chats",
+                target_getter=lambda: self.sidebar.btn_search,
+                title="جستجوی پیشرفته (Ctrl+K)",
+                description=(
+                    "با این دکمه یا میان‌بر Ctrl+K می‌توانید در عنوان و متن تمام گفتگوها "
+                    "با فیلتر زبان، موضوع و دامنه جستجو کنید."
+                ),
+                preferred_side="left",
+                before_show=_ensure_sidebar_open,
+            ),
+            TourStep(
+                step_id="sort_lang",
+                target_getter=lambda: self.sidebar.btn_sort_lang,
+                title="مرتب‌سازی بر اساس زبان",
+                description=(
+                    "گفتگوها را بر پایه زبان برنامه‌نویسی هر چت مرتب می‌کند؛ "
+                    "گفتگوهای پین‌شده در تمام حالت‌ها در بالای فهرست باقی می‌مانند."
+                ),
+                preferred_side="left",
+                before_show=_ensure_sidebar_open,
+            ),
+            TourStep(
+                step_id="sort_color",
+                target_getter=lambda: self.sidebar.btn_sort_color,
+                title="مرتب‌سازی بر اساس موضوع و رنگ",
+                description=(
+                    "گفتگوها را بر اساس رنگ موضوع پروژه (بازی‌سازی، وب، هوش مصنوعی و...) "
+                    "گروه‌بندی می‌کند تا پروژه‌های هم‌موضوع کنار هم قرار بگیرند."
+                ),
+                preferred_side="left",
+                before_show=_ensure_sidebar_open,
+            ),
+            TourStep(
+                step_id="sort_time",
+                target_getter=lambda: self.sidebar.btn_sort_time,
+                title="مرتب‌سازی بر اساس زمان",
+                description=(
+                    "فهرست گفتگوها را بر اساس جدیدترین فعالیت مرتب می‌کند؛ "
+                    "با کلیک مجدد روی همین دکمه جهت مرتب‌سازی (نزولی/صعودی) معکوس می‌شود."
+                ),
+                preferred_side="left",
+                before_show=_ensure_sidebar_open,
+            ),
+            TourStep(
+                step_id="history_list",
+                target_getter=lambda: self.sidebar.history_list,
+                title="پنل گفتگوهای قبلی و منطق رنگ‌بندی",
+                description=(
+                    "از اینجا به تمام مکالمات قبلی دسترسی دارید و با کلیک راست یا دکمه ⋮ روی هر کارت "
+                    "می‌توانید آن را پین، تغییر نام یا حذف کنید. نوار عمودی رنگی در لبه راست هر کارت، "
+                    "موضوع پروژه را نشان می‌دهد که پس از اولین پاسخ به‌صورت خودکار توسط هوش مصنوعی "
+                    "تشخیص داده می‌شود و از گزینه «تغییر موضوع و رنگ» نیز قابل ویرایش دستی است."
+                ),
+                preferred_side="left",
+                before_show=_ensure_sidebar_open,
+            ),
+            TourStep(
+                step_id="chat_header",
+                target_getter=lambda: self.chat_panel.header_bar,
+                title="انتخاب زبان و مدل هوش مصنوعی",
+                description=(
+                    "پیش از شروع هر گفتگوی جدید، زبان برنامه‌نویسی و مدل هوش مصنوعی پاسخ‌گو "
+                    "را از این نوار انتخاب کنید."
+                ),
+                preferred_side="bottom",
+                before_show=_ensure_chat_view,
+            ),
+            TourStep(
+                step_id="chat_input",
+                target_getter=lambda: self.chat_panel.input_bar,
+                title="کادر پیام، منوی + و بزرگ‌نمایی",
+                description=(
+                    "پیام خود را اینجا بنویسید؛ از دکمه + برای پیوست فایل/تصویر، کنترل حافظه میان‌چتی "
+                    "و نتایج آزمون استفاده کنید و در متن‌های چندخطی با دکمه بزرگ‌نمایی کادر را بازتر کنید."
+                ),
+                preferred_side="top",
+                before_show=_ensure_chat_view,
+            ),
+            TourStep(
+                step_id="assessment",
+                target_getter=lambda: self.btn_assessment,
+                title="آزمون تعیین سطح ۵ مرحله‌ای",
+                description=(
+                    "مهارت خود در زبان‌ها و ابزارهای توسعه را ارزیابی کنید تا سطح دشواری "
+                    "پروژه‌های پیشنهادی به‌صورت خودکار با دانش واقعی شما تنظیم شود."
+                ),
+                preferred_side="right",
+                before_show=None,
+            ),
+            TourStep(
+                step_id="plugins",
+                target_getter=lambda: self.btn_plugins_manager,
+                title="مدیریت و ساخت افزونه‌ها",
+                description=(
+                    "افزونه‌های پایتونی .zip را نصب، فعال یا غیرفعال کنید و از بخش "
+                    "«ساخت افزونه با AI» پرامپت استاندارد برای تولید افزونه جدید بسازید."
+                ),
+                preferred_side="right",
+                before_show=None,
+            ),
+            TourStep(
+                step_id="app_update",
+                target_getter=lambda: self.update_nav_btn,
+                title="به‌روزرسانی آفلاین برنامه",
+                description=(
+                    "نسخه جدید نرم‌افزار را از طریق بسته .zip نصب کنید؛ پشتیبان‌گیری خودکار انجام شده "
+                    "و تمام گفتگوها، حافظه، تنظیمات و افزونه‌ها حفظ می‌شوند."
+                ),
+                preferred_side="right",
+                before_show=None,
+            ),
+            TourStep(
+                step_id="settings",
+                target_getter=lambda: self.btn_settings_toggle,
+                title="تنظیمات و اجرای مجدد آموزش",
+                description=(
+                    "تم، رنگ، فونت، حافظه میان‌چتی و کلیدهای API را از اینجا مدیریت کنید؛ "
+                    "هر زمان خواستید این راهنما را دوباره ببینید، روی آیکون ? کلیک کنید یا کلید F1 را بزنید."
+                ),
+                preferred_side="right",
+                before_show=None,
+            ),
+        ]
+
+    def start_tour(self, force: bool = True) -> bool:
+        """آغاز یا بازپخش راهنمای تعاملی شناور ۱۲ مرحله‌ای."""
+        if hasattr(self, "tour_controller") and self.tour_controller is not None:
+            return self.tour_controller.start(force=force)
+        return False
 
     # ---------------------------------------------------------------
     # مدیریت میزبان کشویی سمت چپ، نمای آزمون و اسپلیتر سایدبار
@@ -580,35 +758,68 @@ class MainWindow(QWidget):
             return self._active_drawer_key == panel_key
         return True
 
+    def _ensure_left_drawer_animation(self) -> QParallelAnimationGroup:
+        """ساخت یک‌باره و قابل استفاده مجدد گروه انیمیشن کشوی سمت چپ برای جلوگیری از نشت حافظه."""
+        if self._drawer_anim_group is not None:
+            return self._drawer_anim_group
+
+        group = QParallelAnimationGroup(self)
+        anim_min = QPropertyAnimation(self.left_drawer_host, b"minimumWidth", group)
+        anim_max = QPropertyAnimation(self.left_drawer_host, b"maximumWidth", group)
+
+        for anim in (anim_min, anim_max):
+            anim.setDuration(240)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        anim_max.valueChanged.connect(self._on_settings_width_changed)
+        group.addAnimation(anim_min)
+        group.addAnimation(anim_max)
+        group.finished.connect(self._on_left_drawer_anim_finished)
+
+        self._drawer_anim_group = group
+        self._drawer_anim_min = anim_min
+        self._drawer_anim_max = anim_max
+        return group
+
+    def _on_left_drawer_anim_finished(self) -> None:
+        """اجرای ایمن و مقاوم در برابر Re-entrancy کال‌بک پایان انیمیشن کشوی سمت چپ."""
+        callback = self._drawer_anim_on_finished
+        self._drawer_anim_on_finished = None
+        if callback is not None:
+            callback()
+
     def _stop_left_drawer_animation(self) -> None:
+        """توقف ایمن انیمیشن در حال اجرا و ابطال کال‌بک معلق بدون حذف و بازسازی گروه انیمیشن."""
+        self._drawer_anim_on_finished = None
         if self._drawer_anim_group is not None:
             try:
                 if self._drawer_anim_group.state() == QParallelAnimationGroup.State.Running:
                     self._drawer_anim_group.stop()
             except RuntimeError:
-                pass
-            self._drawer_anim_group = None
+                self._drawer_anim_group = None
+                self._drawer_anim_min = None
+                self._drawer_anim_max = None
 
-    def _run_left_drawer_animation(self, start_w: int, target_w: int, on_finished=None) -> None:
+    def _run_left_drawer_animation(
+        self,
+        start_w: int,
+        target_w: int,
+        on_finished: Optional[Callable[[], None]] = None,
+    ) -> None:
         self._stop_left_drawer_animation()
+        group = self._ensure_left_drawer_animation()
 
-        self._drawer_anim_min = QPropertyAnimation(self.left_drawer_host, b"minimumWidth", self)
-        self._drawer_anim_max = QPropertyAnimation(self.left_drawer_host, b"maximumWidth", self)
+        start_val = int(start_w)
+        end_val = int(target_w)
+        if self._drawer_anim_min is not None:
+            self._drawer_anim_min.setStartValue(start_val)
+            self._drawer_anim_min.setEndValue(end_val)
+        if self._drawer_anim_max is not None:
+            self._drawer_anim_max.setStartValue(start_val)
+            self._drawer_anim_max.setEndValue(end_val)
 
-        for anim in (self._drawer_anim_min, self._drawer_anim_max):
-            anim.setDuration(240)
-            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-            anim.setStartValue(int(start_w))
-            anim.setEndValue(int(target_w))
-
-        self._drawer_anim_max.valueChanged.connect(lambda val: self._on_settings_width_changed(int(val)))
-
-        self._drawer_anim_group = QParallelAnimationGroup(self)
-        self._drawer_anim_group.addAnimation(self._drawer_anim_min)
-        self._drawer_anim_group.addAnimation(self._drawer_anim_max)
-        if on_finished is not None:
-            self._drawer_anim_group.finished.connect(on_finished)
-        self._drawer_anim_group.start()
+        self._drawer_anim_on_finished = on_finished
+        group.start()
 
     def _resolve_drawer_page(self, panel_key: str) -> Optional[QWidget]:
         if panel_key == "settings":
@@ -623,25 +834,31 @@ class MainWindow(QWidget):
         return None
 
     def _update_activity_bar_active_states(self) -> None:
-        is_open = self.is_left_drawer_open()
-        active_key = self._active_drawer_key if is_open else None
+        active_key = self._active_drawer_key if self._drawer_is_open else None
 
-        def _set_btn_active(btn: QPushButton, active: bool) -> None:
-            btn.setProperty("active", "true" if active else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        nav_buttons = (
+            ("plugins", getattr(self, "btn_plugins_manager", None)),
+            ("update", getattr(self, "update_nav_btn", None)),
+            ("settings", getattr(self, "btn_settings_toggle", None)),
+        )
+        for key, btn in nav_buttons:
+            if btn is not None:
+                is_active = "true" if active_key == key else "false"
+                if btn.property("active") != is_active:
+                    btn.setProperty("active", is_active)
+                    btn.style().unpolish(btn)
+                    btn.style().polish(btn)
 
-        if hasattr(self, "btn_settings_toggle"):
-            _set_btn_active(self.btn_settings_toggle, active_key == "settings")
-        if hasattr(self, "btn_plugins_manager"):
-            _set_btn_active(self.btn_plugins_manager, active_key == "plugins")
-        if hasattr(self, "update_nav_btn"):
-            _set_btn_active(self.update_nav_btn, active_key == "update")
         for pid, btn in self._plugin_dock_buttons.items():
-            _set_btn_active(btn, active_key == f"plugin:{pid}")
+            if btn is not None:
+                is_active = "true" if active_key == f"plugin:{pid}" else "false"
+                if btn.property("active") != is_active:
+                    btn.setProperty("active", is_active)
+                    btn.style().unpolish(btn)
+                    btn.style().polish(btn)
 
     def open_left_drawer(self, panel_key: str, parent_width: Optional[int] = None) -> None:
-        if self._is_updating and panel_key != "update":
+        if self._is_updating:
             return
 
         target_page = self._resolve_drawer_page(panel_key)
@@ -764,6 +981,9 @@ class MainWindow(QWidget):
             if sizes[0] >= 180:
                 self._last_sidebar_size = sizes[0]
 
+        if hasattr(self, "tour_controller") and self.tour_controller is not None:
+            self.tour_controller.reposition()
+
     def _restore_sidebar(self) -> None:
         self._sidebar_user_collapsed = False
         self.sidebar_toggle_btn.hide()
@@ -782,6 +1002,9 @@ class MainWindow(QWidget):
             self.splitter.setSizes([restore_size, total_width - restore_size])
         finally:
             self._syncing_splitter = False
+
+        if hasattr(self, "tour_controller") and self.tour_controller is not None:
+            QTimer.singleShot(0, self, self.tour_controller.reposition)
 
     def _toggle_assessment_view(self) -> None:
         if self.central_stack.currentWidget() == self.assessment_panel:
@@ -878,6 +1101,8 @@ class MainWindow(QWidget):
             self.btn_plugins_manager.setIcon(get_plugins_manager_icon(_PROJECT_ROOT, resolved_mode))
         if hasattr(self, "update_nav_btn"):
             self.update_nav_btn.setIcon(get_update_nav_icon(_PROJECT_ROOT, resolved_mode))
+        if hasattr(self, "btn_tour_help"):
+            self.btn_tour_help.setIcon(get_tour_help_icon(_PROJECT_ROOT, resolved_mode))
         if hasattr(self, "btn_settings_toggle"):
             self.btn_settings_toggle.setIcon(get_theme_icon("Settings.svg", resolved_mode))
         self.integrations_controller.update_plugin_dock_icons(accent_hex)
@@ -890,8 +1115,6 @@ class MainWindow(QWidget):
         self.title_bar.update_icons(actual_theme)
         if hasattr(self, "sidebar"):
             self.sidebar.update_icons(actual_theme)
-        if hasattr(self, "settings_drawer"):
-            self.settings_drawer.update_icons(actual_theme)
         self._update_activity_bar_icons(actual_theme, ac["base"])
 
         full_qss = build_main_window_full_stylesheet(font_family, px_size, actual_theme, accent_color)
@@ -910,10 +1133,14 @@ class MainWindow(QWidget):
             self.chat_panel.reload_chat_settings()
         if hasattr(self, "assessment_panel"):
             self.assessment_panel.reload_theme()
+        if hasattr(self, "settings_drawer"):
+            self.settings_drawer.apply_theme()
         if hasattr(self, "plugins_panel"):
             self.plugins_panel.reload_theme()
         if hasattr(self, "update_panel"):
             self.update_panel.apply_theme()
+        if hasattr(self, "tour_controller") and self.tour_controller is not None:
+            self.tour_controller.apply_theme()
 
         self.integrations_controller.notify_plugins_theme_changed()
 
@@ -923,11 +1150,48 @@ class MainWindow(QWidget):
             self._sync_left_drawer_width(self.width())
         self._preserve_sidebar_width()
 
+    def _get_windows_maximized_margin(self) -> int:
+        """
+        محاسبه دقیق حاشیه جبرانی (در مقیاس پیکسل منطقی Qt) برای جلوگیری از بریدگی ~۸ پیکسلی
+        لبه‌های پنجره در حالت Maximized روی ویندوز هنگام حذف قاب استاندارد در WM_NCCALCSIZE.
+        """
+        if sys.platform != "win32":
+            return 0
+        try:
+            windll = getattr(ctypes, "windll", None)
+            if windll is None:
+                return 8
+            user32 = windll.user32
+            # SM_CXSIZEFRAME (32) + SM_CXPADDEDBORDER (92)
+            physical_px = int(user32.GetSystemMetrics(32)) + int(user32.GetSystemMetrics(92))
+            if physical_px <= 0:
+                physical_px = 8
+            dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
+            return max(4, min(16, int(round(physical_px / dpr))))
+        except Exception:
+            return 8
+
+    def _sync_maximized_frame_margins(self) -> None:
+        """اعمال یا حذف حاشیه جبرانی قاب پنجره متناسب با وضعیت Maximized در ویندوز."""
+        if not hasattr(self, "_outer_layout") or self._outer_layout is None:
+            return
+        if sys.platform == "win32" and self.isMaximized():
+            m = self._get_windows_maximized_margin()
+            self._outer_layout.setContentsMargins(m, m, m, m)
+        else:
+            self._outer_layout.setContentsMargins(0, 0, 0, 0)
+
     def changeEvent(self, event: QEvent) -> None:
-        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "title_bar"):
-            actual_theme, _ = storage.get_effective_theme_settings()
-            self.title_bar.update_icons(actual_theme)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_maximized_frame_margins()
+            if hasattr(self, "title_bar"):
+                actual_theme, _ = storage.get_effective_theme_settings()
+                self.title_bar.update_icons(actual_theme)
         super().changeEvent(event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_maximized_frame_margins()
 
     def nativeEvent(self, eventType, message):
         """حفظ هویت پنجره بومی ویندوز (Snap Assist، جابه‌جایی با هدر سفارشی و تغییر اندازه لبه‌ها)."""
@@ -966,11 +1230,12 @@ class MainWindow(QWidget):
                         if bottom:
                             return True, 15
 
-                    if hasattr(self, "title_bar") and self.title_bar.geometry().contains(local_pos):
-                        tb_pos = self.title_bar.mapFromParent(local_pos)
-                        child = self.title_bar.childAt(tb_pos)
-                        if not isinstance(child, QPushButton):
-                            return True, 2
+                    if hasattr(self, "title_bar"):
+                        tb_pos = self.title_bar.mapFrom(self, local_pos)
+                        if self.title_bar.rect().contains(tb_pos):
+                            child = self.title_bar.childAt(tb_pos)
+                            if not isinstance(child, QPushButton):
+                                return True, 2
             except Exception:
                 pass
         return super().nativeEvent(eventType, message)
@@ -982,13 +1247,19 @@ class MainWindow(QWidget):
             return
 
         if self._update_launching_exit:
+            if hasattr(self, "tour_controller") and self.tour_controller is not None:
+                self.tour_controller.stop(mark_completed=False)
+            self._stop_left_drawer_animation()
             self.integrations_controller.shutdown(is_update_exit=True)
             super().closeEvent(event)
             return
 
         try:
+            if hasattr(self, "tour_controller") and self.tour_controller is not None:
+                self.tour_controller.stop(mark_completed=False)
             if hasattr(self, "theme_timer") and self.theme_timer.isActive():
                 self.theme_timer.stop()
+            self._stop_left_drawer_animation()
 
             self.export_controller.shutdown()
             self.chat_controller.shutdown()

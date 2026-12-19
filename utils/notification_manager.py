@@ -16,16 +16,40 @@
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
-# پیدا کردن مسیر ریشه پروژه به صورت داینامیک
+# پیدا کردن مسیر ریشه پروژه و لوگو سازگار با حالت سورس و بسته PyInstaller
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
-LOGO_PATH = os.path.join(PROJECT_ROOT, "resources", "logo", "logo.png")
+
+
+def _resolve_project_root() -> str:
+    """تشخیص مسیر ریشه برنامه در هر دو حالت سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(CURRENT_DIR)
+
+
+def _resolve_logo_path() -> str:
+    """یافتن مسیر فایل `resources/logo/logo.png` در حالت سورس و بسته PyInstaller (`_MEIPASS`)."""
+    primary = os.path.join(_resolve_project_root(), "resources", "logo", "logo.png")
+    if os.path.isfile(primary):
+        return primary
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = os.path.join(str(meipass), "resources", "logo", "logo.png")
+            if os.path.isfile(bundled):
+                return bundled
+    return primary
+
+
+PROJECT_ROOT = _resolve_project_root()
+LOGO_PATH = _resolve_logo_path()
 
 
 class NotificationManager(QObject):

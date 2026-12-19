@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from data.repositories.chats_repo import get_chat_by_id
 from data.repositories.connection import _get_connection
@@ -30,6 +30,7 @@ from data.repositories.settings_repo import (
 USER_MEMORY_SUMMARY_KEY: str = "user_memory_summary"
 MEMORY_ENABLED_SETTING_KEY: str = "memory_enabled"
 USER_MEMORY_UPDATED_AT_KEY: str = "user_memory_updated_at"
+USER_MEMORY_REVISION_KEY: str = "user_memory_revision"
 
 
 # ===================================================================
@@ -67,15 +68,46 @@ def get_user_memory_updated_at() -> str:
     return get_setting(USER_MEMORY_UPDATED_AT_KEY, "").strip()
 
 
-def save_user_memory(summary_text: str) -> bool:
+def get_user_memory_revision() -> int:
+    """واکشی شمارنده نسخه (Revision) حافظه میان‌چتی جهت تشخیص ویرایش یا پاک‌سازی هم‌زمان."""
+    raw = get_setting(USER_MEMORY_REVISION_KEY, "0").strip()
+    try:
+        return max(0, int(raw))
+    except (ValueError, TypeError):
+        return 0
+
+
+def save_user_memory(
+    summary_text: str,
+    *,
+    expected_revision: Optional[int] = None,
+) -> bool:
     """
     ذخیره یا ویرایش دستی متن حافظه بلندمدت میان‌چتی (`user_memory_summary`) در جدول settings SQLite
-    همراه با ثبت برچسب زمانی آخرین به‌روزرسانی و ابطال فوری کش تنظیمات.
+    همراه با ثبت برچسب زمانی آخرین به‌روزرسانی، افزایش شمارنده نسخه (`user_memory_revision`)
+    و ابطال فوری کش تنظیمات.
+    - در صورت ارسال `expected_revision`، اگر نسخه فعلی در دیتابیس تغییر کرده باشد (ویرایش یا
+      پاک‌سازی هم‌زمان توسط کاربر)، عملیات بدون بازنویسی با مقدار `False` متوقف می‌شود.
     """
     try:
         cleaned = str(summary_text or "").strip()
         updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+        expected_rev_int = int(expected_revision) if expected_revision is not None else None
+
         with _get_connection() as conn:
+            rev_row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                (USER_MEMORY_REVISION_KEY,),
+            ).fetchone()
+            try:
+                current_rev = max(0, int(rev_row["value"])) if (rev_row is not None and rev_row["value"] is not None) else 0
+            except (ValueError, TypeError):
+                current_rev = 0
+
+            if expected_rev_int is not None and current_rev != expected_rev_int:
+                return False
+
+            new_rev = current_rev + 1
             conn.execute(
                 "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                 (USER_MEMORY_SUMMARY_KEY, cleaned),
@@ -84,10 +116,16 @@ def save_user_memory(summary_text: str) -> bool:
                 "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                 (USER_MEMORY_UPDATED_AT_KEY, updated_at),
             )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (USER_MEMORY_REVISION_KEY, str(new_rev)),
+            )
+
         invalidate_setting_cache(USER_MEMORY_SUMMARY_KEY)
         invalidate_setting_cache(USER_MEMORY_UPDATED_AT_KEY)
+        invalidate_setting_cache(USER_MEMORY_REVISION_KEY)
         return True
-    except sqlite3.Error:
+    except (sqlite3.Error, ValueError, TypeError):
         return False
 
 
@@ -98,7 +136,8 @@ def update_user_memory_manual(summary_text: str) -> bool:
 
 def clear_user_memory(reset_sync_pointers: bool = False) -> bool:
     """
-    پاک‌سازی کامل متن حافظه میان‌چتی (`user_memory_summary`) از دیتابیس و ابطال فوری کش تنظیمات.
+    پاک‌سازی کامل متن حافظه میان‌چتی (`user_memory_summary`) از دیتابیس، افزایش شمارنده نسخه
+    جهت مسدودسازی بازنویسی تردهای قدیمی در حال اجرا و ابطال فوری کش تنظیمات.
     - اگر `reset_sync_pointers=True` باشد، نشانگر `last_memory_msg_id` در تمامی چت‌ها به `0` بازنشانی می‌شود
       تا در صورت درخواست بازسازی مجدد (Bootstrapping)، تمام تاریخچه دوباره پردازش شود.
     - اگر `reset_sync_pointers=False` باشد، صرفاً متن حافظه پاک شده و پیام‌های قدیمی مجدداً به صورت ناخواسته
@@ -106,14 +145,30 @@ def clear_user_memory(reset_sync_pointers: bool = False) -> bool:
     """
     try:
         with _get_connection() as conn:
+            rev_row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                (USER_MEMORY_REVISION_KEY,),
+            ).fetchone()
+            try:
+                current_rev = max(0, int(rev_row["value"])) if (rev_row is not None and rev_row["value"] is not None) else 0
+            except (ValueError, TypeError):
+                current_rev = 0
+
+            new_rev = current_rev + 1
             conn.execute(
                 "DELETE FROM settings WHERE key IN (?, ?)",
                 (USER_MEMORY_SUMMARY_KEY, USER_MEMORY_UPDATED_AT_KEY),
             )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (USER_MEMORY_REVISION_KEY, str(new_rev)),
+            )
             if reset_sync_pointers:
                 conn.execute("UPDATE chats SET last_memory_msg_id = 0")
+
         invalidate_setting_cache(USER_MEMORY_SUMMARY_KEY)
         invalidate_setting_cache(USER_MEMORY_UPDATED_AT_KEY)
+        invalidate_setting_cache(USER_MEMORY_REVISION_KEY)
         return True
     except sqlite3.Error:
         return False
@@ -279,17 +334,28 @@ def get_unsynced_message_count(chat_id: str) -> int:
 
 def mark_chat_memory_synced(chat_id: str, last_msg_id: int) -> bool:
     """
-    ثبت شناسه آخرین پیام پردازش‌شده (`last_memory_msg_id`) برای یک گفتگو پس از موفقیت‌آمیز بودن
-    پاسخ ساب‌ایجنت حافظه. در صورت بروز خطای شبکه، این متد فراخوانی نمی‌شود تا پیام‌ها حفظ شوند.
+    ثبت اتمیک شناسه آخرین پیام پردازش‌شده (`last_memory_msg_id`) برای یک گفتگو پس از موفقیت‌آمیز بودن
+    پاسخ ساب‌ایجنت حافظه با محدودسازی خودکار به طول واقعی پیام‌های گفتگو (جلوگیری از جلو افتادن نشانگر
+    در صورت ویرایش یا کوتاه‌سازی هم‌زمان تاریخچه پیام‌ها).
     """
     if not chat_id:
         return False
     try:
         safe_id = max(0, int(last_msg_id))
+        clean_id = str(chat_id)
         with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT messages FROM chats WHERE id = ?",
+                (clean_id,),
+            ).fetchone()
+            if row is None:
+                return False
+
+            current_len = len(_normalize_loaded_messages(row["messages"] or ""))
+            clamped_id = min(safe_id, current_len)
             conn.execute(
                 "UPDATE chats SET last_memory_msg_id = ? WHERE id = ?",
-                (safe_id, str(chat_id)),
+                (clamped_id, clean_id),
             )
         return True
     except (sqlite3.Error, ValueError, TypeError):
@@ -298,9 +364,9 @@ def mark_chat_memory_synced(chat_id: str, last_msg_id: int) -> bool:
 
 def get_all_unsynced_chats() -> List[Dict[str, Any]]:
     """
-    استخراج بهینه تمام گفتگوهایی که دارای پیام همگام‌نشده هستند، مرتب‌شده از قدیمی‌ترین به جدیدترین
-    (`created_at ASC`) جهت ساخت اولیه تاریخچه (Bootstrapping) یا همگام‌سازی دستی کامل
-    بدون بارگذاری پیام‌های گفتگوهای ازپیش‌همگام‌شده.
+    استخراج بهینه تمام گفتگوهای دارای حافظه فعال (`use_memory != 0`) که پیام همگام‌نشده دارند،
+    مرتب‌شده از قدیمی‌ترین به جدیدترین (`created_at ASC`) جهت ساخت اولیه تاریخچه (Bootstrapping)
+    یا همگام‌سازی دستی کامل بدون بارگذاری پیام‌های گفتگوهای ازپیش‌همگام‌شده یا ایزوله‌شده.
     """
     pending_chats: List[Dict[str, Any]] = []
     try:
@@ -313,6 +379,7 @@ def get_all_unsynced_chats() -> List[Dict[str, Any]]:
                     WHERE messages IS NOT NULL
                       AND TRIM(messages) != ''
                       AND TRIM(messages) != '[]'
+                      AND COALESCE(use_memory, 1) != 0
                       AND CASE
                             WHEN json_valid(messages) = 1
                             THEN json_array_length(messages) > COALESCE(last_memory_msg_id, 0)
@@ -330,6 +397,7 @@ def get_all_unsynced_chats() -> List[Dict[str, Any]]:
                     WHERE messages IS NOT NULL
                       AND TRIM(messages) != ''
                       AND TRIM(messages) != '[]'
+                      AND COALESCE(use_memory, 1) != 0
                     ORDER BY COALESCE(created_at, '') ASC
                     """
                 ).fetchall()
@@ -387,11 +455,13 @@ __all__ = [
     "USER_MEMORY_SUMMARY_KEY",
     "MEMORY_ENABLED_SETTING_KEY",
     "USER_MEMORY_UPDATED_AT_KEY",
+    "USER_MEMORY_REVISION_KEY",
     "get_memory_enabled",
     "is_memory_enabled",
     "set_memory_enabled",
     "get_user_memory",
     "get_user_memory_updated_at",
+    "get_user_memory_revision",
     "save_user_memory",
     "update_user_memory_manual",
     "clear_user_memory",
