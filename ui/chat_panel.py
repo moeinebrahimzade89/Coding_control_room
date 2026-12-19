@@ -15,11 +15,12 @@
 
 from __future__ import annotations
 
+import copy
 import ctypes
 import os
 import sys
 import traceback
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import (
     Property,
@@ -65,7 +66,7 @@ from ui.chat import (
     build_transcript_payload,
     parse_all_interactive_blocks,
 )
-from ui.widgets import ACCENTS
+from ui.widgets import get_theme_palette
 from utils.file_processor import (
     build_prompt_with_text_attachments,
     strip_attached_file_tags_for_display,
@@ -239,7 +240,7 @@ class ChatWidget(QWidget):
         self.reload_chat_settings()
         self._adjust_input_height()
 
-        QTimer.singleShot(1000, self._check_and_request_admin_for_fonts)
+        QTimer.singleShot(1000, self, self._check_and_request_admin_for_fonts)
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -353,8 +354,9 @@ class ChatWidget(QWidget):
 
     def reload_chat_settings(self) -> None:
         """آبشار به‌روزرسانی تم و فونت به تمامی زیرمجموعه‌های بومی و نمای وب."""
-        self.header_bar.apply_theme()
-        self.attachments_bar.apply_theme()
+        pal = get_theme_palette()
+        self.header_bar.apply_theme(pal)
+        self.attachments_bar.apply_theme(pal)
         self.input_bar.apply_theme()
         self.view_controller.apply_theme()
 
@@ -488,7 +490,6 @@ class ChatWidget(QWidget):
             return
 
         new_state = bool(checked)
-        storage.set_setting("use_skill_profile_in_chat", "1" if new_state else "0")
         self.input_bar.set_skill_profile_state(True, new_state)
         self.skill_profile_toggled.emit(new_state)
 
@@ -546,8 +547,6 @@ class ChatWidget(QWidget):
         self._chat_memory_preference = new_state
         if isinstance(self.current_chat, dict) and self.current_chat.get("id"):
             self.current_chat["use_memory"] = 1 if new_state else 0
-            if hasattr(storage, "set_chat_memory_enabled"):
-                storage.set_chat_memory_enabled(str(self.current_chat["id"]), new_state)
 
         self.input_bar.set_memory_state(True, new_state)
         self.chat_memory_toggled.emit(new_state)
@@ -605,9 +604,8 @@ class ChatWidget(QWidget):
 
         state = self._get_state(chat_id)
         if state["is_processing"]:
-            _, accent = storage.get_effective_theme_settings()
-            ac = ACCENTS.get(accent, ACCENTS["red"])
-            self.input_bar.start_spinner("توقف", ac["base"])
+            accent_hex = get_theme_palette()["accent"]
+            self.input_bar.start_spinner("توقف", accent_hex)
             self.set_generating_state(True)
             self._render_transcript(is_loading=True)
         else:
@@ -915,7 +913,7 @@ class ChatWidget(QWidget):
         if idx < 0 or idx >= len(messages):
             return
 
-        branch_messages = messages[: idx + 1].copy()
+        branch_messages = copy.deepcopy(messages[: idx + 1])
         language = self.current_chat["language"]
         model_name = self.current_chat.get("model", "Deepseek")
         parent_color = self.current_chat.get("color", "#808080")
@@ -966,10 +964,9 @@ class ChatWidget(QWidget):
         msg_number = sum(1 for m in messages[: idx + 1] if m.get("role") == "assistant")
         file_path = os.path.join(self.pdf_export_dir, f"{safe_title}_{msg_number}.pdf")
 
-        _, accent = storage.get_effective_theme_settings()
-        ac = ACCENTS.get(accent, ACCENTS["red"])
         if not self.is_chat_processing():
-            self.input_bar.start_spinner("ساخت PDF", ac["base"])
+            accent_hex = get_theme_palette()["accent"]
+            self.input_bar.start_spinner("ساخت PDF", accent_hex)
 
         self.pdf_exporter = PdfExporter(self)
         self.pdf_exporter.export_finished.connect(self._finish_pdf_export)
@@ -1004,7 +1001,7 @@ class ChatWidget(QWidget):
             return
 
         chat_id = str(self.current_chat["id"])
-        self._get_state(chat_id)["backup_messages"] = messages.copy()
+        self._get_state(chat_id)["backup_messages"] = copy.deepcopy(messages)
         self.current_chat["messages"] = messages[: idx + 1]
         storage.update_chat(self.current_chat)
 
@@ -1061,7 +1058,7 @@ class ChatWidget(QWidget):
         state["thread"] = None
 
         if state["backup_messages"] is not None:
-            self.current_chat["messages"] = state["backup_messages"].copy()
+            self.current_chat["messages"] = copy.deepcopy(state["backup_messages"])
             state["backup_messages"] = None
             storage.update_chat(self.current_chat)
         elif state.get("is_edit_resend"):
@@ -1177,9 +1174,8 @@ class ChatWidget(QWidget):
 
         is_active_chat = bool(self.current_chat and self.current_chat["id"] == chat_id)
         if is_active_chat:
-            _, accent = storage.get_effective_theme_settings()
-            ac = ACCENTS.get(accent, ACCENTS["red"])
-            self.input_bar.start_spinner("توقف", ac["base"])
+            accent_hex = get_theme_palette()["accent"]
+            self.input_bar.start_spinner("توقف", accent_hex)
             self.set_generating_state(True)
 
         target_chat = storage.get_chat_by_id(chat_id)
@@ -1199,30 +1195,16 @@ class ChatWidget(QWidget):
         current_model_name = target_chat.get("model", "Deepseek")
         actual_model_id = config.AVAILABLE_MODELS.get(current_model_name, config.AVAILABLE_MODELS["Deepseek"])
 
-        try:
-            worker = SuggestionWorker(
-                api_messages,
-                actual_model_id,
-                self,
-                regen_mode=regen_mode,
-                include_skill_profile=bool(include_skill_profile),
-                include_memory=bool(include_memory),
-            )
-        except TypeError:
-            try:
-                worker = SuggestionWorker(
-                    api_messages,
-                    actual_model_id,
-                    self,
-                    regen_mode=regen_mode,
-                    include_skill_profile=bool(include_skill_profile),
-                )
-            except TypeError:
-                worker = SuggestionWorker(api_messages, actual_model_id, self, regen_mode=regen_mode)
-                worker.include_skill_profile = bool(include_skill_profile)
-            worker.include_memory = bool(include_memory)
-
-        worker.chat_id = chat_id
+        worker = SuggestionWorker(
+            api_messages,
+            actual_model_id,
+            self,
+            regen_mode=regen_mode,
+            include_skill_profile=bool(include_skill_profile),
+            include_memory=bool(include_memory),
+            plugin_manager=self.plugin_manager,
+            chat_id=chat_id,
+        )
         self._bg_jobs.append(worker)
 
         def _handle_worker_result(s: bool, r: str, cid: str = chat_id, w=worker) -> None:
@@ -1421,7 +1403,7 @@ class ChatWidget(QWidget):
                     )
             else:
                 if state["backup_messages"] is not None:
-                    target_chat["messages"] = state["backup_messages"].copy()
+                    target_chat["messages"] = copy.deepcopy(state["backup_messages"])
                     state["backup_messages"] = None
                     storage.update_chat(target_chat)
                 elif state.get("is_edit_resend"):
@@ -1453,10 +1435,42 @@ class ChatWidget(QWidget):
         except Exception:
             traceback.print_exc()
 
+    @staticmethod
+    def _resolve_font_installer_command() -> Optional[Tuple[str, Optional[str], str]]:
+        """
+        تعیین ایمن دستور اجرای نصب‌کننده فونت ویندوز بر اساس حالت اجرا:
+        - حالت بسته‌بندی‌شده (`frozen`): صرفاً اجرای فایل مستقل `font_installer.exe` در صورت وجود
+          (جلوگیری قطعی از اجرای مجدد فایل اجرایی خود CCR با آرگومان `.py`).
+        - حالت سورس: استفاده از مفسر دقیق محیط جاری (`sys.executable`) به‌همراه `utils/font_installer.py`.
+        خروجی: `(executable, parameters, working_dir)` یا `None` در صورت در دسترس نبودن.
+        """
+        if getattr(sys, "frozen", False):
+            base_dir = os.path.dirname(os.path.abspath(sys.executable))
+            for candidate in (
+                os.path.join(base_dir, "font_installer.exe"),
+                os.path.join(base_dir, "utils", "font_installer.exe"),
+            ):
+                if os.path.isfile(candidate):
+                    return candidate, None, base_dir
+            return None
+
+        installer_path = os.path.join(PROJECT_ROOT, "utils", "font_installer.py")
+        if os.path.isfile(installer_path):
+            return os.path.abspath(sys.executable), f'"{installer_path}"', PROJECT_ROOT
+        return None
+
     def _check_and_request_admin_for_fonts(self) -> None:
+        if sys.platform != "win32":
+            return
+
         uninstalled = get_uninstalled_fonts()
         if not uninstalled:
             return
+
+        cmd = self._resolve_font_installer_command()
+        if cmd is None:
+            return
+        exec_target, exec_params, exec_cwd = cmd
 
         msg = QMessageBox(self)
         msg.setWindowTitle("نصب فونت‌های برنامه")
@@ -1472,14 +1486,17 @@ class ChatWidget(QWidget):
         msg.exec()
 
         if msg.clickedButton() == yes_btn:
-            base_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else PROJECT_ROOT
-            installer_path = os.path.join(base_dir, "utils", "font_installer.py")
-            if os.path.exists(installer_path):
-                executable = "python" if not getattr(sys, "frozen", False) else sys.executable
-                ctypes.windll.shell32.ShellExecuteW(None, "runas", executable, f'"{installer_path}"', None, 1)
-                QTimer.singleShot(4000, self.reload_chat_settings)
-            else:
-                QMessageBox.warning(self, "خطا", f"فایل font_installer.py در مسیر یافت نشد:\n{installer_path}")
+            try:
+                windll = getattr(ctypes, "windll", None)
+                if windll is None:
+                    return
+                ret = windll.shell32.ShellExecuteW(
+                    None, "runas", exec_target, exec_params, exec_cwd, 1
+                )
+                if int(ret) > 32:
+                    QTimer.singleShot(4000, self, self.reload_chat_settings)
+            except Exception:
+                traceback.print_exc()
 
 
 # نام معادل برای سازگاری کامل با مستندات فنی (ChatPanel / ChatWidget)

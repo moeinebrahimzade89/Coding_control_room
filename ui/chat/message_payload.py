@@ -3,7 +3,8 @@
 (مسیر: ui/chat/message_payload.py)
 
 مسئولیت‌ها (کاملاً خالص و بدون هیچ وابستگی به QWidget یا QWebEngineView):
-۱. استخراج یکپارچه تگ‌های تحلیلی ۵ گانه و بلوک‌های ```gen-ui از متن خام پیام.
+۱. استخراج یکپارچه تگ‌های تحلیلی ۵ گانه و بلوک‌های ```gen-ui از متن خام پیام از طریق
+   پارسر واحد `core.api.stream_parser` با محافظت کامل از بلوک‌های کد واقعی.
 ۲. تبدیل متن مارک‌داون پیام‌ها و هر ۹ کامپوننت تعاملی/تحلیلی به HTML امن و آماده رندر در WebView یا چاپ PDF.
 ۳. ساخت کارت‌های پیوست داخل حباب پیام کاربر (`build_in_chat_attachments_html`) و کارت‌های مستندات (`build_docs_html`).
 ۴. ساخت Payload کامل تاریخچه گفتگو برای تابع جاوااسکریپت `initChat` همراه با نقشه متن خام پیام‌های کاربر
@@ -17,12 +18,14 @@ from __future__ import annotations
 import html
 import json
 import os
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import markdown
 
-from core import api_client
+from core.api.stream_parser import (
+    parse_all_interactive_blocks as _core_parse_all_interactive_blocks,
+    safe_parse_json_block,
+)
 from core.prompts import SYSTEM_PROMPTS
 from utils.file_processor import (
     build_multimodal_message_content,
@@ -32,114 +35,53 @@ from utils.file_processor import (
 
 
 # ===================================================================
-# ۱. الگوهای Regex برای استخراج ۵ تگ نشانه‌گذاری تحلیلی و بلوک‌های JSON
+# ۱. استخراج‌کننده یکپارچه بلوک‌های Generative UI (متصل به SSOT در core/api/stream_parser.py)
 # ===================================================================
-
-_ANALYTICAL_TAG_SPECS = [
-    ("architecture_tree", re.compile(r"<architecture-tree>\s*(.*?)\s*</architecture-tree>", re.DOTALL | re.IGNORECASE)),
-    ("benchmark_chart", re.compile(r"<benchmark-chart>\s*(.*?)\s*</benchmark-chart>", re.DOTALL | re.IGNORECASE)),
-    ("radar_chart", re.compile(r"<radar-chart>\s*(.*?)\s*</radar-chart>", re.DOTALL | re.IGNORECASE)),
-    ("tradeoff_matrix", re.compile(r"<tradeoff-matrix>\s*(.*?)\s*</tradeoff-matrix>", re.DOTALL | re.IGNORECASE)),
-    ("code_scorecard", re.compile(r"<code-scorecard>\s*(.*?)\s*</code-scorecard>", re.DOTALL | re.IGNORECASE)),
-]
-
-_INLINE_GEN_UI_FENCE_RE = re.compile(
-    r"\x60{3}(?:gen-ui|gen_ui|generative-ui)\s*\n?(.*?)\x60{3}",
-    re.DOTALL | re.IGNORECASE,
-)
-
-
-# ===================================================================
-# ۲. پارسر امن JSON و استخراج‌کننده یکپارچه بلوک‌های Generative UI
-# ===================================================================
-
-def safe_parse_json_block(raw_str: str) -> dict:
-    """تبدیل ایمن رشته JSON درون تگ‌های تحلیلی به دیکشنری پایتون با تحمل خطاهای سینتکسی رایج."""
-    if not raw_str or not str(raw_str).strip():
-        return {}
-    cleaned = str(raw_str).strip()
-    cleaned = re.sub(r"^\x60{3}(?:json)?\s*\n?", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\x60{3}\s*$", "", cleaned).strip()
-
-    for candidate in (cleaned, re.sub(r",\s*([\]}])", r"\1", cleaned)):
-        try:
-            parsed = json.loads(candidate, strict=False)
-            if isinstance(parsed, dict):
-                return parsed
-            if isinstance(parsed, list):
-                return {"items": parsed}
-        except Exception:
-            pass
-
-    start_i = cleaned.find("{")
-    end_i = cleaned.rfind("}")
-    if start_i != -1 and end_i != -1 and end_i > start_i:
-        sub = re.sub(r",\s*([\]}])", r"\1", cleaned[start_i : end_i + 1])
-        try:
-            parsed = json.loads(sub, strict=False)
-            if isinstance(parsed, dict):
-                return parsed
-        except Exception:
-            pass
-    return {}
-
 
 def parse_all_interactive_blocks(raw_text: str) -> Tuple[str, Dict[str, Any]]:
     """
-    استخراج همزمان تگ‌های تحلیلی ۵ گانه و بلوک‌های ```gen-ui از متن پیام.
+    استخراج همزمان تگ‌های تحلیلی ۵ گانه و بلوک‌های ```gen-ui از متن پیام
+    از طریق پارسر واحد `core.api.stream_parser.parse_all_interactive_blocks`
+    با محافظت کامل از بلوک‌های کد برنامه‌نویسی واقعی (`protect_code_blocks=True`).
     خروجی: `(متن مارک‌داون تمیز, دیکشنری کامل ui_data)`.
     """
-    if not raw_text:
-        return "", {}
-
-    working_text = str(raw_text)
-    combined_ui: Dict[str, Any] = {}
-
-    for key_name, pattern in _ANALYTICAL_TAG_SPECS:
-        for match in pattern.finditer(working_text):
-            parsed_obj = safe_parse_json_block(match.group(1))
-            if parsed_obj:
-                combined_ui[key_name] = parsed_obj
-        working_text = pattern.sub("", working_text)
-
-    working_text = re.sub(
-        r"<(?:architecture-tree|benchmark-chart|radar-chart|tradeoff-matrix|code-scorecard)>.*$",
-        "",
-        working_text,
-        flags=re.DOTALL | re.IGNORECASE,
+    return _core_parse_all_interactive_blocks(
+        raw_text,
+        strip_think=False,
+        extract_checklist_tag=False,
+        protect_code_blocks=True,
     )
 
-    for match in _INLINE_GEN_UI_FENCE_RE.finditer(working_text):
-        raw_json_dict = safe_parse_json_block(match.group(1))
-        if isinstance(raw_json_dict, dict):
-            for analytic_key in (
-                "architecture_tree",
-                "benchmark_chart",
-                "radar_chart",
-                "tradeoff_matrix",
-                "code_scorecard",
-            ):
-                alt_key = analytic_key.replace("_", "-")
-                val = raw_json_dict.get(analytic_key) or raw_json_dict.get(alt_key)
-                if isinstance(val, dict) and analytic_key not in combined_ui:
-                    combined_ui[analytic_key] = val
 
-    clean_markdown = working_text
-    if hasattr(api_client, "parse_generative_ui"):
-        try:
-            clean_markdown, base_ui = api_client.parse_generative_ui(working_text)
-            if isinstance(base_ui, dict):
-                for k, v in base_ui.items():
-                    if v and k not in combined_ui:
-                        combined_ui[k] = v
-        except Exception:
-            clean_markdown = working_text.strip()
+def _extract_merged_ui_data(
+    raw_content: str,
+    saved_ui_data: Any,
+) -> Tuple[str, Dict[str, Any]]:
+    """
+    استخراج داده‌های تعاملی/تحلیلی از متن خام پیام و ادغام ایمن مقادیر غیرخالی
+    `saved_ui_data` روی آن‌ها (با حفظ اولویت داده‌های ذخیره‌شده).
+    """
+    clean_text, newly_extracted_ui = parse_all_interactive_blocks(raw_content)
+    ui_data: Dict[str, Any] = dict(newly_extracted_ui)
+    if isinstance(saved_ui_data, dict):
+        for k, v in saved_ui_data.items():
+            if v:
+                ui_data[k] = v
+    return clean_text, ui_data
 
-    return clean_markdown.strip(), combined_ui
+
+def _sanitize_http_url(raw_url: Any) -> str:
+    """اعتبارسنجی امن پروتکل لینک مستندات وب (صرفاً مجاز بودن http:// و https://)."""
+    cleaned = str(raw_url or "").strip()
+    if not cleaned:
+        return "#"
+    if cleaned.lower().startswith(("http://", "https://")):
+        return cleaned
+    return "#"
 
 
 # ===================================================================
-# ۳. سازنده‌های HTML کارت‌های پیوست، مستندات و ۵ کامپوننت تحلیلی
+# ۲. سازنده‌های HTML کارت‌های پیوست، مستندات و ۵ کامپوننت تحلیلی
 # ===================================================================
 
 def build_in_chat_attachments_html(attachments_meta: list) -> str:
@@ -185,14 +127,15 @@ def build_in_chat_attachments_html(attachments_meta: list) -> str:
 
 
 def build_docs_html(docs: list, idx: Optional[int] = None) -> str:
-    """متد متمرکز برای تولید HTML کارت‌های مستندات (در نمای چت و خروجی PDF)."""
+    """متد متمرکز برای تولید HTML کارت‌های مستندات (در نمای چت و خروجی PDF) با اعتبارسنجی امن پروتکل لینک."""
     if not docs:
         return ""
     id_attr = f' id="docs-container-{idx}"' if idx is not None else ""
     docs_html = f'<div class="docs-container"{id_attr}><div class="docs-header">📚 مستندات پیشنهادی برای مطالعه بیشتر:</div>'
     for doc in docs:
         if isinstance(doc, dict) and not doc.get("error"):
-            safe_href = html.escape(str(doc.get("href", "#")), quote=True)
+            clean_href = _sanitize_http_url(doc.get("href", "#"))
+            safe_href = html.escape(clean_href, quote=True)
             safe_title = html.escape(str(doc.get("title", "")))
             safe_body = html.escape(str(doc.get("body", "")))
             docs_html += (
@@ -994,16 +937,7 @@ def extract_and_render_message_content(msg: dict, idx: int, include_chips: bool 
         except Exception:
             return f"<p>{html.escape(display_user_text)}</p>"
 
-    saved_ui_data = msg.get("ui_data", {})
-    if not isinstance(saved_ui_data, dict):
-        saved_ui_data = {}
-
-    clean_markdown, newly_extracted_ui = parse_all_interactive_blocks(raw_content)
-
-    ui_data = dict(newly_extracted_ui)
-    for k, v in saved_ui_data.items():
-        if v:
-            ui_data[k] = v
+    clean_markdown, ui_data = _extract_merged_ui_data(raw_content, msg.get("ui_data"))
 
     try:
         parsed_html = markdown.markdown(
@@ -1019,7 +953,7 @@ def extract_and_render_message_content(msg: dict, idx: int, include_chips: bool 
 
 
 # ===================================================================
-# ۴. سازنده‌های سطح بالا برای رندر کل گفتگو، خروجی PDF/MD و API
+# ۳. سازنده‌های سطح بالا برای رندر کل گفتگو، خروجی PDF/MD و API
 # ===================================================================
 
 def build_transcript_payload(
@@ -1133,14 +1067,7 @@ def build_transcript_payload(
 def build_pdf_export_content(msg_data: Dict[str, Any], idx: int) -> str:
     """آماده‌سازی متن تمیز به همراه کارت‌های تحلیلی، چک‌لیست و مستندات برای خروجی PDF (بدون Action Chips)."""
     raw_content = str(msg_data.get("content", "") or "")
-    saved_ui_data = msg_data.get("ui_data", {})
-    clean_content, extracted_ui = parse_all_interactive_blocks(raw_content)
-
-    ui_data = dict(extracted_ui)
-    if isinstance(saved_ui_data, dict):
-        for k, v in saved_ui_data.items():
-            if v:
-                ui_data[k] = v
+    clean_content, ui_data = _extract_merged_ui_data(raw_content, msg_data.get("ui_data"))
 
     export_content = clean_content
     gen_ui_pdf_html = build_generative_ui_html(idx, ui_data, msg_data.get("ui_state", {}), include_chips=False)
@@ -1173,13 +1100,7 @@ def build_message_export_payload(
     chat_id = str(current_chat.get("id", "") or "")
     raw_content = str(msg_data.get("content", "") or "")
 
-    _, extracted_ui = parse_all_interactive_blocks(raw_content)
-    ui_data = dict(extracted_ui)
-    saved_ui_data = msg_data.get("ui_data", {})
-    if isinstance(saved_ui_data, dict):
-        for k, v in saved_ui_data.items():
-            if v:
-                ui_data[k] = v
+    _, ui_data = _extract_merged_ui_data(raw_content, msg_data.get("ui_data"))
 
     ui_state = dict(msg_data.get("ui_state", {})) if isinstance(msg_data.get("ui_state"), dict) else {}
     if isinstance(db_ui_state, dict) and db_ui_state:

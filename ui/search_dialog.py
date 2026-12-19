@@ -2,14 +2,17 @@
 کامپوننت پنجره جستجوی پیشرفته گفتگوها (Advanced Search Dialog) - معماری لایه‌بندی شده (مسیر: ui/search_dialog.py)
 
 مسئولیت‌ها:
-۱. ارائه پنجره مدال و واکنش‌گرا (`SearchDialog`) برای جستجوی سریع در عنوان و متن پیام‌های گفتگوها.
-۲. نوار ورودی جستجو با آیکون ذره‌بین، دکمه پاک‌سازی سریع، فوکوس خودکار هنگام نمایش و مکانیزم Debounce (۱۸۰ میلی‌ثانیه).
+۱. ارائه پنجره مدال و واکنش‌گرا (`SearchDialog`) برای جستجوی سریع در عنوان و متن پیام‌های گفتگوها
+   از طریق موتور رسمی `storage.search_chats` (یا تابع تزریقی `search_fn`).
+۲. نوار ورودی جستجو با آیکون ذره‌بین، دکمه پاک‌سازی سریع، بازخورد فوکوس استاندارد Qt 6
+   (`focused` dynamic property + `eventFilter`)، فوکوس خودکار هنگام نمایش و مکانیزم Debounce (۱۸۰ میلی‌ثانیه).
 ۳. نوار فیلترهای کامل شامل انتخابگر دامنه سه‌حالته (همه / فقط عنوان / فقط متن گفتگو)، فیلتر زبان برنامه‌نویسی،
    فیلتر موضوع (همراه با نشانگر رنگی موضوعات پروژه) و دکمه «پاک کردن فیلترها».
 ۴. رندر کارت‌های خوانا برای نتایج جستجو (بدون اسکرول افقی) با نشانگر پین، برچسب زبان، رنگ موضوع،
-   پیش‌نمایش خلاصه پیام (`matched_snippet`)، شمارنده تطابق‌ها و برجسته‌سازی ایمن کلمه کلیدی (با `html.escape`
-   و پشتیبانی کامل از یکسان‌سازی حروف فارسی/عربی و حساس‌نبودن به حروف بزرگ/کوچک انگلیسی).
-۵. ناوبری کامل کیبورد (`↑` / `↓`، `Enter`، `Esc`) بدون خروج فوکوس از کادر جستجو و هماهنگی آنی با تم تاریک/روشن و رنگ تاکیدی برنامه.
+   پیش‌نمایش خلاصه پیام (`matched_snippet`)، شمارنده تطابق‌ها و برجسته‌سازی ایمن کلمه کلیدی
+   متصل به موتور نرمال‌سازی واحد در `data/repositories/connection.py`.
+۵. ناوبری کامل کیبورد (`↑` / `↓`، `Enter`، `Esc`) بدون خروج فوکوس از کادر جستجو و هماهنگی آنی
+   با پالت واحد تم (`ui.widgets.get_theme_palette`).
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import html
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -37,12 +40,14 @@ from PySide6.QtWidgets import (
 )
 
 from data import storage
+from data.repositories.connection import (
+    _normalize_search_text_with_map,
+    normalize_search_text,
+)
 from ui.widgets import (
-    ACCENTS,
     PROJECT_COLORS,
-    THEMES,
     create_color_icon,
-    hex_to_rgb_str,
+    get_theme_palette,
 )
 
 
@@ -56,16 +61,8 @@ _HEX_TO_TOPIC_NAME: Dict[str, str] = {
     for topic_name, hex_code in PROJECT_COLORS.items()
 }
 
-# جدول نرمال‌سازی تک‌به‌تک حروف فارسی/عربی جهت تطبیق دقیق کلمه کلیدی هنگام برجسته‌سازی
-_PERSIAN_CHAR_NORM_MAP: Dict[str, str] = {
-    "ي": "ی",
-    "ى": "ی",
-    "ئ": "ی",
-    "ك": "ک",
-    "ة": "ه",
-    "ۀ": "ه",
-    "\u200c": " ",  # نیم‌فاصله -> فاصله برای انعطاف در تطابق تایپی
-}
+# نام معادل سازگار با ارجاعات داخلی/تستی متصل به منبع واحد حقیقت در connection.py
+_normalize_with_index_map = _normalize_search_text_with_map
 
 _SEARCH_DEBOUNCE_MS: int = 180
 _DEFAULT_RESULT_LIMIT: int = 100
@@ -141,41 +138,6 @@ def _create_mini_pin_icon(color_hex: str, size: int = 14) -> QIcon:
     return QIcon(pixmap)
 
 
-def _normalize_with_index_map(text: str) -> Tuple[str, List[int]]:
-    """
-    نرمال‌سازی یک رشته همراه با نگهداری نگاشت دقیق هر کاراکتر نرمال‌شده به اندیس کاراکتر
-    متناظر در رشته اصلی. این روش باعث می‌شود:
-    - حروف فارسی/عربی (`ي`/`ی`، `ك`/`ک`، `ة`/`ه`) و حروف بزرگ/کوچک انگلیسی به‌درستی تطبیق یابند.
-    - هنگام برجسته‌سازی، متن اصلی بدون تغییر و پس از `html.escape()` نمایش داده شود.
-    """
-    norm_chars: List[str] = []
-    index_map: List[int] = []
-    prev_was_space = False
-
-    for orig_idx, ch in enumerate(text):
-        mapped = _PERSIAN_CHAR_NORM_MAP.get(ch, ch)
-        if mapped.isspace():
-            if not prev_was_space:
-                norm_chars.append(" ")
-                index_map.append(orig_idx)
-                prev_was_space = True
-            continue
-
-        prev_was_space = False
-        folded = mapped.casefold()
-        for f_ch in folded:
-            norm_chars.append(f_ch)
-            index_map.append(orig_idx)
-
-    return "".join(norm_chars), index_map
-
-
-def _normalize_query_text(query: str) -> str:
-    """نرمال‌سازی ساده رشته جستجو هماهنگ با `_normalize_with_index_map`."""
-    norm_str, _ = _normalize_with_index_map(str(query or ""))
-    return norm_str.strip()
-
-
 def _merge_intervals(intervals: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
     """ادغام بازه‌های هم‌پوشان یا چسبیده جهت جلوگیری از تولید تگ‌های تو در تو."""
     if not intervals:
@@ -199,7 +161,8 @@ def highlight_search_terms_html(
 ) -> str:
     """
     برجسته‌سازی ایمن کلمه یا عبارت جستجوشده درون متن برای نمایش در `QLabel` با فرمت `RichText`:
-    - ابتدا بازه‌های تطابق با نرمال‌سازی فارسی/عربی و بدون حساسیت به حروف بزرگ/کوچک پیدا می‌شوند.
+    - بازه‌های تطابق از طریق نرمال‌ساز واحد `data.repositories.connection` (یکسان‌سازی فارسی/عربی،
+      نیم‌فاصله و حروف بزرگ/کوچک انگلیسی) با نگاشت دقیق اندیس پیدا می‌شوند.
     - تمام بخش‌های متن (اعم از کد حاوی `<`, `>`, `&`) پیش از ترکیب با تگ `<span>` از طریق `html.escape`
       پاک‌سازی می‌شوند تا ساختار RichText هرگز دچار شکستگی یا تزریق ناخواسته نشود.
     """
@@ -207,11 +170,11 @@ def highlight_search_terms_html(
     if not raw_text:
         return ""
 
-    norm_query = _normalize_query_text(query)
+    norm_query = normalize_search_text(query)
     if not norm_query:
         return html.escape(raw_text)
 
-    norm_text, idx_map = _normalize_with_index_map(raw_text)
+    norm_text, idx_map = _normalize_search_text_with_map(raw_text)
     if not norm_text or not idx_map:
         return html.escape(raw_text)
 
@@ -222,6 +185,7 @@ def highlight_search_terms_html(
         if tokens:
             search_terms = tokens
 
+    raw_len = len(raw_text)
     orig_spans: List[Tuple[int, int]] = []
     for term in search_terms:
         if not term:
@@ -233,9 +197,9 @@ def highlight_search_terms_html(
             if pos == -1:
                 break
             end_norm = pos + term_len - 1
-            if pos < len(idx_map) and end_norm < len(idx_map):
+            if 0 <= pos < len(idx_map) and 0 <= end_norm < len(idx_map):
                 orig_start = idx_map[pos]
-                orig_end = idx_map[end_norm] + 1
+                orig_end = min(raw_len, idx_map[end_norm] + 1)
                 if orig_start < orig_end:
                     orig_spans.append((orig_start, orig_end))
             search_from = pos + term_len
@@ -259,7 +223,7 @@ def highlight_search_terms_html(
         parts.append(f'<span style="{span_style}">{matched_escaped}</span>')
         cursor = end
 
-    if cursor < len(raw_text):
+    if cursor < raw_len:
         parts.append(html.escape(raw_text[cursor:]))
 
     return "".join(parts)
@@ -500,6 +464,17 @@ class _SearchResultCardWidget(QFrame):
         self._selected = bool(selected)
         self._apply_card_style()
 
+    def apply_theme(
+        self,
+        theme_tokens: Dict[str, str],
+        selected: Optional[bool] = None,
+    ) -> None:
+        """به‌روزرسانی استایل کارت با پالت تزریق‌شده از `SearchDialog` بدون واکشی تکراری تم."""
+        self._tokens = theme_tokens
+        if selected is not None:
+            self._selected = bool(selected)
+        self._apply_card_style()
+
     def _apply_card_style(self) -> None:
         t = self._tokens
         if self._selected:
@@ -615,6 +590,7 @@ class SearchDialog(QDialog):
         self._current_scope: str = self.SCOPE_ALL
         self._selection_emitted: bool = False
         self._theme_tokens: Dict[str, str] = {}
+        self._theme_palette: Dict[str, str] = {}
         self._result_cards: List[_SearchResultCardWidget] = []
 
         self.setObjectName("advancedSearchDialog")
@@ -649,6 +625,7 @@ class SearchDialog(QDialog):
         # بخش ۱: نوار ورودی جستجو (آیکون ذره‌بین + فیلد QLineEdit + دکمه پاک‌سازی ×)
         self.search_bar_frame = QFrame()
         self.search_bar_frame.setObjectName("searchBarFrame")
+        self.search_bar_frame.setProperty("focused", "false")
         self.search_bar_frame.setFixedHeight(44)
         bar_layout = QHBoxLayout(self.search_bar_frame)
         bar_layout.setContentsMargins(12, 4, 12, 4)
@@ -863,23 +840,12 @@ class SearchDialog(QDialog):
             except Exception:
                 pass
 
-        # پشتیبان ایمن از روی چت‌های فعلی و PROJECT_COLORS در صورت اجرا پیش از به‌روزرسانی storage.py
-        langs_set = set()
-        try:
-            if self._storage is not None and hasattr(self._storage, "load_chats"):
-                for chat in self._storage.load_chats():
-                    lang = str(chat.get("language") or "").strip()
-                    if lang:
-                        langs_set.add(lang)
-        except Exception:
-            pass
-
         topics_list = [
             {"name": name, "color": hex_code}
             for name, hex_code in PROJECT_COLORS.items()
         ]
         return {
-            "languages": sorted(langs_set, key=lambda s: s.lower()),
+            "languages": [],
             "topics": topics_list,
         }
 
@@ -928,7 +894,7 @@ class SearchDialog(QDialog):
         language: Optional[str],
         topic: Optional[str],
     ) -> List[Dict[str, Any]]:
-        """فراخوانی متد جستجوی تزریق‌شده یا `storage.search_chats` همراه با پشتیبان ایمن."""
+        """فراخوانی متد جستجوی تزریق‌شده (`search_fn`) یا موتور رسمی `storage.search_chats`."""
         if callable(self._search_fn):
             return list(
                 self._search_fn(
@@ -953,96 +919,7 @@ class SearchDialog(QDialog):
                 or []
             )
 
-        # پشتیبان سبک در حافظه در صورت فراخوانی مستقل پیش از افزودن search_chats به storage.py
-        return self._fallback_in_memory_search(query, scope, language, topic)
-
-    def _fallback_in_memory_search(
-        self,
-        query: str,
-        scope: str,
-        language: Optional[str],
-        topic: Optional[str],
-    ) -> List[Dict[str, Any]]:
-        chats: List[Dict[str, Any]] = []
-        try:
-            if self._storage is not None and hasattr(self._storage, "load_chats"):
-                chats = list(self._storage.load_chats() or [])
-        except Exception:
-            chats = []
-
-        norm_q = _normalize_query_text(query)
-        target_topic_color = PROJECT_COLORS.get(str(topic or ""), str(topic or "")).lower()
-        results: List[Dict[str, Any]] = []
-
-        for chat in chats:
-            c_lang = str(chat.get("language") or "")
-            c_color = str(chat.get("color") or "#808080")
-            c_topic_name = _HEX_TO_TOPIC_NAME.get(c_color.lower(), "نامشخص / عمومی")
-
-            if language and c_lang.lower() != language.lower():
-                continue
-            if topic:
-                if (
-                    c_topic_name.lower() != str(topic).lower()
-                    and c_color.lower() != target_topic_color
-                ):
-                    continue
-
-            c_title = str(chat.get("title") or "بدون عنوان")
-            match_in_title = False
-            match_count = 0
-            matched_snippet = ""
-            matched_message_id: Optional[int] = None
-
-            if norm_q:
-                if scope in (self.SCOPE_ALL, self.SCOPE_TITLE):
-                    match_in_title = norm_q in _normalize_query_text(c_title)
-
-                if scope in (self.SCOPE_ALL, self.SCOPE_CONTENT):
-                    for idx, msg in enumerate(chat.get("messages") or []):
-                        if not isinstance(msg, dict):
-                            continue
-                        content = str(msg.get("content") or "")
-                        norm_content, idx_map = _normalize_with_index_map(content)
-                        pos = norm_content.find(norm_q)
-                        if pos != -1:
-                            match_count += 1
-                            if not matched_snippet and pos < len(idx_map):
-                                orig_pos = idx_map[pos]
-                                start_s = max(0, orig_pos - 40)
-                                end_s = min(len(content), orig_pos + len(query) + 60)
-                                prefix = "..." if start_s > 0 else ""
-                                suffix = "..." if end_s < len(content) else ""
-                                matched_snippet = f"{prefix}{content[start_s:end_s].strip()}{suffix}"
-                                matched_message_id = idx
-
-                if not match_in_title and match_count == 0:
-                    continue
-
-            results.append({
-                "chat_id": chat.get("id"),
-                "title": c_title,
-                "language": c_lang,
-                "topic": c_topic_name,
-                "color": c_color,
-                "is_pinned": bool(chat.get("is_pinned", False)),
-                "updated_at": str(chat.get("created_at") or ""),
-                "match_in_title": match_in_title,
-                "match_count": match_count,
-                "matched_snippet": matched_snippet,
-                "matched_message_id": matched_message_id,
-            })
-
-        results.sort(
-            key=lambda r: (
-                bool(r.get("match_in_title")),
-                int(r.get("match_count") or 0),
-                bool(r.get("is_pinned")),
-                str(r.get("updated_at") or ""),
-            ),
-            reverse=True,
-        )
-        return results[:_DEFAULT_RESULT_LIMIT]
+        return []
 
     def _execute_search(self) -> None:
         query = self.search_input.text().strip()
@@ -1062,55 +939,78 @@ class SearchDialog(QDialog):
         self._render_results(results, query)
 
     def _render_results(self, results: List[Dict[str, Any]], query: str) -> None:
+        self.results_list.setUpdatesEnabled(False)
         self.results_list.blockSignals(True)
-        self.results_list.clear()
-        self._result_cards.clear()
+        try:
+            self.results_list.clear()
+            self._result_cards.clear()
 
-        total = len(results)
-        if total == 0:
-            self.status_count_label.setText("۰ گفتگو یافت شد")
-            self.results_list.hide()
-            self.empty_state_frame.show()
+            total = len(results)
+            if total == 0:
+                self.status_count_label.setText("۰ گفتگو یافت شد")
+                self.results_list.hide()
+                self.empty_state_frame.show()
+                return
+
+            self.empty_state_frame.hide()
+            self.results_list.show()
+            self.status_count_label.setText(f"{total} گفتگو یافت شد")
+
+            for res in results:
+                chat_id = res.get("chat_id", res.get("id"))
+                if chat_id is None:
+                    continue
+
+                item = QListWidgetItem()
+                item.setData(Qt.ItemDataRole.UserRole, chat_id)
+
+                card = _SearchResultCardWidget(
+                    result=res,
+                    query=query,
+                    theme_tokens=self._theme_tokens,
+                    parent=self.results_list,
+                )
+                has_second_row = (
+                    bool(res.get("matched_snippet"))
+                    or int(res.get("match_count") or 0) > 0
+                    or bool(res.get("updated_at") or res.get("created_at"))
+                )
+                item_height = 68 if has_second_row else 46
+                item.setSizeHint(QSize(0, item_height))
+
+                self.results_list.addItem(item)
+                self.results_list.setItemWidget(item, card)
+                self._result_cards.append(card)
+        finally:
             self.results_list.blockSignals(False)
-            return
-
-        self.empty_state_frame.hide()
-        self.results_list.show()
-        self.status_count_label.setText(f"{total} گفتگو یافت شد")
-
-        for res in results:
-            chat_id = res.get("chat_id", res.get("id"))
-            if chat_id is None:
-                continue
-
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, chat_id)
-
-            card = _SearchResultCardWidget(
-                result=res,
-                query=query,
-                theme_tokens=self._theme_tokens,
-                parent=self.results_list,
-            )
-            has_second_row = bool(res.get("matched_snippet")) or int(res.get("match_count") or 0) > 0 or bool(
-                res.get("updated_at") or res.get("created_at")
-            )
-            item_height = 68 if has_second_row else 46
-            item.setSizeHint(QSize(0, item_height))
-
-            self.results_list.addItem(item)
-            self.results_list.setItemWidget(item, card)
-            self._result_cards.append(card)
-
-        self.results_list.blockSignals(False)
+            self.results_list.setUpdatesEnabled(True)
 
         if self.results_list.count() > 0:
             self.results_list.setCurrentRow(0)
             self._sync_selected_card_styles(0)
 
     # ---------------------------------------------------------------
-    # ج) رویدادهای ورودی، فیلترها، کلیک و ناوبری کیبورد
+    # ج) رویدادهای ورودی، فوکوس فریم جستجو، فیلترها، کلیک و ناوبری کیبورد
     # ---------------------------------------------------------------
+
+    def _set_search_bar_focused(self, is_focused: bool) -> None:
+        """به‌روزرسانی استاندارد ویژگی پویای `focused` روی کادر جستجو (جایگزین `:focus-within`)."""
+        target_val = "true" if is_focused else "false"
+        if self.search_bar_frame.property("focused") == target_val:
+            return
+        self.search_bar_frame.setProperty("focused", target_val)
+        style = self.search_bar_frame.style()
+        if style is not None:
+            style.unpolish(self.search_bar_frame)
+            style.polish(self.search_bar_frame)
+        self.search_bar_frame.update()
+
+    def _focus_search_input_deferred(self) -> None:
+        try:
+            self.search_input.setFocus()
+            self._set_search_bar_focused(self.search_input.hasFocus())
+        except RuntimeError:
+            pass
 
     def _on_search_text_changed(self, text: str) -> None:
         self.btn_clear_query.setVisible(bool(text))
@@ -1194,27 +1094,32 @@ class SearchDialog(QDialog):
         if target_item is not None:
             self.results_list.scrollToItem(target_item)
 
-    def eventFilter(self, watched: object, event: QEvent) -> bool:
-        if watched is self.search_input and event.type() == QEvent.Type.KeyPress:
-            key_event: QKeyEvent = event  # type: ignore[assignment]
-            key = key_event.key()
-            if key == Qt.Key.Key_Down:
-                self._move_selection(1)
-                return True
-            if key == Qt.Key.Key_Up:
-                self._move_selection(-1)
-                return True
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                if self._debounce_timer.isActive():
-                    self._debounce_timer.stop()
-                    self._execute_search()
-                if self.results_list.count() > 0:
-                    row = self.results_list.currentRow()
-                    self._activate_row(row if row >= 0 else 0)
-                return True
-            if key == Qt.Key.Key_Escape:
-                self.reject()
-                return True
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.search_input:
+            ev_type = event.type()
+            if ev_type == QEvent.Type.FocusIn:
+                self._set_search_bar_focused(True)
+            elif ev_type == QEvent.Type.FocusOut:
+                self._set_search_bar_focused(False)
+            elif ev_type == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+                key = event.key()
+                if key == Qt.Key.Key_Down:
+                    self._move_selection(1)
+                    return True
+                if key == Qt.Key.Key_Up:
+                    self._move_selection(-1)
+                    return True
+                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    if self._debounce_timer.isActive():
+                        self._debounce_timer.stop()
+                        self._execute_search()
+                    if self.results_list.count() > 0:
+                        row = self.results_list.currentRow()
+                        self._activate_row(row if row >= 0 else 0)
+                    return True
+                if key == Qt.Key.Key_Escape:
+                    self.reject()
+                    return True
         return super().eventFilter(watched, event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -1244,41 +1149,30 @@ class SearchDialog(QDialog):
         self._selection_emitted = False
         self.search_input.setFocus()
         self.search_input.selectAll()
-        QTimer.singleShot(0, self.search_input.setFocus)
+        self._set_search_bar_focused(self.search_input.hasFocus())
+        QTimer.singleShot(0, self, self._focus_search_input_deferred)
 
     # ---------------------------------------------------------------
-    # د) هماهنگی کامل با تم تاریک/روشن و رنگ تاکیدی فعال برنامه
+    # د) هماهنگی کامل با پالت واحد تم تاریک/روشن و رنگ تاکیدی فعال برنامه
     # ---------------------------------------------------------------
 
     def apply_theme(
         self,
-        theme_mode: Optional[str] = None,
+        theme_mode: Optional[Any] = None,
         accent_color: Optional[str] = None,
+        *,
+        palette: Optional[Dict[str, str]] = None,
     ) -> None:
-        """اعمال کامل استایل پنجره، آیکون‌ها و کارت‌های نتایج بر اساس تم تاریک/روشن و رنگ Accent."""
-        eff_theme, eff_accent = storage.get_effective_theme_settings()
-        resolved_theme = storage.resolve_theme(theme_mode) if theme_mode else eff_theme
-        resolved_accent = accent_color if (accent_color and accent_color in ACCENTS) else eff_accent
+        """اعمال کامل استایل پنجره، آیکون‌ها و کارت‌های نتایج با تک‌واکشی از `get_theme_palette`."""
+        if isinstance(theme_mode, dict):
+            t = dict(theme_mode)
+        elif isinstance(palette, dict):
+            t = dict(palette)
+        else:
+            t = get_theme_palette(theme_mode=theme_mode, accent_color=accent_color)
 
-        th = THEMES.get(resolved_theme, THEMES["dark"])
-        ac = ACCENTS.get(resolved_accent, ACCENTS["red"])
-
-        self._theme_tokens = {
-            "theme_mode": resolved_theme,
-            "bg": th["bg"],
-            "panel": th["panel"],
-            "border": th["border"],
-            "text": th["text"],
-            "muted": th["muted"],
-            "hover": th["hover"],
-            "panel_rgb": th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40"),
-            "text_rgb": th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241"),
-            "accent": ac["base"],
-            "accent_hover": ac["hover"],
-            "accent_pressed": ac["pressed"],
-            "accent_rgb": ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59"),
-        }
-        t = self._theme_tokens
+        self._theme_tokens = t
+        self._theme_palette = t
 
         # به‌روزرسانی آیکون ذره‌بین در نوار جستجو و حالت خالی
         self.search_icon_label.setPixmap(
@@ -1298,7 +1192,7 @@ class SearchDialog(QDialog):
                 border: 1.5px solid {t['border']};
                 border-radius: 10px;
             }}
-            QFrame#searchBarFrame:focus-within {{
+            QFrame#searchBarFrame[focused="true"] {{
                 border: 1.5px solid {t['accent']};
             }}
             QLineEdit#advancedSearchInput {{
@@ -1450,13 +1344,13 @@ class SearchDialog(QDialog):
             }}
         """)
 
-        # همگام‌سازی استایل کارت‌های فعلی در صورت تغییر تم پس از رندر
+        # همگام‌سازی استایل کارت‌های فعلی با همان پالت تک‌واکشی‌شده
         if self._result_cards:
             curr_row = self.results_list.currentRow()
             for idx, card in enumerate(self._result_cards):
-                card._tokens = self._theme_tokens
-                card._selected = (idx == curr_row)
-                card._apply_card_style()
+                card.apply_theme(self._theme_tokens, selected=(idx == curr_row))
+
+    reload_theme = apply_theme
 
 
 __all__ = [

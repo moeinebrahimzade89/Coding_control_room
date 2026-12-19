@@ -6,8 +6,8 @@
 ۱. فعال‌سازی `faulthandler`، تنظیم مسیر مطلق ریشه پروژه و نصب قلاب خطای سراسری (با ایزولاسیون افزونه‌ها).
 ۲. ثبت `AppUserModelID` در ویندوز، راه‌اندازی `QApplication` با پشتیبانی از High DPI و جهت راست‌به‌چپ.
 ۳. اعمال آیکون رسمی برنامه (`resources/log/logo.ico`) و ساخت/به‌روزرسانی خودکار شورتکات دسکتاپ.
-۴. پاک‌سازی اولیه گفتگوهای خالی، بارگذاری فونت‌های پروژه، نمایش `SplashScreen` و `OnboardingWindow`.
-۵. نمونه‌سازی و نمایش `MainWindow` (بازصادرشده از `ui.main_window` برای سازگاری ۱۰۰ درصدی).
+۴. پاک‌سازی اولیه گفتگوهای خالی، بارگذاری کامل تمام وزن‌های فونت پروژه، نمایش `SplashScreen` و `OnboardingWindow`.
+5. نمونه‌سازی و نمایش `MainWindow` (بازصادرشده از `ui.main_window` برای سازگاری ۱۰۰ درصدی).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import faulthandler
 import os
 import sys
 from pathlib import Path
+from typing import Dict, List, Optional
 
 # فعال‌سازی ردیاب خطاهای سطح پایین (C++ / Segfault) در صورت وجود خروجی استاندارد
 try:
@@ -45,43 +46,71 @@ from data import storage
 from ui.main_window import CustomTitleBar, MainWindow
 from ui.main_window.integrations_controller import (
     install_global_exception_hook as _install_global_exception_hook,
-    set_global_plugin_manager as _set_global_plugin_manager,
 )
 from ui.main_window.styles import create_valid_app_font as _create_valid_app_font
 from ui.onboarding import OnboardingWindow
+from ui.splash_screen import SplashScreen
 from utils.icon_converter import load_app_icon
 from utils.shortcut import create_desktop_shortcut
 
-try:
-    from ui.splash import SplashScreen
-except ImportError:
-    try:
-        from ui.splash_screen import SplashScreen
-    except ImportError:
-        try:
-            from ui.onboarding import SplashScreen
-        except ImportError:
-            SplashScreen = None
+
+def _resolve_fonts_dir() -> str:
+    """تشخیص مسیر پوشه یکپارچه فونت‌ها (`resources/fonts`) در حالت سورس و بسته PyInstaller."""
+    primary_dir = os.path.join(PROJECT_ROOT, "resources", "fonts")
+    if os.path.isdir(primary_dir):
+        return primary_dir
+
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled_dir = os.path.join(str(meipass), "resources", "fonts")
+            if os.path.isdir(bundled_dir):
+                return bundled_dir
+
+    return primary_dir
 
 
-def _load_app_fonts() -> dict:
-    """بارگذاری فونت‌ها از پوشه `resources/fonts` و ثبت نگاشت نام آن‌ها در لایه داده."""
-    font_dir = os.path.join(PROJECT_ROOT, "resources", "fonts")
-    loaded_fonts = {"سیستم (پیش‌فرض)": "Segoe UI"}
+def _load_app_fonts() -> Dict[str, str]:
+    """
+    بارگذاری تمام فایل‌های وزن فونت (`.ttf` و `.otf`) از پوشه یکپارچه `resources/fonts`
+    (شامل زیرپوشه‌های احتمالی) و ثبت نام خانواده اصلی هر پوشه در لایه داده (`storage.register_fonts`).
+    """
+    font_dir = _resolve_fonts_dir()
+    loaded_fonts: Dict[str, str] = {"سیستم (پیش‌فرض)": "Segoe UI"}
 
-    if os.path.exists(font_dir):
-        for folder_name in os.listdir(font_dir):
+    if os.path.isdir(font_dir):
+        for folder_name in sorted(os.listdir(font_dir)):
             folder_path = os.path.join(font_dir, folder_name)
-            if os.path.isdir(folder_path):
-                for filename in os.listdir(folder_path):
-                    if filename.lower().endswith(".ttf"):
-                        font_path = os.path.join(folder_path, filename)
-                        font_id = QFontDatabase.addApplicationFont(font_path)
-                        if font_id != -1:
-                            families = QFontDatabase.applicationFontFamilies(font_id)
-                            if families:
-                                loaded_fonts[folder_name] = families[0]
-                            break
+            if not os.path.isdir(folder_path):
+                continue
+
+            regular_family: Optional[str] = None
+            discovered_families: List[str] = []
+
+            for root, dirs, files in os.walk(folder_path):
+                dirs.sort()
+                for filename in sorted(files):
+                    if not filename.lower().endswith((".ttf", ".otf")):
+                        continue
+
+                    font_path = os.path.join(root, filename)
+                    font_id = QFontDatabase.addApplicationFont(font_path)
+                    if font_id == -1:
+                        continue
+
+                    families = QFontDatabase.applicationFontFamilies(font_id)
+                    for fam in families:
+                        if fam not in discovered_families:
+                            discovered_families.append(fam)
+
+                    if regular_family is None and families and "regular" in filename.lower():
+                        regular_family = families[0]
+
+            if regular_family is not None:
+                loaded_fonts[folder_name] = regular_family
+            elif discovered_families:
+                # انتخاب کوتاه‌ترین نام خانواده جهت جلوگیری از ثبت نام وزن خاص (مانند Black) به‌جای نام اصلی
+                loaded_fonts[folder_name] = min(discovered_families, key=len)
 
     storage.register_fonts(loaded_fonts)
     return loaded_fonts
@@ -127,30 +156,26 @@ def main() -> None:
     app.setFont(custom_font)
 
     # نمایش فوری اسپلش اسکرین
-    splash = SplashScreen() if SplashScreen is not None else None
-    if splash is not None:
-        splash.show()
-        app.processEvents()
+    splash = SplashScreen()
+    splash.show()
+    app.processEvents()
 
     # اجرای ویزارد راه‌اندازی در اولین اجرای برنامه
     if storage.get_setting("is_first_run", "True") == "True":
-        if splash is not None:
-            splash.hide()
+        splash.hide()
         wizard = OnboardingWindow()
         wizard.setFont(custom_font)
         wizard.exec()
         init_clients()
-        if splash is not None:
-            splash.show()
-            app.processEvents()
+        splash.show()
+        app.processEvents()
 
     # ساخت و نمایش پنجره اصلی برنامه
     window = MainWindow(available_fonts=loaded_fonts)
     if not app_icon.isNull():
         window.setWindowIcon(app_icon)
 
-    if splash is not None:
-        splash.close()
+    splash.close()
     window.show()
 
     sys.exit(app.exec())

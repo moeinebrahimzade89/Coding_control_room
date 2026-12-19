@@ -3,43 +3,47 @@
 
 موتور خالص منطق آزمون هوشمند تعیین سطح ۵ سطحی ایزوله (کاملاً بدون وابستگی به ابزارهای گرافیکی).
 مسئولیت‌ها:
-۱. نگهداری ثابت‌های ظرفیت آزمون، مشخصات ۷ زبان برنامه‌نویسی، ۳ مهارت توسعه و ۵ سطح ایزوله.
-۲. نرمال‌سازی سطوح، محاسبه سطح مجاور (`promote` / `demote`) و قانون آستانه صعود و نزول.
-۳. استخراج و نرمال‌سازی سوالات از `data/question_bank.py`، پوشه `data/questions/` یا سوالات پشتیبان.
+۱. نگهداری متادیتای نمایشی ۷ زبان برنامه‌نویسی، ۳ مهارت توسعه و ارجاع یکپارچه ثابت‌ها و قوانین
+   ظرفیت آزمون به منبع واحد حقیقت (`data/question_bank.py`).
+۲. نرمال‌سازی سطوح، محاسبه سطح مجاور (`promote` / `demote`) و قانون آستانه صعود و نزول از طریق `data/question_bank.py`.
+۳. استخراج و نرمال‌سازی سوالات از `data/question_bank.py` (پوشه `resources/questions/`) با هشدار لاگ
+   شفاف در صورت نیاز به سوالات پشتیبان.
 ۴. مدیریت وضعیت جلسه فعال آزمون (سوالات، پاسخ‌های کاربر، شمارش پاسخ‌داده‌شده‌ها، ساخت Payload ارزیابی).
-۵. محاسبه قطعی امتیاز وزنی (`compute_deterministic_weighted_scores`)، استانداردسازی فیلدهای ۵ سطحی
-   (`ensure_five_tier_fields`) و پارس پاسخ JSON مدل ارزیاب (`parse_and_normalize_ai_evaluation`).
+۵. محاسبه قطعی امتیاز وزنی (`compute_deterministic_weighted_scores`) متصل به `question_bank.compute_deterministic_score`،
+   استانداردسازی فیلدهای ۵ سطحی (`ensure_five_tier_fields`) و پارس پاسخ JSON مدل ارزیاب
+   (`parse_and_normalize_ai_evaluation`) از طریق `core.api.stream_parser.safe_parse_json_block`.
 ۶. ذخیره و بازیابی ماندگار کارنامه از طریق لایه `data/storage.py`.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import traceback
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-try:
-    from data import question_bank
-except ImportError:
-    question_bank = None
+from core.api.stream_parser import safe_parse_json_block
+from data import question_bank
+
+logger = logging.getLogger(__name__)
 
 
 PROJECT_ROOT: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # ===================================================================
-# ۱. ثابت‌های ظرفیت و سهمیه سوالات آزمون (Single Source of Truth)
+# ۱. ثابت‌های ظرفیت و سهمیه سوالات آزمون (متصل به Single Source of Truth)
 # ===================================================================
 
-MAX_LANGUAGES_PER_EXAM: int = getattr(question_bank, "MAX_LANGUAGES_PER_EXAM", 1)
-MAX_SKILLS_PER_EXAM: int = getattr(question_bank, "MAX_SKILLS_PER_EXAM", 3)
-QUESTIONS_PER_LANGUAGE: int = getattr(question_bank, "QUESTIONS_PER_LANGUAGE", 10)
-QUESTIONS_PER_SKILL: int = getattr(question_bank, "QUESTIONS_PER_SKILL", 5)
-MAX_TOTAL_QUESTIONS_PER_EXAM: int = getattr(question_bank, "MAX_TOTAL_QUESTIONS_PER_EXAM", 25)
-MAX_RAW_SCORE_PER_LANGUAGE: float = getattr(question_bank, "MAX_RAW_SCORE_PER_LANGUAGE", 15.0)
-MAX_RAW_SCORE_PER_SKILL: float = getattr(question_bank, "MAX_RAW_SCORE_PER_SKILL", 7.5)
+MAX_LANGUAGES_PER_EXAM: int = question_bank.MAX_LANGUAGES_PER_EXAM
+MAX_SKILLS_PER_EXAM: int = question_bank.MAX_SKILLS_PER_EXAM
+QUESTIONS_PER_LANGUAGE: int = question_bank.QUESTIONS_PER_LANGUAGE
+QUESTIONS_PER_SKILL: int = question_bank.QUESTIONS_PER_SKILL
+MAX_TOTAL_QUESTIONS_PER_EXAM: int = question_bank.MAX_TOTAL_QUESTIONS_PER_EXAM
+MAX_RAW_SCORE_PER_LANGUAGE: float = question_bank.MAX_RAW_SCORE_PER_LANGUAGE
+MAX_RAW_SCORE_PER_SKILL: float = question_bank.MAX_RAW_SCORE_PER_SKILL
 
 
 # ===================================================================
@@ -48,7 +52,7 @@ MAX_RAW_SCORE_PER_SKILL: float = getattr(question_bank, "MAX_RAW_SCORE_PER_SKILL
 
 PROGRAMMING_LANGUAGES_META: List[Dict[str, str]] = [
     {"id": "Python",     "json_key": "python",     "title": "Python",      "subtitle": "هوش مصنوعی، وب و اسکریپت‌نویسی", "icon": "python.png",     "badge": "PY"},
-    {"id": "C",          "json_key": "c",          "title": "C",           "subtitle": "مدیریت حافظه، اشاره‌گر و سیستم",  "icon": "c.png",          "badge": "C"},
+    {"id": "C",          "json_key": "c",          "title": "C",           "subtitle": "مدیریت حافظه، اشاره‌گر و سیستم",  "icon": "C.png",          "badge": "C"},
     {"id": "C++",        "json_key": "cpp",        "title": "C++",         "subtitle": "شی‌گرایی مدرن، STL و کارایی بالا", "icon": "c++.png",        "badge": "C++"},
     {"id": "JavaScript", "json_key": "javascript", "title": "JavaScript",  "subtitle": "DOM، Async/Await و فول‌استک وب",  "icon": "javascript.png", "badge": "JS"},
     {"id": "Java",       "json_key": "java",       "title": "Java",        "subtitle": "معماری سازمانی، OOP و همزمانی",   "icon": "java.png",       "badge": "JV"},
@@ -69,7 +73,7 @@ JSON_KEY_TO_DISPLAY_ID: Dict[str, str] = {
     m["json_key"]: m["id"] for m in (PROGRAMMING_LANGUAGES_META + DEV_SKILLS_META)
 }
 
-TIER_ORDER: List[str] = ["novice", "beginner", "intermediate", "advanced", "expert"]
+TIER_ORDER: List[str] = list(question_bank.VALID_LEVELS)
 
 CLAIM_LEVELS: List[Tuple[str, str]] = [
     ("novice",       "تازه‌کار (آشنایی اولیه با سینتکس، متغیرها و شرط‌های ساده)"),
@@ -81,13 +85,7 @@ CLAIM_LEVELS: List[Tuple[str, str]] = [
 
 CLAIM_LEVEL_LABELS: Dict[str, str] = dict(CLAIM_LEVELS)
 
-TIER_SHORT_LABELS: Dict[str, str] = {
-    "novice":       "تازه‌کار",
-    "beginner":     "مبتدی",
-    "intermediate": "متوسط",
-    "advanced":     "پیشرفته",
-    "expert":       "متخصص",
-}
+TIER_SHORT_LABELS: Dict[str, str] = dict(question_bank.FIVE_TIER_FA_LABELS)
 
 TIER_KNOWLEDGE_SCOPE: Dict[str, str] = {
     "novice":       "محدوده دانش: مفاهیم اولیه، متغیرها، انواع داده پایه، شرط‌ها و حلقه‌های ساده",
@@ -98,65 +96,45 @@ TIER_KNOWLEDGE_SCOPE: Dict[str, str] = {
 }
 
 SUB_DIFFICULTY_META: Dict[str, Tuple[str, float, str]] = {
-    "easy":   ("آسان",   1.0, "#10b981"),
-    "medium": ("متوسط",  1.5, "#f59e0b"),
-    "hard":   ("سخت",    2.0, "#ef4444"),
+    "easy":   ("آسان",   question_bank.SUB_DIFFICULTY_WEIGHTS["easy"],   "#10b981"),
+    "medium": ("متوسط",  question_bank.SUB_DIFFICULTY_WEIGHTS["medium"], "#f59e0b"),
+    "hard":   ("سخت",    question_bank.SUB_DIFFICULTY_WEIGHTS["hard"],   "#ef4444"),
 }
 
 
 # ===================================================================
-# ۳. توابع خالص نرمال‌سازی سطح و قانون آستانه صعود/نزول
+# ۳. توابع خالص نرمال‌سازی سطح و قانون آستانه صعود/نزول (متصل به SSOT)
 # ===================================================================
 
+def _safe_score_int(value: Any, default: int) -> int:
+    """تبدیل ایمن امتیاز عددی/اعشاری/رشته‌ای به عدد صحیح در بازه ۰ تا ۱۰۰."""
+    fallback = max(0, min(100, int(default)))
+    if value is None or isinstance(value, bool):
+        return fallback
+    try:
+        return max(0, min(100, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return fallback
+
+
 def normalize_tier_key(raw_level: str) -> str:
-    """نرمال‌سازی نام انگلیسی یا فارسی سطح به یکی از ۵ کلید استاندارد (novice تا expert)."""
-    if not raw_level:
-        return "intermediate"
-    val = str(raw_level).strip().lower()
-    if val in TIER_ORDER:
-        return val
-    fa_map = {
-        "تازه کار": "novice",
-        "تازه‌کار": "novice",
-        "مقدماتی": "novice",
-        "مبتدی": "beginner",
-        "متوسط": "intermediate",
-        "متوسط رو به بالا": "intermediate",
-        "پیشرفته": "advanced",
-        "متخصص": "expert",
-        "ارشد": "expert",
-    }
-    for k, v in fa_map.items():
-        if k in val:
-            return v
-    return "intermediate"
+    """نرمال‌سازی نام انگلیسی یا فارسی سطح به یکی از ۵ کلید استاندارد از طریق `data.question_bank`."""
+    return question_bank.normalize_level(raw_level, default="intermediate")
 
 
 def get_adjacent_tier(current_tier: str, recommendation: str) -> Optional[str]:
-    """محاسبه سطح بالاتر (promote) یا پایین‌تر (demote) بر اساس ترتیب ۵ سطح ایزوله."""
-    norm_curr = normalize_tier_key(current_tier)
-    idx = TIER_ORDER.index(norm_curr) if norm_curr in TIER_ORDER else 2
-    rec = str(recommendation or "").strip().lower()
-    if rec == "promote" and idx < len(TIER_ORDER) - 1:
-        return TIER_ORDER[idx + 1]
-    if rec == "demote" and idx > 0:
-        return TIER_ORDER[idx - 1]
-    return None
+    """محاسبه سطح بالاتر (promote) یا پایین‌تر (demote) از طریق `data.question_bank`."""
+    return question_bank.get_adjacent_level(current_tier, recommendation)
 
 
 def compute_tier_recommendation(score: float, target_level: str = "intermediate") -> str:
     """
-    قانون آستانه صعود و نزول (`tier_recommendation`):
+    قانون آستانه صعود و نزول (`tier_recommendation`) از طریق `data.question_bank`:
     - امتیاز بالای ۸۵: promote (در صورتی که در سطح expert نباشد)
     - امتیاز زیر ۳۰: demote (در صورتی که در سطح novice نباشد)
     - بازه ۳۰ تا ۸۵: stay
     """
-    norm_lvl = normalize_tier_key(target_level)
-    if score > 85 and norm_lvl != "expert":
-        return "promote"
-    if score < 30 and norm_lvl != "novice":
-        return "demote"
-    return "stay"
+    return question_bank.compute_tier_recommendation(score, target_level)
 
 
 # ===================================================================
@@ -164,47 +142,49 @@ def compute_tier_recommendation(score: float, target_level: str = "intermediate"
 # ===================================================================
 
 def compute_deterministic_weighted_scores(payload: dict) -> Tuple[int, Dict[str, int]]:
-    """محاسبه قطعی امتیاز وزنی (بر اساس weight هر سوال) در پایتون به عنوان مرجع راستی‌آزمایی."""
-    responses = payload.get("responses", [])
-    total_weight = 0.0
-    earned_weight = 0.0
-    topic_earned: Dict[str, float] = {}
-    topic_max: Dict[str, float] = {}
+    """
+    محاسبه قطعی امتیاز وزنی از طریق منبع واحد حقیقت (`data.question_bank.compute_deterministic_score`)
+    و نگاشت کلید دسته‌ها به شناسه‌های نمایشی (`Python`، `C++`، `HTML`، `Git` و...).
+    """
+    raw_responses = payload.get("responses", []) if isinstance(payload, dict) else []
+    responses = [q for q in raw_responses if isinstance(q, dict)]
+    if not responses:
+        return 70, {}
 
-    for q in responses:
-        if not isinstance(q, dict):
-            continue
-        topic = str(q.get("topic", "General"))
-        try:
-            w = float(q.get("weight", 1.0) or 1.0)
-        except (ValueError, TypeError):
-            w = 1.0
-        total_weight += w
-        topic_max[topic] = topic_max.get(topic, 0.0) + w
+    det = question_bank.compute_deterministic_score(responses)
+    raw_max = float(det.get("raw_max", 0.0) or 0.0)
+    overall_norm = _safe_score_int(det.get("overall_score"), 70) if raw_max > 0.0 else 70
 
-        q_type = str(q.get("type", "mcq")).lower()
-        q_ratio = 0.0
-        if q_type in ("mcq", "bug_trap", "bug_hunt"):
-            correct_txt = str(q.get("correct_answer") or "").strip()
-            user_txt = str(q.get("user_answer_text") or "").strip()
-            if correct_txt and user_txt:
-                if user_txt == correct_txt:
-                    q_ratio = 1.0
-            elif q.get("correct_option") is not None and q.get("user_answer") == q.get("correct_option"):
-                q_ratio = 1.0
-        elif q_type == "short_answer":
-            ans_txt = str(q.get("user_answer_text") or q.get("user_answer") or "").strip()
-            q_ratio = 0.8 if len(ans_txt) >= 40 else (0.55 if len(ans_txt) >= 12 else 0.2)
-
-        earned_weight += w * q_ratio
-        topic_earned[topic] = topic_earned.get(topic, 0.0) + (w * q_ratio)
-
-    overall_norm = int(round((earned_weight / total_weight) * 100)) if total_weight > 0 else 70
     topic_scores: Dict[str, int] = {}
-    for t, m_w in topic_max.items():
-        topic_scores[t] = int(round((topic_earned.get(t, 0.0) / m_w) * 100)) if m_w > 0 else overall_norm
+    for cat_key, cat_data in (det.get("categories") or {}).items():
+        if not isinstance(cat_data, dict):
+            continue
+        display_id = JSON_KEY_TO_DISPLAY_ID.get(str(cat_key), str(cat_key))
+        topic_scores[display_id] = _safe_score_int(cat_data.get("score"), overall_norm)
 
-    return max(0, min(100, overall_norm)), topic_scores
+    return overall_norm, topic_scores
+
+
+def _lookup_by_display_or_canonical(
+    mapping: Dict[str, Any],
+    raw_name: Any,
+    raw_category: Any = None,
+    default: Any = None,
+) -> Any:
+    """جستجوی ایمن در دیکشنری‌های مبتنی بر نام نمایشی با پشتیبان تطبیق کلید کانونیکال."""
+    name_str = str(raw_name or "").strip()
+    if name_str in mapping:
+        return mapping[name_str]
+
+    canon_key = question_bank.canonical_category_key(raw_name, raw_category)
+    if canon_key:
+        display_id = JSON_KEY_TO_DISPLAY_ID.get(canon_key, canon_key)
+        if display_id in mapping:
+            return mapping[display_id]
+        if canon_key in mapping:
+            return mapping[canon_key]
+
+    return default
 
 
 def ensure_five_tier_fields(profile: dict, payload: dict) -> dict:
@@ -212,11 +192,7 @@ def ensure_five_tier_fields(profile: dict, payload: dict) -> dict:
     out = dict(profile or {})
     det_overall, det_topics = compute_deterministic_weighted_scores(payload)
 
-    try:
-        overall_score = int(round(float(out.get("overall_score", det_overall))))
-    except (ValueError, TypeError):
-        overall_score = det_overall
-    overall_score = max(0, min(100, overall_score))
+    overall_score = _safe_score_int(out.get("overall_score"), det_overall)
     out["overall_score"] = overall_score
 
     selected_langs = payload.get("selected_languages", {}) if isinstance(payload, dict) else {}
@@ -245,8 +221,16 @@ def ensure_five_tier_fields(profile: dict, payload: dict) -> dict:
             for item in scores_list:
                 if isinstance(item, dict) and item.get("name"):
                     name = str(item["name"])
-                    t_lvl = normalize_tier_key(item.get("target_level") or source_map.get(name, primary_target))
-                    sc = int(item.get("score", det_topics.get(name, overall_score)))
+                    raw_cat = item.get("category")
+                    fallback_tier = _lookup_by_display_or_canonical(
+                        source_map, name, raw_cat, primary_target
+                    )
+                    fallback_topic_score = _lookup_by_display_or_canonical(
+                        det_topics, name, raw_cat, overall_score
+                    )
+                    t_lvl = normalize_tier_key(item.get("target_level") or fallback_tier)
+                    sc = _safe_score_int(item.get("score"), fallback_topic_score)
+                    item["score"] = sc
                     item["target_level"] = t_lvl
                     item["claimed"] = TIER_SHORT_LABELS.get(t_lvl, item.get("claimed", "متوسط"))
                     item["tier_recommendation"] = (
@@ -259,29 +243,17 @@ def ensure_five_tier_fields(profile: dict, payload: dict) -> dict:
 
 
 def parse_and_normalize_ai_evaluation(raw_text: str, payload: dict) -> dict:
-    """پارس ایمن خروجی متنی/JSON مدل ارزیاب و تکمیل تمام فیلدهای کارنامه ۵ سطحی."""
+    """پارس ایمن خروجی متنی/JSON مدل ارزیاب از طریق `safe_parse_json_block` و تکمیل فیلدهای ۵ سطحی."""
     cleaned = str(raw_text or "").strip()
     cleaned = re.sub(r"<think>.*?</think>", "", cleaned, flags=re.DOTALL | re.IGNORECASE).strip()
 
-    parsed: Dict[str, Any] = {}
-    start_i = cleaned.find("{")
-    end_i = cleaned.rfind("}")
-    if start_i != -1 and end_i != -1 and end_i > start_i:
-        candidate = cleaned[start_i : end_i + 1]
-        for cand in (candidate, re.sub(r",\s*([\]}])", r"\1", candidate)):
-            try:
-                loaded = json.loads(cand, strict=False)
-                if isinstance(loaded, dict):
-                    parsed = loaded
-                    break
-            except Exception:
-                pass
+    parsed = safe_parse_json_block(cleaned)
 
     det_overall, det_topics = compute_deterministic_weighted_scores(payload)
-    overall_score = max(0, min(100, int(parsed.get("overall_score", det_overall))))
+    overall_score = _safe_score_int(parsed.get("overall_score"), det_overall)
 
-    selected_langs = payload.get("selected_languages", {})
-    selected_skills = payload.get("selected_skills", {})
+    selected_langs = payload.get("selected_languages", {}) if isinstance(payload, dict) else {}
+    selected_skills = payload.get("selected_skills", {}) if isinstance(payload, dict) else {}
     all_targets = list(selected_langs.values()) + list(selected_skills.values())
     primary_target = normalize_tier_key(all_targets[0] if all_targets else "intermediate")
     primary_fa = TIER_SHORT_LABELS.get(primary_target, "متوسط")
@@ -295,7 +267,7 @@ def parse_and_normalize_ai_evaluation(raw_text: str, payload: dict) -> dict:
     }
     raw_radar = parsed.get("radar_metrics")
     if isinstance(raw_radar, dict) and len(raw_radar) >= 3:
-        radar_metrics = {str(k): max(0, min(100, int(float(v)))) for k, v in raw_radar.items()}
+        radar_metrics = {str(k): _safe_score_int(v, overall_score) for k, v in raw_radar.items()}
     else:
         radar_metrics = radar_default
 
@@ -304,7 +276,7 @@ def parse_and_normalize_ai_evaluation(raw_text: str, payload: dict) -> dict:
         lang_scores = []
         for k, v in selected_langs.items():
             t_key = normalize_tier_key(v)
-            sc = det_topics.get(k, overall_score)
+            sc = _safe_score_int(_lookup_by_display_or_canonical(det_topics, k, None, overall_score), overall_score)
             lang_scores.append({
                 "name": k,
                 "target_level": t_key,
@@ -319,7 +291,7 @@ def parse_and_normalize_ai_evaluation(raw_text: str, payload: dict) -> dict:
         skill_scores = []
         for k, v in selected_skills.items():
             t_key = normalize_tier_key(v)
-            sc = det_topics.get(k, overall_score)
+            sc = _safe_score_int(_lookup_by_display_or_canonical(det_topics, k, None, overall_score), overall_score)
             skill_scores.append({
                 "name": k,
                 "target_level": t_key,
@@ -342,9 +314,9 @@ def parse_and_normalize_ai_evaluation(raw_text: str, payload: dict) -> dict:
 
     base_result = {
         "overall_score": overall_score,
-        "overall_level": str(parsed.get("overall_level", primary_fa)),
+        "overall_level": str(parsed.get("overall_level") or primary_fa),
         "target_level": primary_target,
-        "tier_recommendation": str(parsed.get("tier_recommendation", tier_rec)),
+        "tier_recommendation": str(parsed.get("tier_recommendation") or tier_rec),
         "radar_metrics": radar_metrics,
         "language_scores": lang_scores,
         "skill_scores": skill_scores,
@@ -378,20 +350,23 @@ def resolve_recommended_tier_action(profile_data: Optional[dict]) -> Tuple[Optio
         return None, "stay"
 
     target_lvl = normalize_tier_key(profile_data.get("target_level", "intermediate"))
-    overall_score = int(profile_data.get("overall_score", 70))
+    overall_score = _safe_score_int(profile_data.get("overall_score"), 70)
     rec = str(
         profile_data.get("tier_recommendation") or compute_tier_recommendation(overall_score, target_lvl)
     ).lower()
 
     next_tier = get_adjacent_tier(target_lvl, rec)
     if not next_tier:
-        tested_set = (
-            set(profile_data.get("tested_languages") or [])
-            | set(profile_data.get("tested_skills") or [])
-        )
+        tested_canonical_set = {
+            question_bank.canonical_category_key(x)
+            for x in list(profile_data.get("tested_languages") or []) + list(profile_data.get("tested_skills") or [])
+            if str(x).strip()
+        }
+        tested_canonical_set.discard("")
         for item in (profile_data.get("language_scores") or []) + (profile_data.get("skill_scores") or []):
             if isinstance(item, dict):
-                if tested_set and item.get("name") not in tested_set:
+                item_canon = question_bank.canonical_category_key(item.get("name"), item.get("category"))
+                if tested_canonical_set and item_canon not in tested_canonical_set:
                     continue
                 item_lvl = normalize_tier_key(item.get("target_level", target_lvl))
                 item_rec = str(item.get("tier_recommendation") or "").lower()
@@ -432,11 +407,8 @@ class AssessmentEngine:
         selected_langs: Dict[str, str],
         selected_skills: Dict[str, str],
     ) -> List[Dict[str, Any]]:
-        """اعتبارسنجی انتخاب‌ها، بارگذاری سوالات ایزوله و مقداردهی اولیه جلسه جدید آزمون."""
-        if question_bank is not None and hasattr(question_bank, "validate_exam_selection"):
-            question_bank.validate_exam_selection(list(selected_langs.keys()), list(selected_skills.keys()))
-        elif not selected_langs and not selected_skills:
-            raise ValueError("لطفاً حداقل یک زبان برنامه‌نویسی یا مهارت را انتخاب نمایید.")
+        """اعتبارسنجی انتخاب‌ها، بارگذاری سوالات ایزوله از `question_bank` و مقداردهی اولیه جلسه جدید."""
+        question_bank.validate_exam_selection(list(selected_langs.keys()), list(selected_skills.keys()))
 
         questions = self.fetch_isolated_tier_questions(selected_langs, selected_skills)
         if not questions:
@@ -453,70 +425,37 @@ class AssessmentEngine:
         selected_langs: Dict[str, str],
         selected_skills: Dict[str, str],
     ) -> List[Dict[str, Any]]:
-        """استخراج دقیقاً ۱۰ سوال زبان و ۵ سوال هر مهارت منحصراً از مخزن سطح هدف."""
+        """استخراج دقیقاً ۱۰ سوال زبان و ۵ سوال هر مهارت منحصراً از مخزن سطح هدف در `data.question_bank`."""
         combined_claims: Dict[str, str] = {}
         combined_claims.update(selected_langs)
         combined_claims.update(selected_skills)
 
-        if question_bank is not None and hasattr(question_bank, "build_assessment_exam"):
-            lang_keys = [DISPLAY_ID_TO_JSON_KEY.get(k, k.lower()) for k in selected_langs.keys()]
-            skill_keys = [DISPLAY_ID_TO_JSON_KEY.get(k, k.lower()) for k in selected_skills.keys()]
-            claimed_by_json_key = {
-                DISPLAY_ID_TO_JSON_KEY.get(k, k.lower()): v for k, v in combined_claims.items()
-            }
-            result = question_bank.build_assessment_exam(
-                selected_languages=lang_keys,
-                selected_skills=skill_keys,
-                claimed_level=claimed_by_json_key,
-            )
-            if isinstance(result, list) and len(result) > 0:
-                return self.normalize_questions_list(result, combined_claims)
+        lang_keys = [DISPLAY_ID_TO_JSON_KEY.get(k, k.lower()) for k in selected_langs.keys()]
+        skill_keys = [DISPLAY_ID_TO_JSON_KEY.get(k, k.lower()) for k in selected_skills.keys()]
+        claimed_by_json_key = {
+            DISPLAY_ID_TO_JSON_KEY.get(k, k.lower()): v for k, v in combined_claims.items()
+        }
 
-        questions_from_json = self._lazy_load_from_questions_dir(selected_langs, selected_skills)
-        if questions_from_json:
-            return self.normalize_questions_list(questions_from_json, combined_claims)
+        result = question_bank.build_assessment_exam(
+            selected_languages=lang_keys,
+            selected_skills=skill_keys,
+            claimed_level=claimed_by_json_key,
+        )
+        if isinstance(result, list) and len(result) > 0:
+            return self.normalize_questions_list(result, combined_claims)
 
+        logger.warning(
+            "question_bank.build_assessment_exam returned no questions for langs=%s, skills=%s "
+            "(QUESTIONS_DIR=%s). Falling back to generated safety questions.",
+            lang_keys,
+            skill_keys,
+            question_bank.QUESTIONS_DIR,
+        )
         return self._generate_fallback_questions(selected_langs, selected_skills)
 
     @staticmethod
-    def _lazy_load_from_questions_dir(
-        selected_langs: Dict[str, str],
-        selected_skills: Dict[str, str],
-    ) -> List[Dict[str, Any]]:
-        """بارگذاری تنبل مستقیم از فایل‌های JSON در پوشه `data/questions/`."""
-        q_dir = os.path.join(PROJECT_ROOT, "data", "questions")
-        if not os.path.isdir(q_dir):
-            return []
-
-        extracted: List[Dict[str, Any]] = []
-        for topic_id, target_tier in list(selected_langs.items()) + list(selected_skills.items()):
-            is_lang = topic_id in selected_langs
-            limit = QUESTIONS_PER_LANGUAGE if is_lang else QUESTIONS_PER_SKILL
-            json_name = DISPLAY_ID_TO_JSON_KEY.get(topic_id, topic_id.lower().replace("/", "_").replace(" ", ""))
-            file_path = os.path.join(q_dir, f"{json_name}.json")
-            if not os.path.exists(file_path):
-                continue
-            try:
-                with open(file_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                tier_key = normalize_tier_key(target_tier)
-                levels_dict = data.get("levels", data) if isinstance(data, dict) else {}
-                tier_pool = levels_dict.get(tier_key, []) if isinstance(levels_dict, dict) else []
-                if isinstance(tier_pool, list):
-                    for q_item in tier_pool[:limit]:
-                        if isinstance(q_item, dict):
-                            q_copy = dict(q_item)
-                            q_copy["category"] = json_name
-                            q_copy["target_level"] = tier_key
-                            extracted.append(q_copy)
-            except Exception:
-                continue
-
-        return extracted[:MAX_TOTAL_QUESTIONS_PER_EXAM]
-
-    @staticmethod
     def normalize_questions_list(raw_questions: list, claims_map: Dict[str, str]) -> List[Dict[str, Any]]:
-        """نرمال‌سازی کامل ساختار سوالات دریافتی از question_bank یا فایل‌های JSON."""
+        """نرمال‌سازی کامل ساختار سوالات دریافتی از `data.question_bank` به قالب مورد انتظار `quiz_view`."""
         normalized: List[Dict[str, Any]] = []
         default_sub_cycle = ["easy", "medium", "hard"]
 
@@ -543,7 +482,7 @@ class AssessmentEngine:
                 category_key = DISPLAY_ID_TO_JSON_KEY[raw_sub_topic]
                 raw_sub_topic = ""
             else:
-                norm_cat = raw_cat or raw_sub_topic.lower() or "python"
+                norm_cat = question_bank.normalize_category(raw_cat or raw_sub_topic) or "python"
                 category_key = norm_cat
                 display_topic = JSON_KEY_TO_DISPLAY_ID.get(norm_cat, raw_sub_topic or "General")
 
@@ -598,17 +537,21 @@ class AssessmentEngine:
         selected_langs: Dict[str, str],
         selected_skills: Dict[str, str],
     ) -> List[Dict[str, Any]]:
-        """تولید سوالات استاندارد پشتیبان در نبود فایل‌های JSON با رعایت سهمیه ۱۰ زبان / ۵ مهارت."""
+        """تولید سوالات استاندارد پشتیبان در شرایط اضطراری نبود فایل‌های JSON با رعایت سهمیه ۱۰ زبان / ۵ مهارت."""
         questions: List[Dict[str, Any]] = []
+        w_easy = question_bank.SUB_DIFFICULTY_WEIGHTS["easy"]
+        w_med = question_bank.SUB_DIFFICULTY_WEIGHTS["medium"]
+        w_hard = question_bank.SUB_DIFFICULTY_WEIGHTS["hard"]
+
         lang_blueprint = [
-            ("mcq", "easy", 1.0), ("mcq", "easy", 1.0), ("mcq", "easy", 1.0),
-            ("mcq", "medium", 1.5), ("mcq", "medium", 1.5), ("mcq", "medium", 1.5),
-            ("bug_trap", "medium", 1.5), ("bug_trap", "hard", 2.0),
-            ("short_answer", "hard", 2.0), ("short_answer", "hard", 2.0),
+            ("mcq", "easy", w_easy), ("mcq", "easy", w_easy), ("mcq", "easy", w_easy),
+            ("mcq", "medium", w_med), ("mcq", "medium", w_med), ("mcq", "medium", w_med),
+            ("bug_trap", "medium", w_med), ("bug_trap", "hard", w_hard),
+            ("short_answer", "hard", w_hard), ("short_answer", "hard", w_hard),
         ]
         skill_blueprint = [
-            ("mcq", "easy", 1.0), ("mcq", "medium", 1.5), ("mcq", "medium", 1.5),
-            ("bug_trap", "medium", 1.5), ("short_answer", "hard", 2.0),
+            ("mcq", "easy", w_easy), ("mcq", "medium", w_med), ("mcq", "medium", w_med),
+            ("bug_trap", "medium", w_med), ("short_answer", "hard", w_hard),
         ]
 
         for topic, level in list(selected_langs.items()) + list(selected_skills.items()):

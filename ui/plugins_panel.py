@@ -12,18 +12,19 @@
 ۲. کنترل زنده هر افزونه بدون نیاز به ری‌استارت برنامه:
    - سوییچ فعال/غیرفعال‌سازی آنی
    - باز کردن ویجت تنظیمات اختصاصی افزونه (`settings_widget`) درون دیالوگ تمیز و ایزوله (از طریق `safe_call`)
-   - نمایش گزارش کامل خطا (`last_error` / Traceback) و پاک کردن قرنطینه برای تلاش مجدد (در وضعیت `error`)
+     با پاک‌سازی قطعی و تکرارپذیر چرخه حیات در `done()` و `closeEvent()`
+   - نمایش گزارش کامل خطا (`last_error` / Traceback) با تایمر کپی ایمن و پاک کردن قرنطینه برای تلاش مجدد
    - حذف کامل افزونه همراه با پنجره تاییدیه
 ۳. همگام‌سازی خودکار با سیگنال‌های `PluginManager` (`plugins_changed` و `plugin_error_occurred`)
-   و تطبیق آنی با تغییر تم تاریک/روشن و رنگ مکمل (Accent) برنامه.
+   و تطبیق آنی با پالت واحد تم (`ui.widgets.get_theme_palette`) بدون ویژگی‌های نامعتبر QSS.
 """
 
 from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QDragEnterEvent, QDropEvent
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -53,7 +54,6 @@ from core.plugin_api import (
 from core.plugin_manager import (
     PluginManager,
     PluginRecord,
-    STATUS_DISABLED,
     STATUS_ENABLED,
     STATUS_ERROR,
 )
@@ -62,35 +62,12 @@ from core.plugin_prompt_builder import (
     build_plugin_creator_prompt,
     get_prompt_stats,
 )
-from data import storage
-from ui.widgets import ACCENTS, RIGHT, THEMES, hex_to_rgb_str
+from ui.widgets import RIGHT, get_theme_palette
 
 
 # ===================================================================
 # ۱. توابع کمکی ساخت آیکون و کنترل‌های واکنش‌گرا
 # ===================================================================
-
-def _get_theme_palette() -> Dict[str, str]:
-    """استخراج توکن‌های رنگی تم فعال و رنگ مکمل برنامه برای هماهنگی کامل با سایر پنل‌ها."""
-    theme_mode, accent_key = storage.get_effective_theme_settings()
-    th = THEMES.get(theme_mode, THEMES["dark"])
-    ac = ACCENTS.get(accent_key, ACCENTS["red"])
-    return {
-        "theme_mode": theme_mode,
-        "bg": th["bg"],
-        "panel": th["panel"],
-        "border": th["border"],
-        "text": th["text"],
-        "muted": th["muted"],
-        "hover": th["hover"],
-        "panel_rgb": th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40"),
-        "text_rgb": th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241"),
-        "accent": ac["base"],
-        "accent_hover": ac["hover"],
-        "accent_pressed": ac["pressed"],
-        "accent_rgb": ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59"),
-    }
-
 
 def create_plugin_fallback_icon(
     label_text: str,
@@ -174,10 +151,13 @@ def _configure_responsive_button(button: QPushButton) -> None:
 class PluginErrorDialog(QDialog):
     """
     پنجره تمیز برای مشاهده کامل متن خطا (`last_error` / Traceback) یک افزونه قرنطینه‌شده،
-    کپی سریع لاگ خطا و پاک کردن قرنطینه برای تلاش مجدد.
+    کپی سریع لاگ خطا با تایمر ایمن و پاک کردن قرنطینه برای تلاش مجدد.
     """
 
     retry_requested = Signal(str)
+
+    _COPY_BTN_DEFAULT_TEXT: str = "📋 کپی گزارش خطا"
+    _COPY_BTN_SUCCESS_TEXT: str = "✅ کپی شد"
 
     def __init__(self, record: PluginRecord, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -187,7 +167,13 @@ class PluginErrorDialog(QDialog):
         self.setMinimumSize(500, 360)
         self.resize(560, 420)
 
-        pal = _get_theme_palette()
+        # تایمر تک‌شلیک با مالکیت دیالوگ برای جلوگیری از RuntimeError پس از بستن دیالوگ
+        self._copy_reset_timer = QTimer(self)
+        self._copy_reset_timer.setSingleShot(True)
+        self._copy_reset_timer.timeout.connect(self._reset_copy_button_text)
+        self.finished.connect(self._copy_reset_timer.stop)
+
+        pal = get_theme_palette()
         self.setStyleSheet(f"""
             QDialog {{
                 background-color: {pal['bg']};
@@ -265,7 +251,7 @@ class PluginErrorDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
 
-        self.btn_copy = QPushButton("📋 کپی گزارش خطا")
+        self.btn_copy = QPushButton(self._COPY_BTN_DEFAULT_TEXT)
         self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy.clicked.connect(self._on_copy_error)
 
@@ -285,14 +271,22 @@ class PluginErrorDialog(QDialog):
         layout.addLayout(btn_row)
 
     def _on_copy_error(self) -> None:
+        self._copy_reset_timer.stop()
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(self.trace_edit.toPlainText())
-        self.btn_copy.setText("✅ کپی شد")
-        QTimer.singleShot(
-            1800,
-            lambda: self.btn_copy.setText("📋 کپی گزارش خطا") if self.isVisible() else None,
-        )
+        self.btn_copy.setText(self._COPY_BTN_SUCCESS_TEXT)
+        self._copy_reset_timer.start(1800)
+
+    def _reset_copy_button_text(self) -> None:
+        try:
+            self.btn_copy.setText(self._COPY_BTN_DEFAULT_TEXT)
+        except RuntimeError:
+            pass
+
+    def done(self, result: int) -> None:
+        self._copy_reset_timer.stop()
+        super().done(result)
 
     def _on_retry_clicked(self) -> None:
         self.retry_requested.emit(self.plugin_id)
@@ -306,7 +300,8 @@ class PluginErrorDialog(QDialog):
 class PluginSettingsDialog(QDialog):
     """
     میزبان امن و ایزوله برای نمایش ویجت تنظیمات اختصاصی افزونه (`create_settings_widget`).
-    در صورت بروز خطا در حین تعامل با ویجت و قرنطینه شدن افزونه، دیالوگ به‌صورت خودکار بسته می‌شود.
+    در صورت بروز خطا در حین تعامل با ویجت و قرنطینه شدن افزونه، دیالوگ به‌صورت خودکار بسته می‌شود
+    و پاک‌سازی سیگنال و ویجت در تمام مسیرهای خروج (`accept`، `reject`، `Esc` و `closeEvent`) تضمین می‌گردد.
     """
 
     def __init__(
@@ -320,13 +315,14 @@ class PluginSettingsDialog(QDialog):
         self.plugin_id = record.plugin_id
         self._plugin_manager = plugin_manager
         self._settings_widget: Optional[QWidget] = settings_widget
+        self._cleaned_up: bool = False
 
         self.setWindowTitle(f"تنظیمات افزونه — {record.name}")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumSize(420, 260)
         self.resize(480, 380)
 
-        pal = _get_theme_palette()
+        pal = get_theme_palette()
         self.setStyleSheet(f"""
             QDialog {{
                 background-color: {pal['bg']};
@@ -410,19 +406,38 @@ class PluginSettingsDialog(QDialog):
         if pid == self.plugin_id and self.isVisible():
             self.reject()
 
-    def closeEvent(self, event) -> None:
+    def _cleanup_dialog(self) -> None:
+        """پاک‌سازی تکرارپذیر (Idempotent) اتصال سیگنال و ویجت تنظیمات افزونه در همه مسیرهای خروج."""
+        if self._cleaned_up:
+            return
+        self._cleaned_up = True
+
         try:
             self._plugin_manager.plugin_error_occurred.disconnect(self._on_plugin_error)
-        except Exception:
+        except (RuntimeError, TypeError):
             pass
+
         if self._settings_widget is not None:
+            widget = self._settings_widget
+            self._settings_widget = None
             try:
-                self._settings_widget.setParent(None)
-                self._settings_widget.deleteLater()
+                widget.setParent(None)
+                widget.deleteLater()
             except RuntimeError:
                 pass
-            self._settings_widget = None
-        super().closeEvent(event)
+
+    def done(self, result: int) -> None:
+        try:
+            super().done(result)
+        finally:
+            self._cleanup_dialog()
+
+    def closeEvent(self, event) -> None:
+        try:
+            super().closeEvent(event)
+        finally:
+            if event is None or event.isAccepted():
+                self._cleanup_dialog()
 
 
 # ===================================================================
@@ -440,7 +455,12 @@ class PluginCardWidget(QFrame):
     uninstall_requested = Signal(str)           # (plugin_id)
     open_sidebar_requested = Signal(str)        # (plugin_id)
 
-    def __init__(self, record: PluginRecord, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        record: PluginRecord,
+        parent: Optional[QWidget] = None,
+        theme_palette: Optional[Dict[str, str]] = None,
+    ) -> None:
         super().__init__(parent)
         self.record = record
         self.plugin_id = record.plugin_id
@@ -451,7 +471,7 @@ class PluginCardWidget(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
 
         self._build_ui()
-        self.apply_theme()
+        self.apply_theme(theme_palette)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -599,9 +619,9 @@ class PluginCardWidget(QFrame):
     def _on_switch_toggled(self, checked: bool) -> None:
         self.toggle_requested.emit(self.plugin_id, bool(checked))
 
-    def apply_theme(self) -> None:
-        """به‌روزرسانی ظاهر کارت، آیکون و برچسب‌های وضعیت متناسب با تم و رنگ تاکیدی برنامه."""
-        pal = _get_theme_palette()
+    def apply_theme(self, palette: Optional[Dict[str, str]] = None) -> None:
+        """به‌روزرسانی ظاهر کارت، آیکون و برچسب‌های وضعیت متناسب با پالت تم فعال."""
+        pal = palette if isinstance(palette, dict) else get_theme_palette()
         icon = load_plugin_record_icon(self.record, pal["accent"], size=28)
         self.icon_label.setPixmap(icon.pixmap(28, 28))
 
@@ -705,7 +725,9 @@ class PluginCardWidget(QFrame):
                 border: 1px solid {pal['accent']};
             }}
             QPushButton#pluginActionBtn:disabled {{
-                opacity: 0.45;
+                background-color: rgba({pal['text_rgb']}, 0.05);
+                color: rgba({pal['text_rgb']}, 0.38);
+                border: 1px solid rgba({pal['text_rgb']}, 0.12);
             }}
             QPushButton#pluginWarnBtn {{
                 background-color: rgba(245, 158, 11, 0.16);
@@ -1228,7 +1250,7 @@ class PluginsPanel(QFrame):
     # ---------------------------------------------------------------
 
     def refresh_plugins(self) -> None:
-        """بازسازی ایمن لیست کارت‌های افزونه‌های نصب‌شده از روی وضعیت زنده `PluginManager`."""
+        """بازسازی ایمن لیست کارت‌های افزونه‌های نصب‌شده با تک‌واکشی پالت تم."""
         for card in self._cards:
             self.cards_layout.removeWidget(card)
             card.deleteLater()
@@ -1250,10 +1272,13 @@ class PluginsPanel(QFrame):
             summary_parts.append(f"قرنطینه: {error_count}")
         self.summary_label.setText("  |  ".join(summary_parts))
 
+        # تک‌واکشی پالت تم پیش از حلقه و تزریق یکسان به تمام کارت‌ها
+        pal = get_theme_palette()
+
         # درج کارت‌ها پیش از stretch پایانی
         insert_pos = 1  # اندیس 0 متعلق به empty_state_frame است
         for rec in records:
-            card = PluginCardWidget(rec, self.content_widget)
+            card = PluginCardWidget(rec, self.content_widget, theme_palette=pal)
             card.toggle_requested.connect(self._on_plugin_toggle_requested)
             card.settings_requested.connect(self._on_plugin_settings_requested)
             card.error_details_requested.connect(self._on_plugin_error_details_requested)
@@ -1456,9 +1481,9 @@ class PluginsPanel(QFrame):
     def _hide_inline_feedback(self) -> None:
         self.feedback_banner.hide()
 
-    def apply_theme(self) -> None:
-        """به‌روزرسانی ظاهر کل پنل مدیریت افزونه‌ها، سوئیچر بالا، بخش ساخت با AI و کارت‌ها."""
-        pal = _get_theme_palette()
+    def apply_theme(self, palette: Optional[Dict[str, str]] = None) -> None:
+        """به‌روزرسانی ظاهر کل پنل مدیریت افزونه‌ها، سوئیچر بالا، بخش ساخت با AI و کارت‌ها با تک‌واکشی پالت."""
+        pal = palette if isinstance(palette, dict) else get_theme_palette()
         self.setStyleSheet(f"""
             QFrame#pluginsPanel {{
                 background-color: transparent;
@@ -1555,7 +1580,6 @@ class PluginsPanel(QFrame):
             QLabel#creatorIntroText {{
                 color: {pal['text']};
                 font-size: 11.5px;
-                line-height: 1.5;
                 background: transparent;
                 border: none;
             }}
@@ -1621,7 +1645,7 @@ class PluginsPanel(QFrame):
         """)
 
         for card in self._cards:
-            card.apply_theme()
+            card.apply_theme(pal)
 
     def reload_theme(self) -> None:
         """نام معادل جهت همخوانی با سایر پنل‌های رابط کاربری در `MainWindow._apply_styles`."""

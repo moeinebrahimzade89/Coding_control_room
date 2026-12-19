@@ -8,7 +8,8 @@
    همراه با استخراج و تزریق خودکار `qwebchannel.js`.
 ۳. نگهداری صف دستورات جاوااسکریپت پیش از `loadFinished` (`_pending_js_queue`)
    تا هیچ فراخوانی `runJavaScript` (تم، وضعیت تولید، رندر پیام‌ها و...) گم نشود.
-۴. مدیریت منوی راست‌کلیک هوشمند هماهنگ با تم و هدایت تمام رویدادهای وب از طریق سیگنال‌های `PySide6`.
+۴. ایزولاسیون کامل دستورات جاوااسکریپت در IIFE جهت جلوگیری از تداخل اسکوپ و `SyntaxError`.
+۵. مدیریت منوی راست‌کلیک هوشمند هماهنگ با تم و هدایت تمام رویدادهای وب از طریق سیگنال‌های `PySide6`.
 """
 
 from __future__ import annotations
@@ -29,13 +30,13 @@ try:
 except ImportError:
     QWebChannel = None
 
-from data import storage
 from ui.animations import get_web_message_animation_js
 from ui.chat.styles import (
     WEB_EXTRA_STYLES_CSS,
     build_context_menu_stylesheet,
     build_skeleton_html,
     build_web_dynamic_theme_css,
+    get_chat_theme_tokens,
 )
 from ui.web_engine import CustomWebPage, WebEngineBridge
 from ui.widgets import get_theme_icon
@@ -43,6 +44,16 @@ from utils.template import HTML_TEMPLATE
 
 
 _PROJECT_ROOT: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _safe_js_json(value: Any) -> str:
+    """سریال‌سازی ایمن JSON برای تزریق درون جاوااسکریپت بدون شکست تگ‌ها یا جداکننده‌های خط یونیکد."""
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("</", "<\\/")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 class InteractiveWebPage(CustomWebPage):
@@ -162,8 +173,9 @@ class ChatWebView(QWebEngineView):
         if not menu:
             return
 
-        theme_mode, _ = storage.get_effective_theme_settings()
-        menu_css = build_context_menu_stylesheet()
+        tokens = get_chat_theme_tokens()
+        theme_mode = tokens["theme_mode"]
+        menu_css = build_context_menu_stylesheet(tokens)
         menu.setStyleSheet(menu_css)
 
         unwanted_actions = [
@@ -465,13 +477,16 @@ class ChatViewController(QWidget):
             self._pending_js_queue.append(js_code)
 
     def apply_theme(self) -> str:
-        """به‌روزرسانی متغیرهای CSS تم و فونت در صفحه وب و بازرندر رنگ نمودارها."""
+        """به‌روزرسانی متغیرهای CSS تم و فونت در صفحه وب و بازرندر رنگ نمودارها درون اسکوپ ایزوله."""
         css = build_web_dynamic_theme_css()
         if self._page_loaded:
+            css_json = _safe_js_json(css)
             js_code = (
-                f"var df = document.getElementById('dynamic-font'); "
-                f"if(df) df.innerHTML = {json.dumps(css)}; "
-                f"if(typeof window.refreshAllChartsTheme === 'function') window.refreshAllChartsTheme();"
+                "(() => {\n"
+                "    const df = document.getElementById('dynamic-font');\n"
+                f"    if (df) df.innerHTML = {css_json};\n"
+                "    if (typeof window.refreshAllChartsTheme === 'function') window.refreshAllChartsTheme();\n"
+                "})();"
             )
             self.web_view.page().runJavaScript(js_code)
         return css
@@ -530,43 +545,71 @@ class ChatViewController(QWidget):
         self.run_js(js_code, queue_if_not_loaded=True)
 
     def inject_skeleton(self, msg_idx: int) -> None:
-        skeleton_html = build_skeleton_html(msg_idx)
-        js_code = f"""
-            var placeholder = document.getElementById('skeleton-placeholder-{msg_idx}');
-            if(placeholder) {{
-                placeholder.innerHTML = {json.dumps(skeleton_html)};
-                placeholder.style.opacity = 0;
-                placeholder.style.transition = "opacity 0.4s ease";
-                setTimeout(() => {{ placeholder.style.opacity = 1; }}, 50);
-            }}
-        """
+        try:
+            safe_idx = int(msg_idx)
+        except (TypeError, ValueError):
+            return
+        if safe_idx < 0:
+            return
+
+        skeleton_html = build_skeleton_html(safe_idx)
+        skeleton_json = _safe_js_json(skeleton_html)
+        js_code = (
+            "(() => {\n"
+            f"    const placeholder = document.getElementById('skeleton-placeholder-{safe_idx}');\n"
+            "    if (placeholder) {\n"
+            f"        placeholder.innerHTML = {skeleton_json};\n"
+            "        placeholder.style.opacity = 0;\n"
+            '        placeholder.style.transition = "opacity 0.4s ease";\n'
+            "        setTimeout(() => { placeholder.style.opacity = 1; }, 50);\n"
+            "    }\n"
+            "})();"
+        )
         self.run_js(js_code, queue_if_not_loaded=True)
 
     def remove_skeleton(self, msg_idx: int) -> None:
-        js_code = f"""
-            var placeholder = document.getElementById('skeleton-placeholder-{msg_idx}');
-            if(placeholder) {{
-                placeholder.style.opacity = 0;
-                setTimeout(() => {{ placeholder.innerHTML = ""; }}, 400);
-            }}
-        """
+        try:
+            safe_idx = int(msg_idx)
+        except (TypeError, ValueError):
+            return
+        if safe_idx < 0:
+            return
+
+        js_code = (
+            "(() => {\n"
+            f"    const placeholder = document.getElementById('skeleton-placeholder-{safe_idx}');\n"
+            "    if (placeholder) {\n"
+            "        placeholder.style.opacity = 0;\n"
+            '        setTimeout(() => { placeholder.innerHTML = ""; }, 400);\n'
+            "    }\n"
+            "})();"
+        )
         self.run_js(js_code, queue_if_not_loaded=False)
 
     def append_docs(self, msg_idx: int, results: List[Dict[str, Any]]) -> None:
-        results_json = json.dumps(results, ensure_ascii=False)
-        js_code = f"""
-            let existing = document.getElementById('docs-container-{msg_idx}');
-            if (existing) existing.remove();
+        try:
+            safe_idx = int(msg_idx)
+        except (TypeError, ValueError):
+            return
+        if safe_idx < 0:
+            return
 
-            appendDocsToMessage({msg_idx}, {results_json});
-
-            let newDocs = document.querySelector('.ai-msg-container[data-idx="{msg_idx}"] .docs-container');
-            if(newDocs) {{
-                newDocs.style.opacity = 0;
-                newDocs.style.transition = "opacity 0.6s ease-in-out";
-                setTimeout(() => {{ newDocs.style.opacity = 1; }}, 100);
-            }}
-        """
+        results_json = _safe_js_json(results)
+        js_code = (
+            "(() => {\n"
+            f"    const existing = document.getElementById('docs-container-{safe_idx}');\n"
+            "    if (existing) existing.remove();\n"
+            "    if (typeof appendDocsToMessage === 'function') {\n"
+            f"        appendDocsToMessage({safe_idx}, {results_json});\n"
+            "    }\n"
+            f"    const newDocs = document.querySelector('.ai-msg-container[data-idx=\"{safe_idx}\"] .docs-container');\n"
+            "    if (newDocs) {\n"
+            "        newDocs.style.opacity = 0;\n"
+            '        newDocs.style.transition = "opacity 0.6s ease-in-out";\n'
+            "        setTimeout(() => { newDocs.style.opacity = 1; }, 100);\n"
+            "    }\n"
+            "})();"
+        )
         self.run_js(js_code, queue_if_not_loaded=False)
 
 

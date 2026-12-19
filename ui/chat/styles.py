@@ -12,68 +12,31 @@
 from __future__ import annotations
 
 import os
-from typing import Dict
+from typing import Dict, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 
 from data import storage
-from ui.widgets import ACCENTS, THEMES, get_theme_icon, hex_to_rgb_str
+from ui.widgets import get_theme_icon, get_theme_palette
 
 
 # ===================================================================
-# ۱. استخراج یکپارچه توکن‌های رنگی تم فعال
+# ۱. استخراج یکپارچه توکن‌های رنگی تم فعال (متصل به SSOT در ui/widgets.py)
 # ===================================================================
 
 def get_chat_theme_tokens() -> Dict[str, str]:
-    """استخراج تمام توکن‌های رنگی تم نهایی (dark/light) و رنگ مکمل فعال از دیتابیس."""
-    theme_mode, accent = storage.get_effective_theme_settings()
-    th = THEMES.get(theme_mode, THEMES["dark"])
-    ac = ACCENTS.get(accent, ACCENTS["red"])
-
-    panel_rgb = th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40")
-    text_rgb = th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241")
-    border_rgb = th.get("border_rgb") or hex_to_rgb_str(th["border"], "51, 51, 61")
-    muted_rgb = th.get("muted_rgb") or hex_to_rgb_str(th["muted"], "154, 154, 165")
-    accent_rgb = ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59")
-
-    return {
-        "theme_mode": theme_mode,
-        "accent_key": accent,
-        "bg": th["bg"],
-        "panel": th["panel"],
-        "border": th["border"],
-        "text": th["text"],
-        "muted": th["muted"],
-        "hover": th["hover"],
-        "accent": ac["base"],
-        "accent_hover": ac["hover"],
-        "panel_rgb": panel_rgb,
-        "text_rgb": text_rgb,
-        "border_rgb": border_rgb,
-        "muted_rgb": muted_rgb,
-        "accent_rgb": accent_rgb,
-        "glass_bg": th.get("glass_bg", f"rgba({panel_rgb}, 0.72)"),
-        "glass_border": th.get("glass_border", f"rgba({text_rgb}, 0.08)"),
-        "glass_highlight": th.get("glass_highlight", "rgba(255, 255, 255, 0.05)"),
-        "card_shadow": th.get("card_shadow", "0 10px 30px -10px rgba(0, 0, 0, 0.35)"),
-        "accent_glow": ac.get("glow", f"rgba({accent_rgb}, 0.16)"),
-        "accent_soft": ac.get("soft", f"rgba({accent_rgb}, 0.12)"),
-        "chart_grid": th.get("chart_grid", f"rgba({text_rgb}, 0.08)"),
-        "radar_alt_fill": th.get("radar_alt_fill", f"rgba({muted_rgb}, 0.18)"),
-        "radar_alt_border": th.get("radar_alt_border", f"rgba({muted_rgb}, 0.65)"),
-        "status_success": th.get("status_success", "#10b981"),
-        "status_warning": th.get("status_warning", "#f59e0b"),
-    }
+    """استخراج تمام توکن‌های رنگی تم نهایی (dark/light) و رنگ مکمل فعال از منبع واحد حقیقت."""
+    return get_theme_palette()
 
 
 # ===================================================================
 # ۲. سازنده‌های QSS برای ویجت‌های بومی پنل گفتگو
 # ===================================================================
 
-def build_combo_stylesheet() -> str:
+def build_combo_stylesheet(tokens: Optional[Dict[str, str]] = None) -> str:
     """تولید QSS استاندارد برای کومبوباکس‌های انتخاب زبان و مدل در نوار بالا."""
-    t = get_chat_theme_tokens()
+    t = tokens if tokens is not None else get_chat_theme_tokens()
     return f"""
         QComboBox {{
             background-color: {t['panel']};
@@ -118,9 +81,9 @@ def build_combo_stylesheet() -> str:
     """
 
 
-def build_attachment_chip_stylesheet() -> str:
+def build_attachment_chip_stylesheet(tokens: Optional[Dict[str, str]] = None) -> str:
     """تولید QSS چیپ کپسولی شیشه‌ای برای هر پیوست در نوار پیش‌نمایش بالای ورودی."""
-    t = get_chat_theme_tokens()
+    t = tokens if tokens is not None else get_chat_theme_tokens()
     return f"""
         QFrame#attachmentChip {{
             background-color: rgba({t['panel_rgb']}, 0.85);
@@ -152,9 +115,9 @@ def build_attachment_chip_stylesheet() -> str:
     """
 
 
-def build_attach_btn_stylesheet() -> str:
+def build_attach_btn_stylesheet(tokens: Optional[Dict[str, str]] = None) -> str:
     """تولید QSS دکمه سنجاق پیوست فایل."""
-    t = get_chat_theme_tokens()
+    t = tokens if tokens is not None else get_chat_theme_tokens()
     return f"""
         QPushButton#attachBtn {{
             background-color: rgba({t['text_rgb']}, 0.06);
@@ -172,9 +135,12 @@ def build_attach_btn_stylesheet() -> str:
     """
 
 
-def build_skill_profile_btn_stylesheet(is_on: bool) -> str:
+def build_skill_profile_btn_stylesheet(
+    is_on: bool,
+    tokens: Optional[Dict[str, str]] = None,
+) -> str:
     """تولید QSS دکمه دوحالته کنترل ارسال نتایج آزمون تعیین سطح به مدل."""
-    t = get_chat_theme_tokens()
+    t = tokens if tokens is not None else get_chat_theme_tokens()
     if is_on:
         return f"""
             QPushButton#skillProfileBtn {{
@@ -208,9 +174,13 @@ def build_skill_profile_btn_stylesheet(is_on: bool) -> str:
     """
 
 
-def build_memory_toggle_btn_stylesheet(is_available: bool, is_on: bool) -> str:
+def build_memory_toggle_btn_stylesheet(
+    is_available: bool,
+    is_on: bool,
+    tokens: Optional[Dict[str, str]] = None,
+) -> str:
     """تولید QSS دکمه دوحالته کنترل اختصاصی حافظه بلندمدت میان‌چتی."""
-    t = get_chat_theme_tokens()
+    t = tokens if tokens is not None else get_chat_theme_tokens()
     emerald_base = "#10b981"
     emerald_hover = "#34d399"
     emerald_rgb = "16, 185, 129"
@@ -257,9 +227,9 @@ def build_memory_toggle_btn_stylesheet(is_available: bool, is_on: bool) -> str:
     """
 
 
-def build_context_menu_stylesheet() -> str:
+def build_context_menu_stylesheet(tokens: Optional[Dict[str, str]] = None) -> str:
     """تولید QSS منوی راست‌کلیک موتور وب هماهنگ با تم و رنگ تاکیدی فعال."""
-    t = get_chat_theme_tokens()
+    t = tokens if tokens is not None else get_chat_theme_tokens()
     return f"""
         QMenu {{
             background-color: {t['panel']};
@@ -292,16 +262,17 @@ def build_context_menu_stylesheet() -> str:
 # ۳. استایل‌های CSS نمای وب و اسکلت لودینگ ساب‌ایجنت مستندات
 # ===================================================================
 
-def build_web_dynamic_theme_css() -> str:
+def build_web_dynamic_theme_css(tokens: Optional[Dict[str, str]] = None) -> str:
     """تولید بلوک `:root` پویای CSS برای تزریق به تگ `<style id="dynamic-font">` در نمای وب."""
     ff, slider_val = storage.get_chat_font()
+    safe_ff = str(ff).replace('"', "")
     size_map = {1: 13, 2: 15, 3: 17, 4: 20, 5: 24}
     fs = size_map.get(slider_val, 17)
-    t = get_chat_theme_tokens()
+    t = tokens if tokens is not None else get_chat_theme_tokens()
 
     return f"""
         :root {{
-            --chat-font: "{ff}";
+            --chat-font: "{safe_ff}";
             --chat-size: {fs}px;
             --bg-color: transparent;
             --text-color: {t['text']};
@@ -372,62 +343,12 @@ WEB_EXTRA_STYLES_CSS: str = """
             min-width: 35px;
             text-align: center;
         }
-        /* استایل کارت‌های فایل پیوست در بالای حباب پیام کاربر */
-        .msg-attachments-row {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            margin-bottom: 8px;
-            max-width: 85%;
-        }
-        .msg-attachment-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 12px;
-            border-radius: 12px;
-            background: rgba(var(--panel-rgb), 0.78);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-            border: 1px solid var(--glass-border);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
-        }
-        .msg-attachment-thumb {
-            width: 32px;
-            height: 32px;
-            border-radius: 6px;
-            object-fit: cover;
-            border: 1px solid rgba(255, 255, 255, 0.18);
-        }
-        .msg-attachment-icon {
-            font-size: 18px;
-            line-height: 1;
-        }
-        .msg-attachment-info {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-        }
-        .msg-attachment-name {
-            font-size: 12px;
-            font-weight: 700;
-            color: var(--text-color);
-            direction: ltr;
-            text-align: left;
-        }
-        .msg-attachment-meta {
-            font-size: 10.5px;
-            color: var(--muted-color);
-            direction: ltr;
-            text-align: left;
-        }
 """
 
 
 def build_skeleton_html(msg_idx: int) -> str:
     """تولید HTML لودینگ اسکلتی ساب‌ایجنت مستندات متناسب با تم تاریک یا روشن."""
-    actual_theme, _ = storage.get_effective_theme_settings()
-    is_dark = (actual_theme == "dark")
+    is_dark = get_theme_palette()["theme_mode"] == "dark"
 
     base_color = "#2d2d30" if is_dark else "#e6e6e6"
     high_color = "#3e3e42" if is_dark else "#f5f5f5"

@@ -1,84 +1,145 @@
 """
-لایه هسته و منطق برنامه (Core Layer) - پارسر JSON، معماری Generative UI و چانک‌های استریم SSE
+لایه هسته و منطق برنامه (Core Layer) - پارسر واحد JSON و معماری Generative UI (SSOT)
 (مسیر: core/api/stream_parser.py)
 
 مسئولیت‌ها (توابع خالص بدون هیچ وابستگی به شبکه یا UI):
-۱. پاک‌سازی و پارس ایمن بلوک‌های JSON خروجی مدل (`_sanitize_and_parse_json`).
-۲. تفکیک متن اصلی پاسخ از بلوک‌های ```gen-ui و ۵ تگ تحلیلی (`parse_generative_ui`).
-۳. پردازش استاندارد خطوط جریان زنده SSE (`parse_sse_line`، `extract_stream_delta`
-   و تجمیع تدریجی `tool_calls` با `accumulate_tool_call_delta`).
+۱. منبع واحد حقیقت برای پارس مقاوم JSON خروجی مدل (`safe_parse_json_block` با Alias سازگار
+   `_sanitize_and_parse_json`).
+۲. منبع واحد حقیقت برای تفکیک متن اصلی پاسخ از بلوک‌های ```gen-ui، ۵ تگ تحلیلی XML
+   (`<architecture-tree>`، `<benchmark-chart>`، `<radar-chart>`، `<tradeoff-matrix>`،
+   `<code-scorecard>`)، تگ اختیاری `<think>` و `[CHECKLIST]` با محافظت کامل از بلوک‌های کد واقعی
+   (`parse_all_interactive_blocks` و `parse_generative_ui`).
+۳. حذف توابع بلااستفاده SSE پس از تایید عدم ایمپورت آن‌ها در `core/api_client.py`.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Tuple
 
 
 # ===================================================================
-# ۱. الگوهای Regex پارسر اختصاصی Generative UI و ۵ تگ تحلیلی
+# ۱. ثابت‌ها و الگوهای منظم مرجع (Single Source of Truth)
 # ===================================================================
 
-_GEN_UI_FENCE_RE = re.compile(
+GEN_UI_LANG_TOKENS: FrozenSet[str] = frozenset({
+    "gen-ui",
+    "gen_ui",
+    "generative-ui",
+})
+
+# الگوی واحد بلوک‌های کد فنس‌شده (``` یا ~~~ با ۳ یا بیشتر کاراکتر) جهت تفکیک gen-ui و محافظت از کد واقعی
+FENCED_BLOCK_RE: re.Pattern[str] = re.compile(
+    r"(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)\n(?P<body>.*?)\n?(?P=fence)[ \t]*(?=\n|$)",
+    re.DOTALL,
+)
+
+# الگوی پشتیبان برای بلوک‌های تک‌خطی احتمالی gen-ui (پس از محافظت از بلوک‌های کد واقعی)
+_GEN_UI_FENCE_RE: re.Pattern[str] = re.compile(
     r"```(?:gen-ui|gen_ui|generative-ui)\s*\n?(.*?)```",
     re.DOTALL | re.IGNORECASE,
 )
 
-_GEN_UI_UNCLOSED_FENCE_RE = re.compile(
-    r"```(?:gen-ui|gen_ui|generative-ui)\s*\n?.*$",
+# الگوی بلوک بسته‌نشده gen-ui در انتهای متن (در صورت برش پاسخ مدل)
+UNCLOSED_GEN_UI_RE: re.Pattern[str] = re.compile(
+    r"(`{3,}|~{3,})[ \t]*(?:gen-ui|gen_ui|generative-ui)\b.*$",
     re.DOTALL | re.IGNORECASE,
 )
 
-_ANALYTICAL_TAG_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
-    ("architecture_tree", re.compile(r"<architecture-tree\b[^>]*>\s*(.*?)\s*</architecture-tree>", re.DOTALL | re.IGNORECASE)),
-    ("benchmark_chart", re.compile(r"<benchmark-chart\b[^>]*>\s*(.*?)\s*</benchmark-chart>", re.DOTALL | re.IGNORECASE)),
-    ("radar_chart", re.compile(r"<radar-chart\b[^>]*>\s*(.*?)\s*</radar-chart>", re.DOTALL | re.IGNORECASE)),
-    ("tradeoff_matrix", re.compile(r"<tradeoff-matrix\b[^>]*>\s*(.*?)\s*</tradeoff-matrix>", re.DOTALL | re.IGNORECASE)),
-    ("code_scorecard", re.compile(r"<code-scorecard\b[^>]*>\s*(.*?)\s*</code-scorecard>", re.DOTALL | re.IGNORECASE)),
-]
+# مشخصات ۵ تگ تحلیلی استاندارد
+ANALYTICAL_TAG_SPECS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    (
+        "architecture_tree",
+        re.compile(r"<architecture-tree\b[^>]*>\s*(.*?)\s*</architecture-tree>", re.DOTALL | re.IGNORECASE),
+    ),
+    (
+        "benchmark_chart",
+        re.compile(r"<benchmark-chart\b[^>]*>\s*(.*?)\s*</benchmark-chart>", re.DOTALL | re.IGNORECASE),
+    ),
+    (
+        "radar_chart",
+        re.compile(r"<radar-chart\b[^>]*>\s*(.*?)\s*</radar-chart>", re.DOTALL | re.IGNORECASE),
+    ),
+    (
+        "tradeoff_matrix",
+        re.compile(r"<tradeoff-matrix\b[^>]*>\s*(.*?)\s*</tradeoff-matrix>", re.DOTALL | re.IGNORECASE),
+    ),
+    (
+        "code_scorecard",
+        re.compile(r"<code-scorecard\b[^>]*>\s*(.*?)\s*</code-scorecard>", re.DOTALL | re.IGNORECASE),
+    ),
+)
 
-_ANALYTICAL_UNCLOSED_TAG_RE = re.compile(
+THINK_TAG_RE: re.Pattern[str] = re.compile(
+    r"<think\b[^>]*>.*?</think>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+CHECKLIST_TAG_RE: re.Pattern[str] = re.compile(
+    r"\[CHECKLIST\](.*?)\[/CHECKLIST\]",
+    re.DOTALL | re.IGNORECASE,
+)
+
+UNCLOSED_ANALYTICAL_TAG_RE: re.Pattern[str] = re.compile(
     r"<(?:architecture-tree|benchmark-chart|radar-chart|tradeoff-matrix|code-scorecard)\b[^>]*>.*$",
     re.DOTALL | re.IGNORECASE,
 )
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+UNCLOSED_ANALYTICAL_OR_THINK_TAG_RE: re.Pattern[str] = re.compile(
+    r"<(?:architecture-tree|benchmark-chart|radar-chart|tradeoff-matrix|code-scorecard|think)\b[^>]*>.*$",
+    re.DOTALL | re.IGNORECASE,
+)
+
+# نگاشت کلیدهای تحلیلی با خط‌تیره به نام استاندارد زیرخط‌دار
+_HYPHEN_TO_UNDERSCORE_UI_KEYS: Dict[str, str] = {
+    "architecture-tree": "architecture_tree",
+    "benchmark-chart": "benchmark_chart",
+    "radar-chart": "radar_chart",
+    "tradeoff-matrix": "tradeoff_matrix",
+    "code-scorecard": "code_scorecard",
+}
+
+# نام‌های سازگار با Facade (`core/api_client.py`)
+_GEN_UI_UNCLOSED_FENCE_RE: re.Pattern[str] = UNCLOSED_GEN_UI_RE
+_ANALYTICAL_TAG_PATTERNS: List[Tuple[str, re.Pattern[str]]] = list(ANALYTICAL_TAG_SPECS)
+_ANALYTICAL_UNCLOSED_TAG_RE: re.Pattern[str] = UNCLOSED_ANALYTICAL_TAG_RE
 
 
 # ===================================================================
-# ۲. پارسر ایمن JSON و جداسازی Generative UI
+# ۲. پارسر ایمن JSON و استخراج‌کننده واحد بلوک‌های تعاملی و تحلیلی
 # ===================================================================
 
 def strip_think_tags(text: str) -> str:
     """حذف بلوک‌های تفکر `<think>...</think>` مدل‌های استدلالی."""
     if not text:
         return ""
-    return _THINK_BLOCK_RE.sub("", str(text))
+    return THINK_TAG_RE.sub("", str(text))
 
 
-def _sanitize_and_parse_json(raw_text: str) -> Dict[str, Any]:
+def safe_parse_json_block(raw_str: Any) -> Dict[str, Any]:
     """
-    پاکسازی هوشمند و تبدیل رشته خروجی مدل (حاوی تگ‌های تفکر، بلوک‌های کد یا کاماهای اضافی)
-    به دیکشنری معتبر پایتون بدون بروز خطا.
+    پاک‌سازی هوشمند و تبدیل رشته JSON درون بلوک‌های `gen-ui` یا تگ‌های تحلیلی به دیکشنری معتبر پایتون:
+    - حذف تگ‌های تفکر `<think>...</think>` و فنس‌های احتمالی ` ```json ` / ` ``` `.
+    - تحمل کاماهای اضافه انتهایی پیش از `}` و `]` و تبدیل آرایه سطح بالا به `{"items": parsed}`.
+    - استخراج ایمن زیررشته بین اولین `{` و آخرین `}` در صورت وجود متن اضافه اطراف JSON.
+    - بدون پرتاب هیچ‌گونه استثنا در برابر ورودی نامعتبر (بازگشت `{}`).
     """
-    if not raw_text or not str(raw_text).strip():
+    if raw_str is None or not str(raw_str).strip():
         return {}
 
-    cleaned = str(raw_text).strip()
-    cleaned = _THINK_BLOCK_RE.sub("", cleaned).strip()
-    cleaned = re.sub(r"^```(?:json|gen-ui|gen_ui|generative-ui)?\s*\n?", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"```\s*$", "", cleaned).strip()
+    cleaned = str(raw_str).strip()
+    cleaned = THINK_TAG_RE.sub("", cleaned).strip()
+    cleaned = re.sub(r"^`{3}(?:json|gen-ui|gen_ui|generative-ui)?\s*\n?", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"`{3}\s*$", "", cleaned).strip()
 
-    candidates = [
-        cleaned,
-        re.sub(r",\s*([\]}])", r"\1", cleaned),
-    ]
-    for cand in candidates:
+    for candidate in (cleaned, re.sub(r",\s*([\]}])", r"\1", cleaned)):
         try:
-            parsed = json.loads(cand, strict=False)
+            parsed = json.loads(candidate, strict=False)
             if isinstance(parsed, dict):
                 return parsed
+            if isinstance(parsed, list):
+                return {"items": parsed}
         except Exception:
             pass
 
@@ -86,9 +147,9 @@ def _sanitize_and_parse_json(raw_text: str) -> Dict[str, Any]:
     end_idx = cleaned.rfind("}")
     if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
         sub = cleaned[start_idx : end_idx + 1]
-        for cand in (sub, re.sub(r",\s*([\]}])", r"\1", sub)):
+        for candidate in (sub, re.sub(r",\s*([\]}])", r"\1", sub)):
             try:
-                parsed = json.loads(cand, strict=False)
+                parsed = json.loads(candidate, strict=False)
                 if isinstance(parsed, dict):
                     return parsed
             except Exception:
@@ -97,192 +158,139 @@ def _sanitize_and_parse_json(raw_text: str) -> Dict[str, Any]:
     return {}
 
 
-def parse_generative_ui(raw_text: str) -> Tuple[str, Dict[str, Any]]:
+# نام داخلی سازگار با نسخه‌های قبلی و `core/api_client.py`
+_sanitize_and_parse_json = safe_parse_json_block
+
+
+def _merge_parsed_ui_block(target_ui: Dict[str, Any], parsed_block: Dict[str, Any]) -> None:
+    """ادغام ایمن کلیدهای یک بلوک JSON پارس‌شده درون `target_ui` همراه با نرمال‌سازی خط‌تیره به زیرخط."""
+    if not isinstance(parsed_block, dict):
+        return
+    for raw_key, value in parsed_block.items():
+        if not value:
+            continue
+        key_str = str(raw_key)
+        norm_key = _HYPHEN_TO_UNDERSCORE_UI_KEYS.get(key_str.strip().lower(), key_str)
+        if norm_key not in target_ui:
+            target_ui[norm_key] = value
+
+
+def parse_all_interactive_blocks(
+    raw_text: Any,
+    *,
+    strip_think: bool = False,
+    extract_checklist_tag: bool = False,
+    protect_code_blocks: bool = True,
+) -> Tuple[str, Dict[str, Any]]:
     """
-    جداسازی کامل متن اصلی پاسخ هوش مصنوعی از تمام بلوک‌های رابط کاربری پویا (Generative UI):
-    - استخراج و حذف بلوک‌های ```gen-ui ... ``` (کارت‌ها، چک‌لیست، فرم‌های تعاملی و دکمه‌های چیپ).
-    - استخراج و حذف ۵ تگ تحلیلی/نموداری (`architecture-tree`، `benchmark-chart`، `radar-chart`،
-      `tradeoff-matrix`، `code-scorecard`).
-    خروجی: `(clean_text, ui_data_dict)`
+    استخراج‌کننده واحد (SSOT) برای پاک‌سازی و تفکیک تمام بلوک‌های رابط کاربری پویا و تحلیلی از متن:
+    ۱. فاز ۱ (فنس‌ها): جداسازی بلوک‌های `gen-ui` و محافظت قطعی از بلوک‌های کد برنامه‌نویسی واقعی
+       (مانند ```python ... ``` یا ```html ... ```) با Placeholder یکتا تا تگ‌های شبه‌XML داخل کد
+       آموزشی هرگز دست‌کاری یا استخراج نشوند.
+    ۲. فاز ۲ (تگ‌های XML و داخلی خارج از بلوک کد): استخراج و حذف ۵ تگ تحلیلی استاندارد،
+       و در صورت درخواست، استخراج `[CHECKLIST]...[/CHECKLIST]` و حذف `<think>...</think>`.
+    ۳. فاز ۳: بازگرداندن دقیق بلوک‌های کد محافظت‌شده و یکدست‌سازی خطوط خالی اضافی.
     """
-    if not raw_text:
+    if raw_text is None:
         return "", {}
 
-    working_text = str(raw_text)
-    ui_data: Dict[str, Any] = {}
+    text = str(raw_text).replace("\r\n", "\n").replace("\r", "\n")
+    if not text.strip():
+        return "", {}
 
-    for key_name, pattern in _ANALYTICAL_TAG_PATTERNS:
-        for match in pattern.finditer(working_text):
-            parsed_tag = _sanitize_and_parse_json(match.group(1))
-            if parsed_tag:
-                ui_data[key_name] = parsed_tag
-        working_text = pattern.sub("", working_text)
+    extracted_ui: Dict[str, Any] = {}
+    protected_blocks: Dict[str, str] = {}
+    placeholder_counter = 0
 
-    working_text = _ANALYTICAL_UNCLOSED_TAG_RE.sub("", working_text)
+    def _handle_fenced_block(match: re.Match[str]) -> str:
+        nonlocal placeholder_counter
+        info_str = (match.group("info") or "").strip().lower()
+        first_token = info_str.split()[0] if info_str else ""
 
-    for match in _GEN_UI_FENCE_RE.finditer(working_text):
-        parsed_block = _sanitize_and_parse_json(match.group(1))
-        if isinstance(parsed_block, dict):
-            for k, v in parsed_block.items():
-                if v:
-                    ui_data[k] = v
+        if first_token in GEN_UI_LANG_TOKENS:
+            parsed = safe_parse_json_block(match.group("body") or "")
+            _merge_parsed_ui_block(extracted_ui, parsed)
+            return ""
 
-    working_text = _GEN_UI_FENCE_RE.sub("", working_text)
-    working_text = _GEN_UI_UNCLOSED_FENCE_RE.sub("", working_text)
+        if protect_code_blocks:
+            token = f"\x00CCR_CODE_BLOCK_{placeholder_counter}\x00"
+            placeholder_counter += 1
+            protected_blocks[token] = match.group(0)
+            return token
 
-    if "form" in ui_data and isinstance(ui_data["form"], dict) and "forms" not in ui_data:
-        ui_data["forms"] = [ui_data["form"]]
+        return match.group(0)
 
-    clean_text = re.sub(r"\n{3,}", "\n\n", working_text).strip()
-    return clean_text, ui_data
+    # فاز ۱: جداسازی بلوک‌های فنس‌شده gen-ui و محافظت از بلوک‌های کد واقعی
+    working = FENCED_BLOCK_RE.sub(_handle_fenced_block, text)
 
+    # پوشش بلوک‌های تک‌خطی احتمالی gen-ui (در حالی که کدهای واقعی قبلاً محافظت شده‌اند)
+    for match in _GEN_UI_FENCE_RE.finditer(working):
+        parsed = safe_parse_json_block(match.group(1) or "")
+        _merge_parsed_ui_block(extracted_ui, parsed)
+    working = _GEN_UI_FENCE_RE.sub("", working)
+    working = UNCLOSED_GEN_UI_RE.sub("", working)
 
-# ===================================================================
-# ۳. پردازشگر خالص خطوط SSE، تفکیک متن/استدلال و تجمیع tool_calls در استریم
-# ===================================================================
+    # فاز ۲: استخراج و حذف ۵ تگ تحلیلی و تگ‌های داخلی خارج از بلوک‌های کد
+    for key_name, pattern in ANALYTICAL_TAG_SPECS:
+        for match in pattern.finditer(working):
+            parsed_tag = safe_parse_json_block(match.group(1) or "")
+            if parsed_tag and key_name not in extracted_ui:
+                extracted_ui[key_name] = parsed_tag
+        working = pattern.sub("", working)
 
-def parse_sse_line(raw_line: Any) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """
-    پارس ایمن یک خط SSE (`data: {...}` یا `data: [DONE]`):
-    - خروجی: `(payload_dict_or_none, is_done)`
-    - خطوط خالی، کامنت‌های SSE (`:...`) و JSONهای ناقص بدون پرتاب خطا مدیریت می‌شوند.
-    """
-    if raw_line is None:
-        return None, False
+    if extract_checklist_tag:
+        for match in CHECKLIST_TAG_RE.finditer(working):
+            raw_lines = [ln.strip() for ln in (match.group(1) or "").splitlines() if ln.strip()]
+            if raw_lines and "checklist" not in extracted_ui:
+                extracted_ui["checklist"] = raw_lines
+        working = CHECKLIST_TAG_RE.sub("", working)
 
-    line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else str(raw_line)
-    stripped = line.strip()
-    if not stripped or stripped.startswith(":"):
-        return None, False
-
-    if stripped.startswith("data:"):
-        data_part = stripped[5:].strip()
+    if strip_think:
+        working = THINK_TAG_RE.sub("", working)
+        working = UNCLOSED_ANALYTICAL_OR_THINK_TAG_RE.sub("", working)
     else:
-        return None, False
+        working = UNCLOSED_ANALYTICAL_TAG_RE.sub("", working)
 
-    if data_part == "[DONE]":
-        return None, True
+    # فاز ۳: بازگرداندن دقیق بلوک‌های کد محافظت‌شده و پاک‌سازی نهایی
+    for token, original_block in protected_blocks.items():
+        working = working.replace(token, original_block)
 
-    try:
-        parsed = json.loads(data_part)
-        if isinstance(parsed, dict):
-            return parsed, False
-    except Exception:
-        pass
-    return None, False
+    if "form" in extracted_ui and isinstance(extracted_ui["form"], dict) and "forms" not in extracted_ui:
+        extracted_ui["forms"] = [extracted_ui["form"]]
+
+    clean_text = re.sub(r"\n{3,}", "\n\n", working).strip()
+    return clean_text, extracted_ui
 
 
-def extract_stream_delta(chunk_obj: Any) -> Dict[str, Any]:
+def parse_generative_ui(raw_text: str) -> Tuple[str, Dict[str, Any]]:
     """
-    استخراج یکنواخت `content`، `reasoning`، `tool_calls` و `usage` از یک چانک استریم
-    (سازگار هم با دیکشنری‌های SSE و هم با اشیای چانک SDKهای OpenAI/Groq).
-    نکته: فضای خالی و تورفتگی‌های درون `content` هرگز دست‌کاری یا strip نمی‌شوند.
+    جداسازی کامل متن اصلی پاسخ هوش مصنوعی از تمام بلوک‌های رابط کاربری پویا (Generative UI)
+    و ۵ تگ تحلیلی با حفظ ۱۰۰ درصدی بلوک‌های کد واقعی.
     """
-    result: Dict[str, Any] = {
-        "content": "",
-        "reasoning": "",
-        "tool_calls": [],
-        "finish_reason": None,
-        "usage": None,
-    }
-    if chunk_obj is None:
-        return result
-
-    if isinstance(chunk_obj, dict):
-        result["usage"] = chunk_obj.get("usage")
-        choices = chunk_obj.get("choices") or []
-        if not choices or not isinstance(choices[0], dict):
-            return result
-        choice0 = choices[0]
-        result["finish_reason"] = choice0.get("finish_reason")
-        delta = choice0.get("delta") or choice0.get("message") or {}
-        if isinstance(delta, dict):
-            if isinstance(delta.get("content"), str):
-                result["content"] = delta["content"]
-            reasoning_val = delta.get("reasoning_content") or delta.get("reasoning") or ""
-            if isinstance(reasoning_val, str):
-                result["reasoning"] = reasoning_val
-            if isinstance(delta.get("tool_calls"), list):
-                result["tool_calls"] = delta["tool_calls"]
-        return result
-
-    # اشیای SDK (OpenAI / Groq)
-    result["usage"] = getattr(chunk_obj, "usage", None)
-    choices = getattr(chunk_obj, "choices", None) or []
-    if not choices:
-        return result
-    choice0 = choices[0]
-    result["finish_reason"] = getattr(choice0, "finish_reason", None)
-    delta = getattr(choice0, "delta", None) or getattr(choice0, "message", None)
-    if delta is None:
-        return result
-
-    content_val = getattr(delta, "content", None)
-    if isinstance(content_val, str):
-        result["content"] = content_val
-
-    reasoning_val = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
-    if isinstance(reasoning_val, str):
-        result["reasoning"] = reasoning_val
-
-    raw_tcs = getattr(delta, "tool_calls", None)
-    if raw_tcs:
-        result["tool_calls"] = list(raw_tcs)
-
-    return result
-
-
-def accumulate_tool_call_delta(
-    accumulator: Dict[int, Dict[str, Any]],
-    tool_call_deltas: List[Any],
-) -> None:
-    """
-    تجمیع تدریجی تکه‌های `tool_calls` دریافتی در طول استریم بر اساس `index`
-    جهت بازسازی کامل `id`، نام تابع و رشته JSON آرگومان‌ها.
-    """
-    for pos, tc in enumerate(tool_call_deltas or []):
-        if isinstance(tc, dict):
-            idx = int(tc.get("index", pos))
-            tc_id = tc.get("id")
-            tc_type = tc.get("type")
-            func_obj = tc.get("function") or {}
-            fn_name = func_obj.get("name") if isinstance(func_obj, dict) else None
-            fn_args = func_obj.get("arguments") if isinstance(func_obj, dict) else None
-        else:
-            idx = int(getattr(tc, "index", pos) or 0)
-            tc_id = getattr(tc, "id", None)
-            tc_type = getattr(tc, "type", None)
-            func_obj = getattr(tc, "function", None)
-            fn_name = getattr(func_obj, "name", None) if func_obj is not None else None
-            fn_args = getattr(func_obj, "arguments", None) if func_obj is not None else None
-
-        entry = accumulator.setdefault(
-            idx,
-            {
-                "id": "",
-                "type": "function",
-                "function": {"name": "", "arguments": ""},
-            },
-        )
-        if tc_id:
-            entry["id"] = str(tc_id)
-        if tc_type:
-            entry["type"] = str(tc_type)
-        if fn_name:
-            entry["function"]["name"] += str(fn_name)
-        if fn_args:
-            entry["function"]["arguments"] += str(fn_args)
+    return parse_all_interactive_blocks(
+        raw_text,
+        strip_think=False,
+        extract_checklist_tag=False,
+        protect_code_blocks=True,
+    )
 
 
 __all__ = [
+    "GEN_UI_LANG_TOKENS",
+    "FENCED_BLOCK_RE",
+    "UNCLOSED_GEN_UI_RE",
+    "ANALYTICAL_TAG_SPECS",
+    "THINK_TAG_RE",
+    "CHECKLIST_TAG_RE",
+    "UNCLOSED_ANALYTICAL_TAG_RE",
+    "UNCLOSED_ANALYTICAL_OR_THINK_TAG_RE",
     "_GEN_UI_FENCE_RE",
     "_GEN_UI_UNCLOSED_FENCE_RE",
     "_ANALYTICAL_TAG_PATTERNS",
     "_ANALYTICAL_UNCLOSED_TAG_RE",
     "strip_think_tags",
+    "safe_parse_json_block",
     "_sanitize_and_parse_json",
+    "parse_all_interactive_blocks",
     "parse_generative_ui",
-    "parse_sse_line",
-    "extract_stream_delta",
-    "accumulate_tool_call_delta",
 ]

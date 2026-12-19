@@ -16,47 +16,25 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-# اولویت با PySide6 (موتور رابط کاربری رسمی CCR) و پشتیبانی سازگار از PyQt6 در صورت نیاز
-try:
-    from PySide6.QtCore import Qt, Signal, QTimer
-    from PySide6.QtGui import QFont, QFontMetrics
-    from PySide6.QtWidgets import (
-        QApplication,
-        QCheckBox,
-        QComboBox,
-        QFrame,
-        QHBoxLayout,
-        QLabel,
-        QLineEdit,
-        QMessageBox,
-        QPlainTextEdit,
-        QPushButton,
-        QScrollArea,
-        QSizePolicy,
-        QStackedWidget,
-        QVBoxLayout,
-        QWidget,
-    )
-except ImportError:  # pragma: no cover
-    from PyQt6.QtCore import Qt, pyqtSignal as Signal, QTimer  # type: ignore[no-redef]
-    from PyQt6.QtGui import QFont, QFontMetrics  # type: ignore[no-redef]
-    from PyQt6.QtWidgets import (  # type: ignore[no-redef]
-        QApplication,
-        QCheckBox,
-        QComboBox,
-        QFrame,
-        QHBoxLayout,
-        QLabel,
-        QLineEdit,
-        QMessageBox,
-        QPlainTextEdit,
-        QPushButton,
-        QScrollArea,
-        QSizePolicy,
-        QStackedWidget,
-        QVBoxLayout,
-        QWidget,
-    )
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.plugin_api import BasePlugin, PluginContext
 
@@ -758,18 +736,20 @@ class SnippetCard(QFrame):
             }}
             QPushButton#vaultPinBtn {{
                 background-color: transparent;
+                color: {tokens['muted']};
                 border: 1px solid transparent;
                 border-radius: 6px;
                 font-size: 12px;
                 padding: 0px;
-                opacity: 0.65;
             }}
             QPushButton#vaultPinBtn:hover {{
                 background-color: {tokens['hover']};
+                color: {tokens['text']};
                 border: 1px solid {tokens['border']};
             }}
             QPushButton#vaultPinBtn:checked {{
                 background-color: rgba(236, 72, 153, 0.18);
+                color: {tokens['accent']};
                 border: 1px solid {tokens['accent']};
             }}
             QPushButton#vaultPrimaryBtn {{

@@ -3,18 +3,20 @@
 (مسیر: ui/assessment/setup_view.py)
 
 مسئولیت‌ها:
-۱. پیاده‌سازی ویجت کارت انتخاب تخصص ۵ سطحی (`SkillSelectorCard`).
+۱. پیاده‌سازی ویجت کارت انتخاب تخصص ۵ سطحی (`SkillSelectorCard`) با کش توکن‌های تم
+   جهت حذف فراخوانی‌های تکراری دیتابیس/توکن در کلیک‌ها و تغییر سطح‌ها.
 ۲. پیاده‌سازی صفحه انتخاب تخصص‌ها (`AssessmentSetupView`):
    - انتخاب انحصاری حداکثر ۱ زبان برنامه‌نویسی از ۷ زبان (رادیویی قابل لغو)
    - انتخاب چندگانه ۰ تا ۳ مهارت توسعه (Git، GitHub، Docker)
    - نمایش شمارنده زنده سوالات (۵ تا ۲۵ سوال) و سقف امتیاز خام
+   - ارسال یک‌باره توکن‌های تم به تمام ۱۰ کارت هنگام ساخت اولیه و تغییر تم
    - انتشار سیگنال `start_exam_requested()` بدون وابستگی به سایر صفحات یا دیتابیس.
 """
 
 from __future__ import annotations
 
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QIcon
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.assessment import styles as assessment_styles
 from ui.assessment.engine import (
     CLAIM_LEVEL_LABELS,
     DEV_SKILLS_META,
@@ -68,6 +71,7 @@ class SkillSelectorCard(QFrame):
         item_meta: dict,
         is_language: bool = True,
         parent: Optional[QWidget] = None,
+        tokens: Optional[Dict[str, Any]] = None,
     ) -> None:
         super().__init__(parent)
         self.item_id = item_meta["id"]
@@ -81,6 +85,7 @@ class SkillSelectorCard(QFrame):
 
         self.is_selected = False
         self.claimed_level = "intermediate"
+        self._theme_tokens: Optional[Dict[str, Any]] = tokens
 
         self.setObjectName("skillSelectorCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -88,7 +93,7 @@ class SkillSelectorCard(QFrame):
         self.setMinimumHeight(138)
 
         self._build_ui()
-        self.apply_theme()
+        self._refresh_styles()
 
     def _build_ui(self) -> None:
         main_layout = QVBoxLayout(self)
@@ -178,7 +183,7 @@ class SkillSelectorCard(QFrame):
         if not self.is_selected:
             self.is_selected = True
             self.level_container.setVisible(True)
-        self.apply_theme()
+        self._refresh_styles()
         if not was_selected:
             self.card_toggled.emit(self.item_id, True)
         self.selection_changed.emit()
@@ -201,16 +206,31 @@ class SkillSelectorCard(QFrame):
             self.claimed_level = normalize_tier_key(level)
         self.scope_hint_lbl.setText(TIER_KNOWLEDGE_SCOPE.get(self.claimed_level, ""))
         self.level_container.setVisible(self.is_selected)
-        self.apply_theme()
+        self._refresh_styles()
         if emit_signal:
             self.card_toggled.emit(self.item_id, self.is_selected)
             self.selection_changed.emit()
 
-    def apply_theme(self) -> None:
-        self.setStyleSheet(build_skill_card_stylesheet(self.is_selected, self.is_language))
-        self.icon_label.setStyleSheet(build_skill_icon_stylesheet())
+    def _refresh_styles(self) -> None:
+        """بازاعمال استایل کارت و ۵ چیپ سطح با استفاده از توکن‌های کش‌شده (بدون کوئری مجدد)."""
+        if self._theme_tokens is None:
+            self._theme_tokens = assessment_styles.get_assessment_theme_tokens()
+        t = self._theme_tokens
+
+        self.setStyleSheet(build_skill_card_stylesheet(self.is_selected, self.is_language, tokens=t))
+        self.icon_label.setStyleSheet(build_skill_icon_stylesheet(tokens=t))
+
+        chip_active_css = build_tier_chip_stylesheet(True, tokens=t)
+        chip_inactive_css = build_tier_chip_stylesheet(False, tokens=t)
         for lvl_key, btn in self.level_buttons.items():
-            btn.setStyleSheet(build_tier_chip_stylesheet(lvl_key == self.claimed_level))
+            btn.setStyleSheet(chip_active_css if lvl_key == self.claimed_level else chip_inactive_css)
+
+    def apply_theme(self, tokens: Optional[Dict[str, Any]] = None) -> None:
+        """به‌روزرسانی توکن‌های تم کارت و اعمال آنی استایل‌ها."""
+        self._theme_tokens = (
+            tokens if tokens is not None else assessment_styles.get_assessment_theme_tokens()
+        )
+        self._refresh_styles()
 
 
 class AssessmentSetupView(QWidget):
@@ -277,6 +297,9 @@ class AssessmentSetupView(QWidget):
         banner_layout.addLayout(tiers_guide_row)
         c_layout.addWidget(self.intro_banner)
 
+        # خواندن یک‌باره توکن‌های تم برای پاس‌دهی به تمام ۱۰ کارت زبان و مهارت
+        initial_tokens = assessment_styles.get_assessment_theme_tokens()
+
         # بخش اول: ۷ زبان برنامه‌نویسی (انتخاب انحصاری ۰ یا ۱ مورد)
         lang_header_row = QHBoxLayout()
         lang_header_row.setSpacing(10)
@@ -294,7 +317,7 @@ class AssessmentSetupView(QWidget):
         lang_grid = QGridLayout()
         lang_grid.setSpacing(12)
         for idx, lang_meta in enumerate(PROGRAMMING_LANGUAGES_META):
-            card = SkillSelectorCard(lang_meta, is_language=True)
+            card = SkillSelectorCard(lang_meta, is_language=True, tokens=initial_tokens)
             card.card_toggled.connect(self._on_language_card_toggled)
             card.selection_changed.connect(self.update_selection_summary)
             self.language_cards[lang_meta["id"]] = card
@@ -319,7 +342,7 @@ class AssessmentSetupView(QWidget):
         skill_grid = QGridLayout()
         skill_grid.setSpacing(12)
         for idx, sk_meta in enumerate(DEV_SKILLS_META):
-            card = SkillSelectorCard(sk_meta, is_language=False)
+            card = SkillSelectorCard(sk_meta, is_language=False, tokens=initial_tokens)
             card.card_toggled.connect(self._on_skill_card_toggled)
             card.selection_changed.connect(self.update_selection_summary)
             self.skill_cards[sk_meta["id"]] = card
@@ -456,9 +479,11 @@ class AssessmentSetupView(QWidget):
             self.btn_start_exam.setEnabled(True)
             self.btn_start_exam.setText(f"🚀 شروع آزمون ({expected_q_count} سوال)")
 
-    def apply_theme(self) -> None:
+    def apply_theme(self, tokens: Optional[Dict[str, Any]] = None) -> None:
+        """خواندن یک‌باره توکن‌های تم و توزیع آن میان تمامی کارت‌های زبان و مهارت."""
+        t = tokens if tokens is not None else assessment_styles.get_assessment_theme_tokens()
         for card in list(self.language_cards.values()) + list(self.skill_cards.values()):
-            card.apply_theme()
+            card.apply_theme(t)
 
 
 __all__ = [

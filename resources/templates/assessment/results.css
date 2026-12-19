@@ -1,0 +1,593 @@
+/* =========================================================================
+استایل داشبورد نموداری کارنامه آزمون تعیین سطح ۵ سطحی (CCR)
+(متغیرهای :root توسط utils/assessment_template.py پیش از این فایل تزریق می‌شوند)
+========================================================================= */
+
+*,
+*::before,
+*::after {
+box-sizing: border-box;
+font-family: var(--font-family);
+}
+
+body {
+margin: 0;
+padding: 16px 22px 24px 22px;
+background: transparent;
+color: var(--text-color);
+font-size: var(--font-size);
+direction: rtl;
+overflow-x: hidden;
+}
+
+::-webkit-scrollbar {
+width: 6px;
+background-color: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+background-color: var(--accent-color);
+border-radius: 3px;
+}
+
+.dashboard-grid {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 18px;
+}
+
+@media (max-width: 760px) {
+.dashboard-grid {
+grid-template-columns: 1fr;
+}
+}
+
+.glass-card {
+position: relative;
+background: linear-gradient(
+145deg,
+rgba(var(--panel-rgb), 0.88) 0%,
+rgba(var(--panel-rgb), 0.62) 100%
+);
+backdrop-filter: blur(14px);
+-webkit-backdrop-filter: blur(14px);
+border: 1px solid var(--glass-border);
+border-radius: 16px;
+padding: 18px 22px;
+box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--glass-highlight);
+overflow: hidden;
+}
+
+.full-span {
+grid-column: 1 / -1;
+}
+
+/* شبکه واکنش‌گرا برای ۱ تا ۴ دسته ارزیابی‌شده در نوبت جاری */
+.current-session-grid {
+display: grid;
+gap: 14px;
+}
+
+.current-session-grid.count-1 {
+grid-template-columns: 1fr;
+}
+
+.current-session-grid.count-2 {
+grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.current-session-grid.count-3 {
+grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.current-session-grid.count-4 {
+grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 1180px) {
+.current-session-grid.count-4 {
+grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+}
+
+@media (max-width: 820px) {
+.current-session-grid.count-3 {
+grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+}
+
+@media (max-width: 600px) {
+.current-session-grid.count-2,
+.current-session-grid.count-3,
+.current-session-grid.count-4 {
+grid-template-columns: 1fr;
+}
+}
+
+.cat-spotlight-card {
+background: rgba(var(--text-rgb), 0.035);
+border: 1px solid rgba(var(--text-rgb), 0.10);
+border-radius: 13px;
+padding: 14px 16px;
+display: flex;
+flex-direction: column;
+justify-content: space-between;
+transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.cat-spotlight-card:hover {
+transform: translateY(-2px);
+border-color: rgba(var(--accent-rgb), 0.45);
+}
+
+.cat-spotlight-head {
+display: flex;
+align-items: flex-start;
+justify-content: space-between;
+gap: 10px;
+}
+
+.cat-spotlight-name {
+font-size: 16px;
+font-weight: 800;
+font-family: Consolas, "Courier New", var(--font-family), monospace !important;
+color: var(--text-color);
+}
+
+.cat-spotlight-kind {
+font-size: 11px;
+color: var(--muted-color);
+margin-top: 2px;
+}
+
+.cat-spotlight-score {
+font-size: 24px;
+font-weight: 800;
+direction: ltr;
+line-height: 1;
+}
+
+.cat-score-unit {
+font-size: 12px;
+opacity: 0.75;
+margin-left: 1px;
+}
+
+.cat-spotlight-footer {
+display: flex;
+align-items: center;
+flex-wrap: wrap;
+gap: 6px;
+font-size: 11px;
+}
+
+.cat-raw-score {
+color: var(--muted-color);
+font-size: 10.5px;
+margin-right: auto;
+}
+
+/* کارت هدر و گیج دایره‌ای امتیاز کل */
+.hero-card {
+display: flex;
+flex-direction: column;
+gap: 14px;
+border-right: 4px solid var(--target-tier-color);
+}
+
+.hero-top-flex {
+display: flex;
+align-items: center;
+gap: 24px;
+flex-wrap: wrap;
+}
+
+.gauge-wrap {
+position: relative;
+width: 118px;
+height: 118px;
+flex-shrink: 0;
+}
+
+.gauge-svg {
+width: 118px;
+height: 118px;
+transform: rotate(-90deg);
+}
+
+.gauge-bg {
+fill: none;
+stroke: rgba(var(--text-rgb), 0.10);
+stroke-width: 9;
+}
+
+.gauge-fg {
+fill: none;
+stroke: var(--gauge-color);
+stroke-width: 9;
+stroke-linecap: round;
+stroke-dasharray: var(--gauge-circumference);
+stroke-dashoffset: var(--gauge-dash-offset);
+filter: drop-shadow(0 0 6px var(--gauge-glow));
+transition: stroke-dashoffset 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.gauge-center {
+position: absolute;
+inset: 0;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+direction: ltr;
+}
+
+.gauge-num {
+font-size: 27px;
+font-weight: 800;
+color: var(--text-color);
+line-height: 1;
+}
+
+.gauge-sub {
+font-size: 10.5px;
+color: var(--muted-color);
+margin-top: 4px;
+}
+
+.hero-info {
+flex: 1;
+min-width: 240px;
+}
+
+.hero-header-row {
+display: flex;
+align-items: center;
+flex-wrap: wrap;
+gap: 8px;
+margin-bottom: 10px;
+}
+
+.level-badge {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+padding: 4px 14px;
+border-radius: 9999px;
+background: var(--target-tier-bg);
+color: var(--target-tier-color);
+border: 1px solid var(--target-tier-border);
+font-size: 13px;
+font-weight: 700;
+}
+
+.weighted-tag {
+font-size: 11.5px;
+padding: 3px 10px;
+border-radius: 9999px;
+background: rgba(var(--text-rgb), 0.06);
+color: var(--muted-color);
+border: 1px solid rgba(var(--text-rgb), 0.10);
+}
+
+.eval-date {
+font-size: 11.5px;
+color: var(--muted-color);
+direction: ltr;
+margin-right: auto;
+}
+
+/* نوار جایگاه پلکانی ۵ مرحله‌ای (5-Tier Stepper Bar) */
+.five-tier-stepper {
+display: grid;
+grid-template-columns: repeat(5, 1fr);
+gap: 8px;
+margin: 10px 0 12px 0;
+padding: 8px;
+background: rgba(0, 0, 0, 0.14);
+border: 1px solid rgba(var(--text-rgb), 0.08);
+border-radius: 12px;
+}
+
+.tier-step {
+display: flex;
+align-items: center;
+justify-content: center;
+padding: 7px 6px;
+border-radius: 9px;
+font-size: 12px;
+font-weight: 600;
+text-align: center;
+transition: all 0.25s ease;
+border: 1px solid transparent;
+}
+
+.tier-step-label {
+white-space: nowrap;
+}
+
+.tier-step.passed {
+background: rgba(16, 185, 129, 0.12);
+color: #34d399;
+border-color: rgba(16, 185, 129, 0.28);
+}
+
+.tier-step.current {
+background: var(--tier-col, var(--accent-color));
+color: #ffffff;
+font-weight: 800;
+box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+transform: scale(1.03);
+}
+
+.tier-step.upcoming {
+background: rgba(var(--text-rgb), 0.04);
+color: var(--muted-color);
+opacity: 0.72;
+}
+
+.tier-step.recommended-next {
+border: 1.5px dashed var(--tier-col, var(--accent-color));
+opacity: 1;
+color: var(--text-color);
+}
+
+/* بنر هوشمند پیشنهاد صعود یا نزول سطح (دقیقاً برای دسته‌های نوبت جاری) */
+.tier-rec-banner {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 14px;
+flex-wrap: wrap;
+padding: 12px 16px;
+border-radius: 12px;
+font-size: 13px;
+line-height: 1.65;
+}
+
+.tier-rec-content {
+display: flex;
+flex-direction: column;
+gap: 8px;
+flex: 1;
+min-width: 240px;
+}
+
+.tier-rec-text {
+display: flex;
+align-items: center;
+gap: 10px;
+}
+
+.banner-cat-chips {
+display: flex;
+flex-wrap: wrap;
+gap: 6px;
+padding-right: 30px;
+}
+
+.banner-cat-chip {
+font-size: 11px;
+font-weight: 700;
+padding: 2px 9px;
+border-radius: 8px;
+border: 1px solid;
+}
+
+.tier-rec-icon {
+font-size: 20px;
+flex-shrink: 0;
+}
+
+.promote-banner {
+background: linear-gradient(90deg, rgba(16, 185, 129, 0.16) 0%, rgba(16, 185, 129, 0.06) 100%);
+border: 1px solid rgba(16, 185, 129, 0.40);
+}
+
+.demote-banner {
+background: linear-gradient(90deg, rgba(245, 158, 11, 0.16) 0%, rgba(245, 158, 11, 0.06) 100%);
+border: 1px solid rgba(245, 158, 11, 0.40);
+}
+
+.stay-banner {
+background: linear-gradient(90deg, rgba(59, 130, 246, 0.14) 0%, rgba(59, 130, 246, 0.05) 100%);
+border: 1px solid rgba(59, 130, 246, 0.34);
+}
+
+.tier-rec-cta {
+display: inline-flex;
+align-items: center;
+padding: 7px 16px;
+border-radius: 9px;
+font-size: 12.5px;
+font-weight: 700;
+text-decoration: none !important;
+color: #ffffff;
+white-space: nowrap;
+transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.tier-rec-cta:hover {
+transform: translateY(-2px);
+opacity: 0.94;
+}
+
+.promote-cta {
+background: #10b981;
+box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);
+}
+
+.demote-cta {
+background: #f59e0b;
+box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
+}
+
+.mentor-summary {
+line-height: 1.8;
+font-size: 14px;
+color: var(--text-color);
+opacity: 0.94;
+margin: 4px 0 8px 0;
+}
+
+.topics-row {
+display: flex;
+flex-wrap: wrap;
+gap: 8px;
+margin-top: 6px;
+}
+
+.topic-pill {
+display: inline-flex;
+align-items: center;
+padding: 5px 12px;
+border-radius: 9999px;
+background: rgba(var(--text-rgb), 0.06);
+border: 1px solid rgba(var(--text-rgb), 0.12);
+font-size: 12px;
+font-weight: 600;
+color: var(--text-color);
+}
+
+.card-title {
+font-size: 15px;
+font-weight: 700;
+color: var(--text-color);
+margin-bottom: 14px;
+display: flex;
+align-items: center;
+justify-content: space-between;
+padding-bottom: 8px;
+border-bottom: 1px solid rgba(var(--text-rgb), 0.07);
+}
+
+.card-badge-sub {
+font-size: 11px;
+font-weight: 600;
+padding: 2px 9px;
+border-radius: 9999px;
+background: rgba(var(--text-rgb), 0.06);
+color: var(--muted-color);
+}
+
+.chart-box {
+position: relative;
+height: 245px;
+width: 100%;
+}
+
+#assessmentBarChartBox {
+height: var(--bar-chart-height, 245px);
+}
+
+.bars-detail-list {
+margin-top: 12px;
+padding-top: 10px;
+border-top: 1px dashed rgba(var(--text-rgb), 0.10);
+display: flex;
+flex-direction: column;
+gap: 10px;
+}
+
+.bar-row {
+display: flex;
+flex-direction: column;
+gap: 5px;
+}
+
+.bar-row.history-row {
+opacity: 0.78;
+}
+
+.bar-meta {
+display: flex;
+justify-content: space-between;
+align-items: center;
+font-size: 12.5px;
+flex-wrap: wrap;
+gap: 6px;
+}
+
+.bar-name {
+font-weight: 700;
+font-family: Consolas, "Courier New", var(--font-family), monospace !important;
+color: var(--text-color);
+display: inline-flex;
+align-items: center;
+gap: 6px;
+}
+
+.badge-turn-current {
+font-family: var(--font-family) !important;
+font-size: 9.5px;
+font-weight: 700;
+padding: 1px 6px;
+border-radius: 9999px;
+background: rgba(var(--accent-rgb), 0.16);
+color: var(--accent-color);
+border: 1px solid rgba(var(--accent-rgb), 0.35);
+}
+
+.badge-turn-history {
+font-family: var(--font-family) !important;
+font-size: 9.5px;
+font-weight: 600;
+padding: 1px 6px;
+border-radius: 9999px;
+background: rgba(var(--text-rgb), 0.06);
+color: var(--muted-color);
+border: 1px solid rgba(var(--text-rgb), 0.12);
+}
+
+.bar-badges {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+flex-wrap: wrap;
+font-size: 11.5px;
+}
+
+.badge-tier,
+.badge-rec {
+padding: 1px 8px;
+border-radius: 6px;
+border: 1px solid;
+font-weight: 600;
+}
+
+.badge-verified {
+padding: 1px 8px;
+border-radius: 6px;
+background: rgba(var(--accent-rgb), 0.15);
+color: var(--accent-color);
+font-weight: 800;
+direction: ltr;
+}
+
+.bar-track {
+height: 7px;
+background: rgba(var(--text-rgb), 0.08);
+border-radius: 9999px;
+overflow: hidden;
+}
+
+.bar-fill {
+height: 100%;
+border-radius: 9999px;
+}
+
+ul.feedback-list {
+margin: 0;
+padding-right: 20px;
+line-height: 1.85;
+font-size: 13.5px;
+color: var(--text-color);
+}
+
+ul.feedback-list li {
+margin-bottom: 6px;
+}
+
+ul.feedback-list li:last-child {
+margin-bottom: 0;
+}

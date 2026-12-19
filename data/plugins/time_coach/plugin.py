@@ -1,1449 +1,1290 @@
+"""
+افزونه رسمی «حالت مربی تخصصی و اسلش‌کامندها» (prompt_modes) برای اتاق فرمان برنامه‌نویسی (CCR)
+
+این افزونه فاقد پنل کناری (sidebar_panel) است، هیچ آیکونی در داک نوار عمودی سمت چپ اشغال نمی‌کند
+و تمام پیکربندی آن از طریق دکمه «تنظیمات» درون پنل مدیریت افزونه‌ها انجام می‌گیرد.
+
+ساختار شش‌بخشی این ماژول:
+۱. کاتالوگ حالت‌های مربی تخصصی (`MENTOR_MODES` — ۶ حالت استاندارد شامل حالت عادی تا سفارشی).
+۲. کاتالوگ اسلش‌کامندهای داخلی (`BUILTIN_COMMANDS` — ۷ دستور پرکاربرد) و موتور پارسر امن (`expand_slash_command`).
+۳. موتور تزریق ساختارمند به System Prompt (`build_system_prompt_with_mode`) بدون تداخل با `<user_skill_profile>` و `<user_memory>`.
+۴. لایه مدیریت و ذخیره‌سازی ایزوله تنظیمات روی `PluginContext` (`PromptModesRepository`).
+۵. ویجت تنظیمات واکنش‌گرا، راست‌به‌چپ و بدون اسکرول افقی (`PromptModesSettingsWidget`).
+۶. کلاس اصلی و چرخه حیات افزونه (`PromptModesPlugin(BasePlugin)`).
+"""
+
 from __future__ import annotations
 
-import datetime as dt
 import json
-import time
-import uuid
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
-    QProgressBar,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from core.plugin_api import BasePlugin, PluginContext
 
-PREFS_KEY = "time_coach_prefs"
-USAGE_KEY = "time_coach_usage"
-TIMERS_KEY = "time_coach_timers"
 
-DEFAULT_PREFS: Dict[str, Any] = {
-    "track_enabled": True,
-    "daily_limit_minutes": 120,
-    "break_reminder_minutes": 45,
-    "alert_cooldown_minutes": 30,
-    "notifications_enabled": True,
-    "last_limit_alert_ts": 0.0,
+# ===================================================================
+# ۱. ثابت‌های ذخیره‌سازی، اعتبارسنجی و مقادیر پیش‌فرض تم
+# ===================================================================
+
+KEY_ACTIVE_MODE_ID: str = "active_mode_id"
+KEY_CUSTOM_MODE_PROMPT: str = "custom_mode_prompt"
+KEY_SLASH_COMMANDS_ENABLED: str = "slash_commands_enabled"
+KEY_CUSTOM_COMMANDS: str = "custom_commands_v1"
+
+# الگوی دقیق تشخیص اسلش‌کامند در ابتدای پیام کاربر (پس از lstrip)
+SLASH_COMMAND_REGEX: re.Pattern[str] = re.compile(
+    r"^/([a-zA-Z0-9_-]+)(?:[ \t\r\n]+([\s\S]*))?$"
+)
+
+# الگوی اعتبارسنجی نام دستور سفارشی کاربر (بدون اسلش)
+CUSTOM_TRIGGER_REGEX: re.Pattern[str] = re.compile(r"^[a-z0-9_-]{2,24}$")
+
+# الگوی حذف بلوک قبلی مربی در صورت فراخوانی مجدد روی یک System Prompt
+_EXISTING_MENTOR_BLOCK_RE: re.Pattern[str] = re.compile(
+    r"\s*<active_mentor_mode\b[^>]*>.*?</active_mentor_mode>\s*",
+    re.DOTALL | re.IGNORECASE,
+)
+
+# متن استاندارد جایگزین {input} هنگامی که کاربر دستور را بدون بدنه اضافه ارسال کند
+EMPTY_PAYLOAD_FALLBACK_TEXT: str = (
+    "مورد، کد یا موضوع مطرح‌شده در پیام‌های اخیر این گفتگو را مبنا قرار بده."
+)
+
+# مقادیر پیش‌فرض ایمن مطابق تم تیره CCR در صورت نبود برخی کلیدها در get_theme_tokens()
+DEFAULT_THEME_FALLBACK: Dict[str, str] = {
+    "bg": "#18181B",
+    "panel": "#232329",
+    "border": "#32323C",
+    "text": "#F4F4F5",
+    "muted": "#A1A1AA",
+    "hover": "#2B2B33",
+    "accent": "#EC4899",
+    "accent_hover": "#F472B6",
+    "accent_pressed": "#DB2777",
 }
 
-FA_WEEKDAYS: Dict[int, str] = {
-    0: "دوشنبه",
-    1: "سه‌شنبه",
-    2: "چهارشنبه",
-    3: "پنجشنبه",
-    4: "جمعه",
-    5: "شنبه",
-    6: "یکشنبه",
+
+# ===================================================================
+# ۲. الف) کاتالوگ حالت‌های مربی تخصصی (MENTOR_MODES)
+# ===================================================================
+
+MENTOR_MODE_ORDER: Tuple[str, ...] = (
+    "default",
+    "socratic",
+    "clean_code",
+    "interviewer",
+    "architect",
+    "custom",
+)
+
+MENTOR_MODES: Dict[str, Dict[str, str]] = {
+    "default": {
+        "title": "حالت عادی (غیرفعال)",
+        "summary": "هیچ دستورالعمل نقشی به System Prompt اضافه نمی‌شود و رفتار استاندارد CCR حفظ می‌گردد.",
+        "instruction": "",
+    },
+    "socratic": {
+        "title": "مربی سقراطی",
+        "summary": "به جای ارائه مستقیم کد نهایی، با پرسش‌های هدفمند و سرنخ‌های مرحله‌به‌مرحله شما را به کشف راه‌حل هدایت می‌کند.",
+        "instruction": (
+            "نقش «مربی سقراطی برنامه‌نویسی» را بر عهده بگیر:\n"
+            "- به جای ارائه مستقیم کد نهایی یا پاسخ آماده، ابتدا تحلیل و فرض کاربر را بررسی کن.\n"
+            "- با پرسش‌های کوتاه، هدفمند و سرنخ‌های مرحله‌به‌مرحله ذهن کاربر را به سمت کشف علت مسئله و طراحی راه‌حل هدایت کن.\n"
+            "- در هر پاسخ حداکثر ۲ تا ۳ پرسش یا گام کوچک مطرح کن تا مسیر یادگیری متمرکز بماند.\n"
+            "- صرفاً در صورتی که کاربر به‌صراحت و با اصرار درخواست کد نهایی کامل کرد، راه‌حل را همراه با توضیح چرایی هر تصمیم ارائه بده."
+        ),
+    },
+    "clean_code": {
+        "title": "منتقد سخت‌گیر Clean Code",
+        "summary": "کدهای شما را از نظر اصول SOLID، نام‌گذاری، مدیریت خطا، پیچیدگی و امنیت نقد کرده و نسخه تمیزتر پیشنهاد می‌دهد.",
+        "instruction": (
+            "نقش «منتقد ارشد و سخت‌گیر Clean Code» را ایفا کن:\n"
+            "- کدها و طراحی‌های کاربر را با دقت مهندسی از نظر اصول SOLID، خوانایی، نام‌گذاری دقیق، تفکیک مسئولیت‌ها (SRP)، "
+            "مدیریت خطاها و استثناها، پیچیدگی زمانی/فضایی (Big-O) و آسیب‌پذیری‌های امنیتی نقد کن.\n"
+            "- ایرادها را به صورت اولویت‌بندی‌شده (بحرانی، مهم، بهبود خوانایی) گزارش بده و دلیل فنی هر نقد را شفاف بنویس.\n"
+            "- پس از نقد سازنده، نسخه بازنویسی‌شده، تمیز و استاندارد را در چارچوب قوانین اصلی گفتگو ارائه کن."
+        ),
+    },
+    "interviewer": {
+        "title": "مصاحبه‌گر فنی",
+        "summary": "نقش مصاحبه‌گر ارشد را می‌گیرد؛ در هر نوبت یک سوال چالشی می‌پرسد، پاسخ شما را ارزیابی کرده و سوال پیگیری طرح می‌کند.",
+        "instruction": (
+            "نقش «مصاحبه‌گر ارشد فنی (Senior Technical Interviewer)» را بر عهده بگیر:\n"
+            "- در هر نوبت صرفاً یک سوال مفهومی، الگوریتمی یا طراحی سیستم متناسب با موضوع گفتگو و سطح کاربر مطرح کن.\n"
+            "- پس از دریافت پاسخ کاربر، آن را بر اساس معیارهای شفاف (درستی منطق، پوشش حالت‌های مرزی، پیچیدگی و شفافیت بیان) ارزیابی کن.\n"
+            "- نقاط قوت و شکاف‌های پاسخ را کوتاه و حرفه‌ای بیان کن و سپس یک سوال پیگیری (Follow-up) هدفمند بپرس."
+        ),
+    },
+    "architect": {
+        "title": "معمار نرم‌افزار",
+        "summary": "تمرکز پاسخ‌ها روی طراحی سیستم، الگوهای معماری، تحلیل مزایا و معایب (Trade-offs)، مقیاس‌پذیری و نگهداشت‌پذیری بلندمدت است.",
+        "instruction": (
+            "نقش «معمار ارشد نرم‌افزار (Software Architect)» را ایفا کن:\n"
+            "- پاسخ‌ها را بر پایه طراحی سیستم، تفکیک لایه‌ها، الگوهای معماری استاندارد، جریان داده و قراردادهای میان ماژول‌ها ساختاردهی کن.\n"
+            "- برای تصمیم‌های کلیدی، گزینه‌های جایگزین را مقایسه کن و مزایا و معایب (Trade-offs) هر انتخاب را شفاف توضیح بده.\n"
+            "- مقیاس‌پذیری، تاب‌آوری در برابر خطا، تست‌پذیری و هزینه نگهداری بلندمدت را در تمام تحلیل‌ها لحاظ کن."
+        ),
+    },
+    "custom": {
+        "title": "دستورالعمل سفارشی",
+        "summary": "از متن دستورالعمل اختصاصی که خودتان در کادر زیر وارد و ذخیره می‌کنید به عنوان شخصیت مربی استفاده می‌شود.",
+        "instruction": "",
+    },
 }
 
-PERIOD_NAMES: List[str] = ["صبح", "ظهر", "بعدازظهر", "عصر", "شب"]
+
+# ===================================================================
+# ۳. ب) کاتالوگ اسلش‌کامندهای داخلی (BUILTIN_COMMANDS) و موتور پارسر
+# ===================================================================
+
+BUILTIN_COMMANDS: Dict[str, Dict[str, str]] = {
+    "review": {
+        "trigger": "review",
+        "description": "بازبینی دقیق کد از نظر باگ منطقی، کیفیت طراحی و موارد مرزی",
+        "template": (
+            "لطفاً مورد زیر را با دقت مهندسی بازبینی (Code Review) کن. "
+            "باگ‌های منطقی، مشکلات کیفیت طراحی، موارد مرزی (Edge Cases) و ریسک‌های احتمالی را استخراج کرده "
+            "و پیشنهادهای اصلاحی را به صورت اولویت‌بندی‌شده ارائه بده:\n\n{input}"
+        ),
+    },
+    "optimize": {
+        "trigger": "optimize",
+        "description": "تحلیل گلوگاه‌های عملکردی (زمان و حافظه) و ارائه نسخه بهینه با مقایسه",
+        "template": (
+            "لطفاً مورد زیر را از نظر کارایی، پیچیدگی زمانی و مصرف حافظه تحلیل کن؛ "
+            "گلوگاه‌های عملکردی را دقیقاً مشخص نما و نسخه یا رویکرد بهینه‌شده را همراه با مقایسه قبل و بعد توضیح بده:\n\n{input}"
+        ),
+    },
+    "explain": {
+        "trigger": "explain",
+        "description": "توضیح ساده، ساختارمند و خط‌به‌خط عملکرد کد یا مفهوم فنی با مثال",
+        "template": (
+            "لطفاً کد یا مفهوم فنی زیر را به زبان ساده، ساختارمند و خط‌به‌خط توضیح بده؛ "
+            "جریان اجرا را شفاف کن و برای درک بهتر یک مثال کاربردی کوتاه بیاور:\n\n{input}"
+        ),
+    },
+    "debug": {
+        "trigger": "debug",
+        "description": "عیب‌یابی ریشه‌ای خطا، علت دقیق رخداد، اصلاح قطعی و پیشگیری",
+        "template": (
+            "لطفاً خطا یا مسئله زیر را به صورت ریشه‌ای عیب‌یابی (Debug) کن:\n"
+            "۱. علت دقیق رخداد خطا را مشخص کن.\n"
+            "۲. مسیر و اصلاح قطعی برای برطرف کردن آن را شرح بده.\n"
+            "۳. راهکار مهندسی برای پیشگیری از تکرار این نوع خطا در آینده را بیان کن:\n\n{input}"
+        ),
+    },
+    "test": {
+        "trigger": "test",
+        "description": "نوشتن تست‌های واحد جامع شامل سناریوهای عادی، مرزی و خطا",
+        "template": (
+            "متناسب با زبان برنامه‌نویسی متن، مجموعه‌ای جامع از تست‌های واحد (Unit Tests) برای مورد زیر طراحی کن "
+            "که سناریوهای عادی (Happy Path)، حالت‌های مرزی (Edge Cases) و مدیریت خطاها/استثناها را به‌طور کامل پوشش دهد:\n\n{input}"
+        ),
+    },
+    "refactor": {
+        "trigger": "refactor",
+        "description": "بازساختاری کد برای افزایش خوانایی و ماژولار بودن بدون تغییر رفتار",
+        "template": (
+            "لطفاً کد زیر را با هدف افزایش خوانایی، ماژولار بودن و کاهش پیچیدگی بازساختاری (Refactor) کن، "
+            "به طوری که رفتار بیرونی آن هیچ تغییری نکند و دلایل کلیدی تغییرات را به اختصار توضیح بده:\n\n{input}"
+        ),
+    },
+    "steps": {
+        "trigger": "steps",
+        "description": "شکستن مسئله یا پروژه به نقشه راه گام‌به‌گام و قابل اجرا",
+        "template": (
+            "لطفاً مسئله یا پروژه زیر را به یک نقشه راه گام‌به‌گام، عملی و اولویت‌بندی‌شده بشکن؛ "
+            "برای هر مرحله هدف مشخص، خروجی مورد انتظار و نکات کلیدی اجرا را بنویس:\n\n{input}"
+        ),
+    },
+}
 
 
-def _safe_int(value: Any, default: int = 0, minimum: Optional[int] = None, maximum: Optional[int] = None) -> int:
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        number = default
-    if minimum is not None and number < minimum:
-        number = minimum
-    if maximum is not None and number > maximum:
-        number = maximum
-    return number
+def normalize_custom_trigger(raw_trigger: Any) -> str:
+    """نرمال‌سازی نام دستور سفارشی با حذف اسلش ابتدایی، فاصله‌ها و تبدیل به حروف کوچک."""
+    return str(raw_trigger or "").strip().lstrip("/").strip().lower()
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
+def is_valid_custom_trigger(trigger: str) -> bool:
+    """اعتبارسنجی نام دستور سفارشی بر اساس الگوی اجباری `^[a-z0-9_-]{2,24}$`."""
+    return bool(CUSTOM_TRIGGER_REGEX.match(str(trigger or "")))
 
 
-def _safe_bool(value: Any, default: bool = False) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-    if isinstance(value, (int, float)):
-        return bool(value)
-    return default
+def apply_command_template(template: str, payload: str) -> str:
+    """
+    جایگذاری دقیق بدنه پیام کاربر در قالب اسلش‌کامند:
+    - در صورت خالی بودن payload، متن استاندارد ارجاع به پیام‌های اخیر جایگزین می‌شود.
+    - اگر `{input}` در قالب باشد جایگذاری می‌شود؛ در غیر این صورت متن با دو خط جدید به انتهای قالب الحاق می‌گردد.
+    """
+    clean_template = str(template or "").strip()
+    clean_payload = str(payload or "").strip()
+    effective_input = clean_payload if clean_payload else EMPTY_PAYLOAD_FALLBACK_TEXT
+
+    if "{input}" in clean_template:
+        return clean_template.replace("{input}", effective_input)
+    if not clean_template:
+        return effective_input
+    return f"{clean_template}\n\n{effective_input}"
 
 
-def _format_duration(seconds: Any) -> str:
-    total = _safe_int(seconds, 0, 0)
-    if total < 60:
-        return f"{total} ثانیه"
-    minutes = total // 60
-    hours = minutes // 60
-    remaining_minutes = minutes % 60
-    if hours > 0 and remaining_minutes > 0:
-        return f"{hours} ساعت و {remaining_minutes} دقیقه"
-    if hours > 0:
-        return f"{hours} ساعت"
-    return f"{remaining_minutes} دقیقه"
+def expand_slash_command(
+    user_text: Any,
+    merged_commands: Dict[str, Dict[str, str]],
+    *,
+    enabled: bool = True,
+) -> str:
+    """
+    موتور پارسر دقیق اسلش‌کامندها روی متن ورودی کاربر:
+    - در صورت غیرفعال بودن موتور یا خالی/غیرمتنی بودن ورودی، متن دست‌نخورده بازگردانده می‌شود.
+    - صرفاً روی تطابق دقیق با جدول دستورات ثبت‌شده در ابتدای متن عمل می‌کند تا مسیرهای یونیکس
+      (`/etc/nginx/nginx.conf`)، کامنت‌ها (`// todo`) و دستورات ناشناخته (`/unknown`) تغییر نکنند.
+    """
+    if user_text is None:
+        return ""
+    original_text = str(user_text)
+    if not enabled or not original_text.strip():
+        return original_text
+
+    trimmed_leading = original_text.lstrip()
+    match = SLASH_COMMAND_REGEX.match(trimmed_leading)
+    if not match:
+        return original_text
+
+    trigger = match.group(1).lower()
+    payload = (match.group(2) or "").strip()
+
+    cmd_entry = merged_commands.get(trigger)
+    if not isinstance(cmd_entry, dict):
+        return original_text
+
+    template = str(cmd_entry.get("template", "")).strip()
+    if not template:
+        return original_text
+
+    return apply_command_template(template, payload)
 
 
-def _period_name(hour: int) -> str:
-    if 5 <= hour < 11:
-        return "صبح"
-    if 11 <= hour < 14:
-        return "ظهر"
-    if 14 <= hour < 18:
-        return "بعدازظهر"
-    if 18 <= hour < 22:
-        return "عصر"
-    return "شب"
+# ===================================================================
+# ۴. ج) تزریق امن بلوک حالت مربی به System Prompt
+# ===================================================================
+
+def build_system_prompt_with_mode(
+    prompt: Any,
+    active_mode_id: str,
+    custom_mode_prompt: str = "",
+) -> str:
+    """
+    الحاق ساختارمند بلوک `<active_mentor_mode ...>` به انتهای System Prompt:
+    - در حالت `default` یا حالت `custom` با متن خالی، پرامپت اصلی دست‌نخورده بازگردانده می‌شود.
+    - هیچ تغییری در تگ‌های `<user_skill_profile>` و `<user_memory>` ایجاد نمی‌کند.
+    """
+    base_prompt = "" if prompt is None else str(prompt)
+    cleaned_base = _EXISTING_MENTOR_BLOCK_RE.sub("\n", base_prompt).rstrip()
+
+    mode_id = str(active_mode_id or "default").strip().lower()
+    if mode_id not in MENTOR_MODES or mode_id == "default":
+        return base_prompt
+
+    mode_meta = MENTOR_MODES[mode_id]
+    mode_title = mode_meta["title"]
+
+    if mode_id == "custom":
+        instruction_text = str(custom_mode_prompt or "").strip()
+        if not instruction_text:
+            return base_prompt
+    else:
+        instruction_text = str(mode_meta.get("instruction", "")).strip()
+        if not instruction_text:
+            return base_prompt
+
+    mentor_block = (
+        f'\n\n<active_mentor_mode id="{mode_id}" name="{mode_title}">\n'
+        f"{instruction_text}\n"
+        "توجه: این نقش نباید ساختار خروجی‌های رابط کاربری پویا، پروفایل سطح مهارت (<user_skill_profile>) "
+        "یا حافظه میان‌چتی (<user_memory>) را نقض یا نادیده بگیرد.\n"
+        "</active_mentor_mode>"
+    )
+    return f"{cleaned_base}{mentor_block}" if cleaned_base else mentor_block.lstrip()
 
 
-def _date_key(date_value: dt.date) -> str:
-    return date_value.strftime("%Y-%m-%d")
+# ===================================================================
+# ۵. د) لایه مدیریت داده و ذخیره‌سازی ایزوله (PromptModesRepository)
+# ===================================================================
 
+class PromptModesRepository:
+    """
+    لایه دسترسی داده کاملاً ایزوله روی `PluginContext.get_setting` و `set_setting`
+    (جدول `plugin_settings` در SQLite) بدون ایجاد هیچ فایل خارجی روی دیسک.
+    """
 
-def _weekday_fa(date_key: str) -> str:
-    try:
-        parsed = dt.datetime.strptime(date_key, "%Y-%m-%d").date()
-        return FA_WEEKDAYS.get(parsed.weekday(), date_key)
-    except Exception:
-        return date_key
+    def __init__(self, context: PluginContext) -> None:
+        self._context = context
 
+    def get_active_mode_id(self) -> str:
+        raw = str(self._context.get_setting(KEY_ACTIVE_MODE_ID, "default") or "default").strip().lower()
+        return raw if raw in MENTOR_MODES else "default"
 
-class TimeCoachPlugin(BasePlugin):
-    def __init__(self) -> None:
-        super().__init__()
-        self._context: Optional[PluginContext] = None
-        self._widget: Optional[QWidget] = None
-        self._settings_widget: Optional[QWidget] = None
-        self._usage_timer: Optional[QTimer] = None
-        self._ui_timer: Optional[QTimer] = None
-        self._prefs: Dict[str, Any] = dict(DEFAULT_PREFS)
-        self._usage: Dict[str, Any] = {}
-        self._timers: List[Dict[str, Any]] = []
-        self._dirty = False
-        self._last_save = 0.0
-        self._ui_tick_count = 0
-        self._session_start_ts: Optional[float] = None
-        self._last_break_alert_ts = 0.0
-        self._timer_labels: Dict[str, QLabel] = {}
-        self._timer_list_layout: Optional[QVBoxLayout] = None
-        self._today_label: Optional[QLabel] = None
-        self._active_label: Optional[QLabel] = None
-        self._alert_label: Optional[QLabel] = None
-        self._report_label: Optional[QLabel] = None
-        self._progress: Optional[QProgressBar] = None
-        self._timer_name_edit: Optional[QLineEdit] = None
-        self._timer_minutes: Optional[QSpinBox] = None
-        self._settings_track: Optional[QCheckBox] = None
-        self._settings_limit: Optional[QSpinBox] = None
-        self._settings_break: Optional[QSpinBox] = None
-        self._settings_cooldown: Optional[QSpinBox] = None
-        self._settings_notify: Optional[QCheckBox] = None
+    def set_active_mode_id(self, mode_id: str) -> bool:
+        clean_id = str(mode_id or "default").strip().lower()
+        if clean_id not in MENTOR_MODES:
+            clean_id = "default"
+        return self._context.set_setting(KEY_ACTIVE_MODE_ID, clean_id)
 
-    def on_load(self, context: PluginContext) -> None:
-        try:
-            self.context = context
-            self._context = context
-            self._load_state()
-            self._tick_timers(allow_notify=True)
-            self._start_timers()
-        except Exception as exc:
-            try:
-                context.log_error(f"TimeCoach on_load failed: {exc}")
-            except Exception:
-                return
+    def get_custom_mode_prompt(self) -> str:
+        raw = self._context.get_setting(KEY_CUSTOM_MODE_PROMPT, "")
+        return "" if raw is None else str(raw)
 
-    def on_unload(self) -> None:
-        try:
-            self._save_state()
-        except Exception as exc:
-            if self._context is not None:
-                try:
-                    self._context.log_error(f"TimeCoach on_unload save failed: {exc}")
-                except Exception:
-                    self._context = None
-        for timer in (self._usage_timer, self._ui_timer):
-            if timer is not None:
-                try:
-                    timer.stop()
-                except Exception:
-                    timer = None
-        self._usage_timer = None
-        self._ui_timer = None
-        self._widget = None
-        self._settings_widget = None
-        self._context = None
-        self.context = None
+    def set_custom_mode_prompt(self, text: str) -> bool:
+        return self._context.set_setting(KEY_CUSTOM_MODE_PROMPT, str(text or "").strip())
 
-    def _start_timers(self) -> None:
-        if self._usage_timer is None:
-            self._usage_timer = QTimer()
-            self._usage_timer.setInterval(1000)
-            self._usage_timer.timeout.connect(self._on_usage_tick)
-            self._usage_timer.start()
-        if self._ui_timer is None:
-            self._ui_timer = QTimer()
-            self._ui_timer.setInterval(1000)
-            self._ui_timer.timeout.connect(self._on_ui_tick)
-            self._ui_timer.start()
+    def is_slash_commands_enabled(self) -> bool:
+        raw = self._context.get_setting(KEY_SLASH_COMMANDS_ENABLED, "1")
+        if isinstance(raw, bool):
+            return raw
+        return str(raw if raw is not None else "1").strip().lower() not in ("0", "false", "no", "off")
 
-    def _load_state(self) -> None:
-        if self._context is None:
-            return
+    def set_slash_commands_enabled(self, enabled: bool) -> bool:
+        return self._context.set_setting(KEY_SLASH_COMMANDS_ENABLED, "1" if enabled else "0")
 
-        raw_prefs = self._context.get_setting(PREFS_KEY, {})
-        prefs = dict(DEFAULT_PREFS)
-        if isinstance(raw_prefs, dict):
-            prefs["track_enabled"] = _safe_bool(raw_prefs.get("track_enabled"), True)
-            prefs["daily_limit_minutes"] = _safe_int(raw_prefs.get("daily_limit_minutes"), 120, 0, 1440)
-            prefs["break_reminder_minutes"] = _safe_int(raw_prefs.get("break_reminder_minutes"), 45, 0, 240)
-            prefs["alert_cooldown_minutes"] = _safe_int(raw_prefs.get("alert_cooldown_minutes"), 30, 1, 240)
-            prefs["notifications_enabled"] = _safe_bool(raw_prefs.get("notifications_enabled"), True)
-            prefs["last_limit_alert_ts"] = _safe_float(raw_prefs.get("last_limit_alert_ts"), 0.0)
-        self._prefs = prefs
-
-        raw_usage = self._context.get_setting(USAGE_KEY, {})
-        usage: Dict[str, Any] = {}
-        if isinstance(raw_usage, dict):
-            for key, value in raw_usage.items():
-                if not isinstance(key, str) or not isinstance(value, dict):
-                    continue
-                total = _safe_int(value.get("total"), 0, 0)
-                raw_hours = value.get("hours", [])
-                hours: List[int] = []
-                for index in range(24):
-                    if isinstance(raw_hours, list) and index < len(raw_hours):
-                        hours.append(_safe_int(raw_hours[index], 0, 0))
-                    else:
-                        hours.append(0)
-                usage[key] = {"total": total, "hours": hours}
-        self._usage = usage
-
-        raw_timers = self._context.get_setting(TIMERS_KEY, [])
-        timers: List[Dict[str, Any]] = []
-        if isinstance(raw_timers, list):
-            for item in raw_timers[:100]:
-                if not isinstance(item, dict):
-                    continue
-                duration = _safe_int(item.get("duration_seconds"), 25 * 60, 1, 86400)
-                remaining = _safe_int(item.get("remaining_seconds"), duration, 0, duration)
-                running = _safe_bool(item.get("running"), False)
-                if running and remaining <= 0:
-                    running = False
-                timers.append(
-                    {
-                        "id": str(item.get("id") or uuid.uuid4().hex),
-                        "name": str(item.get("name") or "تایمر")[:60],
-                        "duration_seconds": duration,
-                        "remaining_seconds": remaining,
-                        "running": running,
-                        "last_tick": _safe_float(item.get("last_tick"), time.time()),
-                        "created_ts": _safe_float(item.get("created_ts"), time.time()),
-                        "notified": _safe_bool(item.get("notified"), False),
-                    }
-                )
-        self._timers = timers
-        self._dirty = False
-        self._last_save = time.time()
-
-    def _on_usage_tick(self) -> None:
-        try:
-            self._tick_usage()
-            self._maybe_save_periodic()
-        except Exception as exc:
-            if self._context is not None:
-                try:
-                    self._context.log_error(f"TimeCoach usage tick failed: {exc}")
-                except Exception:
-                    return
-
-    def _on_ui_tick(self) -> None:
-        try:
-            self._tick_timers(allow_notify=True)
-            self._ui_tick_count += 1
-            self._update_ui()
-            self._update_timer_labels()
-            if self._ui_tick_count % 10 == 0:
-                self._refresh_report()
-            self._maybe_save_periodic()
-        except Exception as exc:
-            if self._context is not None:
-                try:
-                    self._context.log_error(f"TimeCoach UI tick failed: {exc}")
-                except Exception:
-                    return
-
-    def _tick_usage(self) -> None:
-        if not _safe_bool(self._prefs.get("track_enabled"), True):
-            return
-        app = QApplication.instance()
-        if app is not None and app.applicationState() != Qt.ApplicationState.ApplicationActive:
-            self._session_start_ts = None
-            return
-
-        now_dt = dt.datetime.now()
-        key = _date_key(now_dt.date())
-        day = self._ensure_day(key)
-        day["total"] = _safe_int(day.get("total"), 0, 0) + 1
-        hours = day.get("hours")
-        if not isinstance(hours, list) or len(hours) < 24:
-            hours = [0] * 24
-            day["hours"] = hours
-        hour_index = now_dt.hour
-        hours[hour_index] = _safe_int(hours[hour_index], 0, 0) + 1
-        self._dirty = True
-
-        now_ts = time.time()
-        if self._session_start_ts is None:
-            self._session_start_ts = now_ts
-
-        break_minutes = _safe_int(self._prefs.get("break_reminder_minutes"), 45, 0, 240)
-        if (
-            break_minutes > 0
-            and now_ts - self._session_start_ts >= break_minutes * 60
-            and now_ts - self._last_break_alert_ts >= break_minutes * 60
-        ):
-            if _safe_bool(self._prefs.get("notifications_enabled"), True) and self._context is not None:
-                self._context.notify(
-                    f"زمان استراحت رسیده است. {break_minutes} دقیقه از جلسه فعال گذشته است.",
-                    "info",
-                )
-            self._last_break_alert_ts = now_ts
-            self._session_start_ts = now_ts
-
-        self._maybe_limit_alert()
-
-    def _maybe_limit_alert(self) -> None:
-        limit_minutes = _safe_int(self._prefs.get("daily_limit_minutes"), 120, 0, 1440)
-        if limit_minutes <= 0 or not _safe_bool(self._prefs.get("notifications_enabled"), True):
-            return
-        if self._today_total() < limit_minutes * 60:
-            return
-        now_ts = time.time()
-        last_alert = _safe_float(self._prefs.get("last_limit_alert_ts"), 0.0)
-        cooldown_minutes = _safe_int(self._prefs.get("alert_cooldown_minutes"), 30, 1, 240)
-        if now_ts - last_alert < cooldown_minutes * 60:
-            return
-        if self._context is not None:
-            self._context.notify(
-                f"به سقف روزانه {_format_duration(limit_minutes * 60)} رسیده‌اید. بهتر است استراحت کنید.",
-                "warning",
-            )
-        self._prefs["last_limit_alert_ts"] = now_ts
-        self._dirty = True
-
-    def _tick_timers(self, allow_notify: bool = True) -> None:
-        now_ts = time.time()
-        changed = False
-        for timer in self._timers:
-            if not isinstance(timer, dict):
-                continue
-            if not _safe_bool(timer.get("running"), False):
-                continue
-            last_tick = _safe_float(timer.get("last_tick"), now_ts)
-            delta = max(0, int(now_ts - last_tick))
-            if delta <= 0:
-                timer["last_tick"] = now_ts
-                continue
-            remaining = _safe_int(timer.get("remaining_seconds"), 0, 0) - delta
-            if remaining <= 0:
-                remaining = 0
-                timer["running"] = False
-                if not _safe_bool(timer.get("notified"), False):
-                    timer["notified"] = True
-                    if (
-                        allow_notify
-                        and self._context is not None
-                        and _safe_bool(self._prefs.get("notifications_enabled"), True)
-                    ):
-                        self._context.notify(
-                            f"تایمر «{str(timer.get('name') or 'تایمر')}» به پایان رسید.",
-                            "success",
-                        )
-            timer["remaining_seconds"] = remaining
-            timer["last_tick"] = now_ts
-            changed = True
-        if changed:
-            self._dirty = True
-
-    def _maybe_save_periodic(self) -> None:
-        if self._dirty and self._context is not None and time.time() - self._last_save >= 30:
-            self._save_state()
-
-    def _save_state(self) -> None:
-        if self._context is None:
-            return
-        try:
-            self._prune_usage()
-        except Exception as exc:
-            self._context.log_error(f"TimeCoach prune failed: {exc}")
-        try:
-            if not self._context.set_setting(PREFS_KEY, self._prefs):
-                self._context.log_error("TimeCoach prefs save returned false.")
-        except Exception as exc:
-            self._context.log_error(f"TimeCoach prefs save failed: {exc}")
-        try:
-            if not self._context.set_setting(USAGE_KEY, self._usage):
-                self._context.log_error("TimeCoach usage save returned false.")
-        except Exception as exc:
-            self._context.log_error(f"TimeCoach usage save failed: {exc}")
-        try:
-            if not self._context.set_setting(TIMERS_KEY, self._timers):
-                self._context.log_error("TimeCoach timers save returned false.")
-        except Exception as exc:
-            self._context.log_error(f"TimeCoach timers save failed: {exc}")
-        self._dirty = False
-        self._last_save = time.time()
-
-    def _prune_usage(self) -> None:
-        cutoff = dt.date.today() - dt.timedelta(days=120)
-        for key in list(self._usage.keys()):
-            try:
-                parsed = dt.datetime.strptime(key, "%Y-%m-%d").date()
-            except Exception:
-                self._usage.pop(key, None)
-                continue
-            if parsed < cutoff:
-                self._usage.pop(key, None)
-
-    def _ensure_day(self, key: str) -> Dict[str, Any]:
-        day = self._usage.get(key)
-        if not isinstance(day, dict):
-            day = {"total": 0, "hours": [0] * 24}
-            self._usage[key] = day
-            return day
-        day["total"] = _safe_int(day.get("total"), 0, 0)
-        raw_hours = day.get("hours")
-        hours: List[int] = []
-        for index in range(24):
-            if isinstance(raw_hours, list) and index < len(raw_hours):
-                hours.append(_safe_int(raw_hours[index], 0, 0))
-            else:
-                hours.append(0)
-        day["hours"] = hours
-        return day
-
-    def _get_day_total(self, key: str) -> int:
-        day = self._usage.get(key)
-        if not isinstance(day, dict):
-            return 0
-        return _safe_int(day.get("total"), 0, 0)
-
-    def _today_total(self) -> int:
-        return _safe_int(self._ensure_day(_date_key(dt.date.today())).get("total"), 0, 0)
-
-    def _get_last_days(self, count: int) -> List[str]:
-        today = dt.date.today()
-        result: List[str] = []
-        for offset in range(count - 1, -1, -1):
-            result.append(_date_key(today - dt.timedelta(days=offset)))
-        return result
-
-    def _aggregate_hours(self, keys: List[str]) -> List[int]:
-        result = [0] * 24
-        for key in keys:
-            day = self._usage.get(key)
-            if not isinstance(day, dict):
-                continue
-            hours = day.get("hours")
-            if not isinstance(hours, list):
-                continue
-            for index in range(min(24, len(hours))):
-                result[index] += _safe_int(hours[index], 0, 0)
-        return result
-
-    def _peak_period_from_hours(self, hours: List[int]) -> str:
-        totals = {name: 0 for name in PERIOD_NAMES}
-        for index in range(24):
-            value = _safe_int(hours[index], 0, 0) if index < len(hours) else 0
-            totals[_period_name(index)] += value
-        if max(totals.values(), default=0) <= 0:
-            return "نامشخص"
-        return max(totals, key=lambda name: totals[name])
-
-    def _period_totals_for_keys(self, keys: List[str]) -> Dict[str, int]:
-        totals = {name: 0 for name in PERIOD_NAMES}
-        hours = self._aggregate_hours(keys)
-        for index in range(24):
-            totals[_period_name(index)] += _safe_int(hours[index], 0, 0)
-        return totals
-
-    def _format_period_totals(self, totals: Dict[str, int]) -> str:
-        parts: List[str] = []
-        for name in PERIOD_NAMES:
-            parts.append(f"{name}: {_format_duration(totals.get(name, 0))}")
-        return "، ".join(parts)
-
-    def _build_report_text(self) -> str:
-        today_key = _date_key(dt.date.today())
-        week_keys = self._get_last_days(7)
-        today_total = self._get_day_total(today_key)
-        week_total = sum(self._get_day_total(key) for key in week_keys)
-        max_key: Optional[str] = None
-        max_total = 0
-        for key in week_keys:
-            total = self._get_day_total(key)
-            if total > max_total:
-                max_total = total
-                max_key = key
-        today_hours = self._ensure_day(today_key).get("hours", [0] * 24)
-        week_hours = self._aggregate_hours(week_keys)
-        today_peak = self._peak_period_from_hours(today_hours if isinstance(today_hours, list) else [0] * 24)
-        week_peak = self._peak_period_from_hours(week_hours)
-        lines: List[str] = [
-            f"گزارش امروز: {_format_duration(today_total)}",
-            f"گزارش ۷ روز اخیر: {_format_duration(week_total)}",
-            f"پرکارترین بازه امروز: {today_peak}",
-            f"پرکارترین بازه ۷ روز اخیر: {week_peak}",
-            f"الگوی امروز: {self._format_period_totals(self._period_totals_for_keys([today_key]))}",
-            f"الگوی ۷ روز اخیر: {self._format_period_totals(self._period_totals_for_keys(week_keys))}",
-        ]
-        if max_key is not None and max_total > 0:
-            lines.insert(
-                2,
-                f"بیشترین استفاده در ۷ روز: {_weekday_fa(max_key)} ({max_key}) با {_format_duration(max_total)}",
-            )
-        active_count = sum(1 for item in self._timers if isinstance(item, dict) and _safe_bool(item.get("running"), False))
-        lines.append(f"تایمرهای در حال اجرا: {active_count}")
-        return "\n".join(lines)
-
-    def _get_usage_summary_dict(self) -> Dict[str, Any]:
-        today_key = _date_key(dt.date.today())
-        week_keys = self._get_last_days(7)
-        today_total = self._get_day_total(today_key)
-        week_total = sum(self._get_day_total(key) for key in week_keys)
-        last_days: List[Dict[str, Any]] = []
-        for key in week_keys:
-            total = self._get_day_total(key)
-            last_days.append(
-                {
-                    "date": key,
-                    "weekday": _weekday_fa(key),
-                    "seconds": total,
-                    "human": _format_duration(total),
-                }
-            )
-        timer_items: List[Dict[str, Any]] = []
-        for item in self._timers:
-            if not isinstance(item, dict):
-                continue
-            timer_items.append(
-                {
-                    "name": str(item.get("name") or "تایمر"),
-                    "remaining_seconds": _safe_int(item.get("remaining_seconds"), 0, 0),
-                    "remaining_human": _format_duration(item.get("remaining_seconds")),
-                    "running": _safe_bool(item.get("running"), False),
-                }
-            )
+    @staticmethod
+    def _normalize_custom_command(raw: Any) -> Optional[Dict[str, str]]:
+        """اعتبارسنجی و نرمال‌سازی یک رکورد دستور سفارشی جهت جلوگیری از کرش در برابر داده‌های ناقص."""
+        if not isinstance(raw, dict):
+            return None
+        trigger = normalize_custom_trigger(raw.get("trigger", ""))
+        if not is_valid_custom_trigger(trigger):
+            return None
+        template = str(raw.get("template", "")).strip()
+        if not template:
+            return None
+        description = str(raw.get("description", "") or "").strip() or f"دستور سفارشی /{trigger}"
         return {
-            "today": {"seconds": today_total, "human": _format_duration(today_total)},
-            "week": {"seconds": week_total, "human": _format_duration(week_total)},
-            "last_7_days": last_days,
-            "peak_period_today": self._peak_period_from_hours(
-                self._ensure_day(today_key).get("hours", [0] * 24)
-            ),
-            "peak_period_week": self._peak_period_from_hours(self._aggregate_hours(week_keys)),
-            "pattern_today": self._period_totals_for_keys([today_key]),
-            "pattern_week": self._period_totals_for_keys(week_keys),
-            "daily_limit_minutes": _safe_int(self._prefs.get("daily_limit_minutes"), 120, 0, 1440),
-            "timers": timer_items,
+            "trigger": trigger,
+            "description": description,
+            "template": template,
         }
 
-    def _build_ai_context_text(self) -> str:
-        summary = self._get_usage_summary_dict()
-        return (
-            "وضعیت مصرف زمان کاربر در CCR برای هماهنگی مربی هوش مصنوعی:\n"
-            + json.dumps(summary, ensure_ascii=False, indent=2)
-            + "\nدر صورت نیاز می‌توانی با ابزارهای time_coach_* گزارش بگیری یا تایمر بسازی."
-        )
+    def load_custom_commands(self) -> List[Dict[str, str]]:
+        """
+        بارگذاری ایمن لیست دستورات سفارشی کاربر از `custom_commands_v1`:
+        در صورت خرابی JSON یا نوع داده نامعتبر، خطا را با `context.log_error` ثبت کرده
+        و لیست خالی برمی‌گرداند تا ارسال پیام‌های کاربر هرگز مختل نشود.
+        """
+        raw_val = self._context.get_setting(KEY_CUSTOM_COMMANDS, "")
+        if raw_val in (None, ""):
+            return []
 
-    def _make_label(self, text: str, object_name: str = "") -> QLabel:
-        label = QLabel(text)
-        if object_name:
-            label.setObjectName(object_name)
-        label.setWordWrap(True)
-        label.setMinimumWidth(0)
-        label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        return label
+        parsed: Any = raw_val
+        if isinstance(raw_val, str):
+            stripped = raw_val.strip()
+            if not stripped:
+                return []
+            try:
+                parsed = json.loads(stripped)
+            except Exception as exc:
+                self._context.log_error(f"خرابی داده JSON در {KEY_CUSTOM_COMMANDS}: {exc}")
+                return []
 
-    def create_widget(self, context: PluginContext) -> Optional[QWidget]:
+        if not isinstance(parsed, list):
+            self._context.log_error(
+                f"نوع داده نامعتبر در {KEY_CUSTOM_COMMANDS} (انتظار list، دریافت {type(parsed).__name__})."
+            )
+            return []
+
+        deduped: Dict[str, Dict[str, str]] = {}
+        for entry in parsed:
+            clean_cmd = self._normalize_custom_command(entry)
+            if clean_cmd is not None:
+                deduped[clean_cmd["trigger"]] = clean_cmd
+        return list(deduped.values())
+
+    def save_custom_commands(self, commands: List[Dict[str, str]]) -> bool:
+        """ذخیره لیست دستورات سفارشی به صورت رشته JSON استاندارد در جدول `plugin_settings`."""
+        cleaned: List[Dict[str, str]] = []
+        seen = set()
+        for entry in commands:
+            norm = self._normalize_custom_command(entry)
+            if norm is not None and norm["trigger"] not in seen:
+                cleaned.append(norm)
+                seen.add(norm["trigger"])
+
         try:
-            self.context = context
-            self._context = context
-            root = QWidget()
-            root.setObjectName("timeCoachRoot")
-            root.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-            root.setMinimumWidth(0)
-            root.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            serialized = json.dumps(cleaned, ensure_ascii=False)
+            return self._context.set_setting(KEY_CUSTOM_COMMANDS, serialized)
+        except Exception as exc:
+            self._context.log_error(f"خطا در ذخیره‌سازی {KEY_CUSTOM_COMMANDS}: {exc}")
+            return False
 
-            layout = QVBoxLayout(root)
-            layout.setContentsMargins(6, 6, 6, 6)
-            layout.setSpacing(8)
-
-            layout.addWidget(self._make_label("مربی زمان CCR", "titleLabel"))
-            layout.addWidget(
-                self._make_label(
-                    "مصرف CCR، تایمرها، گزارش روزانه و هفتگی و هماهنگی با مربی هوش مصنوعی.",
-                    "mutedLabel",
-                )
+    def upsert_custom_command(
+        self,
+        trigger: str,
+        description: str,
+        template: str,
+    ) -> Tuple[bool, str]:
+        """افزودن یا به‌روزرسانی یک دستور سفارشی همراه با اعتبارسنجی دقیق ورودی‌ها."""
+        clean_trigger = normalize_custom_trigger(trigger)
+        if not is_valid_custom_trigger(clean_trigger):
+            return (
+                False,
+                "نام دستور نامعتبر است؛ فقط حروف کوچک انگلیسی، عدد، زیرخط (_) و خط تیره (-) بین ۲ تا ۲۴ کاراکتر مجاز است.",
             )
 
-            card = QFrame()
-            card.setObjectName("card")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 8, 8, 8)
-            card_layout.setSpacing(6)
+        clean_template = str(template or "").strip()
+        if not clean_template:
+            return False, "قالب پرامپت دستور نمی‌تواند خالی باشد."
 
-            self._today_label = self._make_label("امروز: 0 ثانیه")
-            self._active_label = self._make_label("تایمر فعال: 0", "mutedLabel")
-            self._progress = QProgressBar()
-            self._progress.setMinimumWidth(0)
-            self._progress.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            self._progress.setMaximum(1)
-            self._progress.setValue(0)
-            self._progress.setFormat("%p%")
-            self._alert_label = self._make_label("", "alertLabel")
-            self._alert_label.setVisible(False)
+        clean_desc = str(description or "").strip() or f"دستور سفارشی /{clean_trigger}"
 
-            card_layout.addWidget(self._today_label)
-            card_layout.addWidget(self._active_label)
-            card_layout.addWidget(self._progress)
-            card_layout.addWidget(self._alert_label)
-            layout.addWidget(card)
+        commands = self.load_custom_commands()
+        updated = False
+        new_entry = {
+            "trigger": clean_trigger,
+            "description": clean_desc,
+            "template": clean_template,
+        }
+        for idx, item in enumerate(commands):
+            if item["trigger"] == clean_trigger:
+                commands[idx] = new_entry
+                updated = True
+                break
+        if not updated:
+            commands.append(new_entry)
 
-            layout.addWidget(self._make_label("تایمرها", "sectionLabel"))
+        if not self.save_custom_commands(commands):
+            return False, "خطا در ذخیره دستور سفارشی در پایگاه داده."
 
-            self._timer_name_edit = QLineEdit()
-            self._timer_name_edit.setPlaceholderText("نام تایمر، مثلاً تمرکز ۲۵ دقیقه")
-            self._timer_name_edit.setMinimumWidth(0)
-            self._timer_name_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            layout.addWidget(self._timer_name_edit)
+        action_fa = "به‌روزرسانی" if updated else "اضافه"
+        return True, f"دستور /{clean_trigger} با موفقیت {action_fa} شد."
 
-            timer_form = QHBoxLayout()
-            timer_form.setSpacing(6)
-            self._timer_minutes = QSpinBox()
-            self._timer_minutes.setRange(1, 1440)
-            self._timer_minutes.setValue(25)
-            self._timer_minutes.setSuffix(" دقیقه")
-            self._timer_minutes.setMinimumWidth(0)
-            self._timer_minutes.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            add_timer_btn = QPushButton("افزودن")
-            add_timer_btn.setObjectName("primaryButton")
-            add_timer_btn.setMinimumWidth(0)
-            add_timer_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            add_timer_btn.clicked.connect(self._on_add_timer_clicked)
-            timer_form.addWidget(self._timer_minutes, 1)
-            timer_form.addWidget(add_timer_btn, 1)
-            layout.addLayout(timer_form)
+    def delete_custom_command(self, trigger: str) -> bool:
+        """حذف یک دستور سفارشی بر اساس trigger."""
+        clean_trigger = normalize_custom_trigger(trigger)
+        commands = self.load_custom_commands()
+        filtered = [c for c in commands if c["trigger"] != clean_trigger]
+        if len(filtered) == len(commands):
+            return False
+        return self.save_custom_commands(filtered)
 
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-            scroll.setFrameShape(QFrame.Shape.NoFrame)
-            scroll.setMinimumHeight(80)
-            scroll.setMaximumHeight(220)
-            scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            timer_container = QWidget()
-            timer_container.setObjectName("timerContainer")
-            self._timer_list_layout = QVBoxLayout(timer_container)
-            self._timer_list_layout.setContentsMargins(0, 0, 0, 0)
-            self._timer_list_layout.setSpacing(6)
-            scroll.setWidget(timer_container)
-            layout.addWidget(scroll)
+    def get_merged_commands(self) -> Dict[str, Dict[str, str]]:
+        """
+        ساخت جدول ادغام‌شده تمام اسلش‌کامندها:
+        دستورات سفارشی کاربر در صورت هم‌نامی بر دستورات پیش‌فرض اولویت دارند.
+        """
+        merged: Dict[str, Dict[str, str]] = {
+            trig: dict(meta) for trig, meta in BUILTIN_COMMANDS.items()
+        }
+        for custom in self.load_custom_commands():
+            merged[custom["trigger"]] = dict(custom)
+        return merged
 
-            layout.addWidget(self._make_label("گزارش‌ها", "sectionLabel"))
-            self._report_label = self._make_label("", "reportLabel")
-            layout.addWidget(self._report_label)
 
-            refresh_btn = QPushButton("به‌روزرسانی گزارش")
-            refresh_btn.setMinimumWidth(0)
-            refresh_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            refresh_btn.clicked.connect(self._on_refresh_report_clicked)
-            layout.addWidget(refresh_btn)
+# ===================================================================
+# ۶. هـ) رابط کاربری تنظیمات افزونه (PromptModesSettingsWidget)
+# ===================================================================
 
-            ai_report_btn = QPushButton("درج گزارش برای هوش مصنوعی")
-            ai_report_btn.setObjectName("primaryButton")
-            ai_report_btn.setMinimumWidth(0)
-            ai_report_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            ai_report_btn.clicked.connect(self._on_insert_ai_report_clicked)
-            layout.addWidget(ai_report_btn)
+def _resolve_theme_tokens(
+    context: PluginContext,
+    override_tokens: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    """استخراج ایمن کلیدهای تم فعال از Context همراه با مقادیر پیش‌فرض تم تیره CCR."""
+    raw = override_tokens if isinstance(override_tokens, dict) else context.get_theme_tokens()
+    if not isinstance(raw, dict):
+        raw = {}
 
-            ai_plan_btn = QPushButton("درخواست برنامه از مربی")
-            ai_plan_btn.setMinimumWidth(0)
-            ai_plan_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            ai_plan_btn.clicked.connect(self._on_insert_ai_plan_clicked)
-            layout.addWidget(ai_plan_btn)
+    resolved: Dict[str, str] = {}
+    for key, fallback in DEFAULT_THEME_FALLBACK.items():
+        val = raw.get(key)
+        resolved[key] = str(val).strip() if isinstance(val, str) and val.strip() else fallback
+    return resolved
 
-            layout.addStretch(1)
 
-            self._widget = root
-            self._refresh_timer_rows()
-            self._update_ui()
-            self._refresh_report()
-            self._apply_theme_to_all(context.get_theme_tokens())
-            return root
-        except Exception as exc:
-            try:
-                context.log_error(f"TimeCoach create_widget failed: {exc}")
-                context.notify("خطا در ساخت پنل مربی زمان.", "error")
-            except Exception:
-                return None
-            return None
+class _CustomCommandCard(QFrame):
+    """کارت فشرده و واکنش‌گرا برای نمایش یک دستور سفارشی کاربر همراه با دکمه حذف."""
+
+    delete_requested = Signal(str)
+
+    def __init__(
+        self,
+        cmd_data: Dict[str, str],
+        is_override: bool,
+        tokens: Dict[str, str],
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.trigger = cmd_data["trigger"]
+        self._tokens = tokens
+
+        self.setObjectName("pmCmdCard")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(5)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(6)
+
+        self.trigger_badge = QLabel(f"/{self.trigger}")
+        self.trigger_badge.setObjectName("pmTriggerBadge")
+        self.trigger_badge.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.trigger_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        mono = QFont("Consolas")
+        mono.setStyleHint(QFont.StyleHint.Monospace)
+        mono.setPointSize(9)
+        mono.setBold(True)
+        self.trigger_badge.setFont(mono)
+        top_row.addWidget(self.trigger_badge)
+
+        if is_override:
+            override_badge = QLabel("جایگزین پیش‌فرض")
+            override_badge.setObjectName("pmOverrideBadge")
+            override_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            top_row.addWidget(override_badge)
+
+        top_row.addStretch(1)
+
+        self.btn_delete = QPushButton("حذف")
+        self.btn_delete.setObjectName("pmDangerBtn")
+        self.btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_delete.setFixedHeight(24)
+        self.btn_delete.clicked.connect(lambda: self.delete_requested.emit(self.trigger))
+        top_row.addWidget(self.btn_delete)
+
+        layout.addLayout(top_row)
+
+        self.desc_lbl = QLabel(cmd_data.get("description", ""))
+        self.desc_lbl.setObjectName("pmCmdDesc")
+        self.desc_lbl.setWordWrap(True)
+        self.desc_lbl.setMinimumWidth(0)
+        layout.addWidget(self.desc_lbl)
+
+        preview_raw = " ".join(str(cmd_data.get("template", "")).splitlines()).strip()
+        if len(preview_raw) > 110:
+            preview_raw = preview_raw[:109].rstrip() + "…"
+        self.tpl_lbl = QLabel(preview_raw)
+        self.tpl_lbl.setObjectName("pmCmdPreview")
+        self.tpl_lbl.setWordWrap(True)
+        self.tpl_lbl.setMinimumWidth(0)
+        layout.addWidget(self.tpl_lbl)
+
+        self.apply_theme(tokens)
+
+    def apply_theme(self, tokens: Dict[str, str]) -> None:
+        self._tokens = tokens
+        self.setStyleSheet(f"""
+            QFrame#pmCmdCard {{
+                background-color: {tokens['bg']};
+                border: 1px solid {tokens['border']};
+                border-radius: 8px;
+            }}
+            QLabel#pmTriggerBadge {{
+                background-color: rgba(236, 72, 153, 0.16);
+                color: {tokens['accent']};
+                border: 1px solid {tokens['accent']};
+                border-radius: 6px;
+                padding: 2px 7px;
+            }}
+            QLabel#pmOverrideBadge {{
+                background-color: rgba(245, 158, 11, 0.16);
+                color: #FBBF24;
+                border: 1px solid rgba(245, 158, 11, 0.42);
+                border-radius: 6px;
+                padding: 1px 6px;
+                font-size: 10px;
+                font-weight: bold;
+            }}
+            QLabel#pmCmdDesc {{
+                color: {tokens['text']};
+                font-size: 11.5px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }}
+            QLabel#pmCmdPreview {{
+                color: {tokens['muted']};
+                font-size: 10.5px;
+                background: transparent;
+                border: none;
+            }}
+            QPushButton#pmDangerBtn {{
+                background-color: rgba(239, 68, 68, 0.12);
+                color: #EF4444;
+                border: 1px solid rgba(239, 68, 68, 0.35);
+                border-radius: 5px;
+                padding: 2px 9px;
+                font-size: 10.5px;
+                font-weight: bold;
+            }}
+            QPushButton#pmDangerBtn:hover {{
+                background-color: #EF4444;
+                color: #FFFFFF;
+                border: 1px solid #EF4444;
+            }}
+        """)
+
+
+class PromptModesSettingsWidget(QWidget):
+    """
+    ویجت تنظیمات اختصاصی افزونه `prompt_modes` (قابل نمایش درون پنل مدیریت افزونه‌ها):
+    - بخش ۱: انتخاب حالت مربی تخصصی (۶ حالت)، توضیح پویا، کادر دستورالعمل سفارشی و دکمه ذخیره.
+    - بخش ۲: فعال/غیرفعال‌سازی موتور اسلش‌کامندها، لیست بازشونده دستورات پیش‌فرض،
+      لیست دستورات سفارشی کاربر و فرم افزودن دستور جدید با اعتبارسنجی درون‌فرمی.
+    """
+
+    def __init__(self, context: PluginContext, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.context = context
+        self.repo = PromptModesRepository(context)
+        self._tokens: Dict[str, str] = _resolve_theme_tokens(context)
+        self._custom_cards: List[_CustomCommandCard] = []
+
+        self.setObjectName("promptModesSettingsRoot")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        self._build_ui()
+        self._load_state_into_ui()
+        self._apply_theme()
+
+    # ---------------------------------------------------------------
+    # ساخت ساختار رابط کاربری واکنش‌گرا بدون اسکرول افقی
+    # ---------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # اسکرول‌اریای عمودی بدون اسکرول افقی جهت سازگاری کامل با عرض پویای پنل کشویی و دیالوگ
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setStyleSheet("background: transparent;")
+
+        self.content_widget = QWidget()
+        self.content_widget.setMinimumWidth(0)
+        self.content_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.content_widget.setStyleSheet("background: transparent;")
+
+        body = QVBoxLayout(self.content_widget)
+        body.setContentsMargins(4, 2, 4, 8)
+        body.setSpacing(14)
+
+        body.addWidget(self._build_mentor_mode_section())
+        body.addWidget(self._build_slash_commands_section())
+        body.addStretch(1)
+
+        self.scroll_area.setWidget(self.content_widget)
+        outer.addWidget(self.scroll_area)
+
+    def _build_mentor_mode_section(self) -> QFrame:
+        section = QFrame()
+        section.setObjectName("pmSectionFrame")
+        section.setMinimumWidth(0)
+        section.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(9)
+
+        sec_title = QLabel("۱. تنظیمات حالت مربی تخصصی")
+        sec_title.setObjectName("pmSectionTitle")
+        sec_title.setWordWrap(True)
+        sec_title.setMinimumWidth(0)
+        layout.addWidget(sec_title)
+
+        lbl_select = QLabel("شخصیت فعال مربی در گفتگوها:")
+        lbl_select.setObjectName("pmFieldLabel")
+        lbl_select.setMinimumWidth(0)
+        layout.addWidget(lbl_select)
+
+        self.mode_combo = QComboBox()
+        self.mode_combo.setObjectName("pmCombo")
+        self.mode_combo.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.mode_combo.setMinimumWidth(0)
+        self.mode_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.mode_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        for mode_id in MENTOR_MODE_ORDER:
+            self.mode_combo.addItem(MENTOR_MODES[mode_id]["title"], mode_id)
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_selection_changed)
+        layout.addWidget(self.mode_combo)
+
+        # برچسب راهنمای پویا برای نمایش خلاصه رفتار حالت انتخاب‌شده
+        self.mode_summary_lbl = QLabel("")
+        self.mode_summary_lbl.setObjectName("pmSummaryBox")
+        self.mode_summary_lbl.setWordWrap(True)
+        self.mode_summary_lbl.setMinimumWidth(0)
+        self.mode_summary_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        layout.addWidget(self.mode_summary_lbl)
+
+        # کانتینر کادر دستورالعمل سفارشی (فقط در حالت custom نمایان است)
+        self.custom_prompt_container = QWidget()
+        self.custom_prompt_container.setStyleSheet("background: transparent;")
+        self.custom_prompt_container.setMinimumWidth(0)
+        custom_col = QVBoxLayout(self.custom_prompt_container)
+        custom_col.setContentsMargins(0, 2, 0, 0)
+        custom_col.setSpacing(5)
+
+        lbl_custom = QLabel("متن دستورالعمل سفارشی مربی:")
+        lbl_custom.setObjectName("pmFieldLabel")
+        lbl_custom.setMinimumWidth(0)
+        custom_col.addWidget(lbl_custom)
+
+        self.custom_prompt_edit = QPlainTextEdit()
+        self.custom_prompt_edit.setObjectName("pmTextArea")
+        self.custom_prompt_edit.setMinimumWidth(0)
+        self.custom_prompt_edit.setMinimumHeight(105)
+        self.custom_prompt_edit.setMaximumHeight(180)
+        self.custom_prompt_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.custom_prompt_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.custom_prompt_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.custom_prompt_edit.setPlaceholderText(
+            "مثلاً: همیشه پاسخ‌ها را با رویکرد امنیت سایبری بررسی کن و پیش از ارائه راه‌حل، ۲ ریسک کلیدی را نام ببر..."
+        )
+        self.custom_prompt_edit.textChanged.connect(self._clear_mode_error)
+        custom_col.addWidget(self.custom_prompt_edit)
+
+        layout.addWidget(self.custom_prompt_container)
+
+        # هشدار درون‌فرمی برای حالت سفارشی خالی
+        self.mode_error_lbl = QLabel("")
+        self.mode_error_lbl.setObjectName("pmInlineError")
+        self.mode_error_lbl.setWordWrap(True)
+        self.mode_error_lbl.setMinimumWidth(0)
+        self.mode_error_lbl.hide()
+        layout.addWidget(self.mode_error_lbl)
+
+        # دکمه ذخیره تنظیمات مربی
+        self.btn_save_mode = QPushButton("💾 ذخیره تنظیمات مربی")
+        self.btn_save_mode.setObjectName("pmPrimaryBtn")
+        self.btn_save_mode.setMinimumWidth(0)
+        self.btn_save_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_save_mode.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save_mode.clicked.connect(self._on_save_mode_clicked)
+        layout.addWidget(self.btn_save_mode)
+
+        return section
+
+    def _build_slash_commands_section(self) -> QFrame:
+        section = QFrame()
+        section.setObjectName("pmSectionFrame")
+        section.setMinimumWidth(0)
+        section.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        sec_title = QLabel("۲. مدیریت اسلش‌کامندها")
+        sec_title.setObjectName("pmSectionTitle")
+        sec_title.setWordWrap(True)
+        sec_title.setMinimumWidth(0)
+        layout.addWidget(sec_title)
+
+        # چک‌باکس فعال/غیرفعال‌سازی کل موتور اسلش‌کامندها با ذخیره آنی
+        self.slash_enable_check = QCheckBox("موتور تبدیل اسلش‌کامندها فعال باشد")
+        self.slash_enable_check.setObjectName("pmCheckBox")
+        self.slash_enable_check.setMinimumWidth(0)
+        self.slash_enable_check.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.slash_enable_check.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.slash_enable_check.toggled.connect(self._on_slash_toggle_changed)
+        layout.addWidget(self.slash_enable_check)
+
+        # بخش بازشونده فهرست دستورات پیش‌فرض داخلی
+        self.btn_toggle_builtins = QPushButton("▸ نمایش دستورات پیش‌فرض داخلی (۷ دستور)")
+        self.btn_toggle_builtins.setObjectName("pmCollapseBtn")
+        self.btn_toggle_builtins.setCheckable(True)
+        self.btn_toggle_builtins.setChecked(False)
+        self.btn_toggle_builtins.setMinimumWidth(0)
+        self.btn_toggle_builtins.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_toggle_builtins.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_builtins.toggled.connect(self._on_toggle_builtins_list)
+        layout.addWidget(self.btn_toggle_builtins)
+
+        self.builtins_box = QFrame()
+        self.builtins_box.setObjectName("pmBuiltinsBox")
+        self.builtins_box.setMinimumWidth(0)
+        self.builtins_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        b_layout = QVBoxLayout(self.builtins_box)
+        b_layout.setContentsMargins(10, 8, 10, 8)
+        b_layout.setSpacing(6)
+
+        mono_font = QFont("Consolas")
+        mono_font.setStyleHint(QFont.StyleHint.Monospace)
+        mono_font.setPointSize(9)
+        mono_font.setBold(True)
+
+        for trig, meta in BUILTIN_COMMANDS.items():
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+
+            cmd_lbl = QLabel(f"/{trig}")
+            cmd_lbl.setObjectName("pmBuiltinCmdName")
+            cmd_lbl.setFont(mono_font)
+            cmd_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            cmd_lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+
+            desc_lbl = QLabel(meta["description"])
+            desc_lbl.setObjectName("pmBuiltinCmdDesc")
+            desc_lbl.setWordWrap(True)
+            desc_lbl.setMinimumWidth(0)
+            desc_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+            row.addWidget(cmd_lbl, alignment=Qt.AlignmentFlag.AlignTop)
+            row.addWidget(desc_lbl, stretch=1)
+            b_layout.addLayout(row)
+
+        self.builtins_box.hide()
+        layout.addWidget(self.builtins_box)
+
+        # زیربخش لیست دستورات سفارشی تعریف‌شده توسط کاربر
+        custom_list_title = QLabel("دستورات سفارشی شما:")
+        custom_list_title.setObjectName("pmFieldLabel")
+        custom_list_title.setMinimumWidth(0)
+        layout.addWidget(custom_list_title)
+
+        self.custom_list_container = QWidget()
+        self.custom_list_container.setStyleSheet("background: transparent;")
+        self.custom_list_container.setMinimumWidth(0)
+        self.custom_list_layout = QVBoxLayout(self.custom_list_container)
+        self.custom_list_layout.setContentsMargins(0, 0, 0, 0)
+        self.custom_list_layout.setSpacing(7)
+
+        self.empty_custom_lbl = QLabel("هنوز دستور سفارشی ثبت نکرده‌اید.")
+        self.empty_custom_lbl.setObjectName("pmSubtleText")
+        self.empty_custom_lbl.setWordWrap(True)
+        self.empty_custom_lbl.setMinimumWidth(0)
+        self.custom_list_layout.addWidget(self.empty_custom_lbl)
+
+        layout.addWidget(self.custom_list_container)
+
+        # فرم سبک افزودن دستور سفارشی جدید
+        add_box = QFrame()
+        add_box.setObjectName("pmAddFormFrame")
+        add_box.setMinimumWidth(0)
+        add_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        add_layout = QVBoxLayout(add_box)
+        add_layout.setContentsMargins(10, 10, 10, 10)
+        add_layout.setSpacing(7)
+
+        add_header = QLabel("افزودن دستور سفارشی جدید:")
+        add_header.setObjectName("pmFieldLabel")
+        add_header.setMinimumWidth(0)
+        add_layout.addWidget(add_header)
+
+        lbl_trig = QLabel("نام دستور بدون اسلش (مثلاً doc یا sql_opt):")
+        lbl_trig.setObjectName("pmSubtleText")
+        lbl_trig.setWordWrap(True)
+        lbl_trig.setMinimumWidth(0)
+        self.ed_trigger = QLineEdit()
+        self.ed_trigger.setObjectName("pmInput")
+        self.ed_trigger.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.ed_trigger.setPlaceholderText("doc")
+        self.ed_trigger.setMinimumWidth(0)
+        self.ed_trigger.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.ed_trigger.textChanged.connect(self._clear_cmd_error)
+        add_layout.addWidget(lbl_trig)
+        add_layout.addWidget(self.ed_trigger)
+
+        lbl_desc = QLabel("توضیح کوتاه (اختیاری):")
+        lbl_desc.setObjectName("pmSubtleText")
+        lbl_desc.setMinimumWidth(0)
+        self.ed_desc = QLineEdit()
+        self.ed_desc.setObjectName("pmInput")
+        self.ed_desc.setPlaceholderText("تولید داک‌استرینگ استاندارد برای کد")
+        self.ed_desc.setMinimumWidth(0)
+        self.ed_desc.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        add_layout.addWidget(lbl_desc)
+        add_layout.addWidget(self.ed_desc)
+
+        lbl_tpl = QLabel("قالب پرامپت (می‌توانید از {input} برای محل درج پیام استفاده کنید):")
+        lbl_tpl.setObjectName("pmSubtleText")
+        lbl_tpl.setWordWrap(True)
+        lbl_tpl.setMinimumWidth(0)
+        self.ed_template = QPlainTextEdit()
+        self.ed_template.setObjectName("pmTextArea")
+        self.ed_template.setMinimumWidth(0)
+        self.ed_template.setMinimumHeight(88)
+        self.ed_template.setMaximumHeight(150)
+        self.ed_template.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.ed_template.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.ed_template.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.ed_template.setPlaceholderText("برای کد زیر داک‌استرینگ استاندارد بنویس:\n\n{input}")
+        self.ed_template.textChanged.connect(self._clear_cmd_error)
+        add_layout.addWidget(lbl_tpl)
+        add_layout.addWidget(self.ed_template)
+
+        self.cmd_error_lbl = QLabel("")
+        self.cmd_error_lbl.setObjectName("pmInlineError")
+        self.cmd_error_lbl.setWordWrap(True)
+        self.cmd_error_lbl.setMinimumWidth(0)
+        self.cmd_error_lbl.hide()
+        add_layout.addWidget(self.cmd_error_lbl)
+
+        self.btn_add_cmd = QPushButton("+ افزودن دستور")
+        self.btn_add_cmd.setObjectName("pmSecondaryBtn")
+        self.btn_add_cmd.setMinimumWidth(0)
+        self.btn_add_cmd.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_add_cmd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_add_cmd.clicked.connect(self._on_add_command_clicked)
+        add_layout.addWidget(self.btn_add_cmd)
+
+        layout.addWidget(add_box)
+        return section
+
+    # ---------------------------------------------------------------
+    # بارگذاری وضعیت اولیه و هندلرهای تعامل کاربر
+    # ---------------------------------------------------------------
+
+    def _load_state_into_ui(self) -> None:
+        active_mode = self.repo.get_active_mode_id()
+        idx = self.mode_combo.findData(active_mode)
+        self.mode_combo.blockSignals(True)
+        self.mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.mode_combo.blockSignals(False)
+
+        self.custom_prompt_edit.blockSignals(True)
+        self.custom_prompt_edit.setPlainText(self.repo.get_custom_mode_prompt())
+        self.custom_prompt_edit.blockSignals(False)
+        self._on_mode_selection_changed()
+
+        slash_enabled = self.repo.is_slash_commands_enabled()
+        self.slash_enable_check.blockSignals(True)
+        self.slash_enable_check.setChecked(slash_enabled)
+        self.slash_enable_check.blockSignals(False)
+
+        self._rebuild_custom_commands_list()
+
+    def _on_mode_selection_changed(self) -> None:
+        mode_id = str(self.mode_combo.currentData() or "default")
+        meta = MENTOR_MODES.get(mode_id, MENTOR_MODES["default"])
+        self.mode_summary_lbl.setText(meta["summary"])
+        self.custom_prompt_container.setVisible(mode_id == "custom")
+        self._clear_mode_error()
+
+    def _clear_mode_error(self) -> None:
+        if self.mode_error_lbl.isVisible():
+            self.mode_error_lbl.clear()
+            self.mode_error_lbl.hide()
+
+    def _on_save_mode_clicked(self) -> None:
+        mode_id = str(self.mode_combo.currentData() or "default")
+        custom_text = self.custom_prompt_edit.toPlainText().strip()
+
+        if mode_id == "custom" and not custom_text:
+            self.mode_error_lbl.setText("⚠️ برای حالت «دستورالعمل سفارشی»، لطفاً متن دستورالعمل را وارد کنید.")
+            self.mode_error_lbl.show()
+            self.custom_prompt_edit.setFocus()
+            return
+
+        self.repo.set_active_mode_id(mode_id)
+        if mode_id == "custom" or custom_text:
+            self.repo.set_custom_mode_prompt(custom_text)
+
+        self._clear_mode_error()
+        self.context.notify("تنظیمات حالت مربی ذخیره شد.", "info")
+
+    def _on_slash_toggle_changed(self, checked: bool) -> None:
+        is_on = bool(checked)
+        self.repo.set_slash_commands_enabled(is_on)
+        msg = "موتور اسلش‌کامندها فعال شد." if is_on else "موتور اسلش‌کامندها غیرفعال شد."
+        self.context.notify(msg, "info")
+
+    def _on_toggle_builtins_list(self, checked: bool) -> None:
+        self.builtins_box.setVisible(bool(checked))
+        arrow = "▾" if checked else "▸"
+        action_txt = "بستن" if checked else "نمایش"
+        self.btn_toggle_builtins.setText(f"{arrow} {action_txt} دستورات پیش‌فرض داخلی ({len(BUILTIN_COMMANDS)} دستور)")
+
+    def _rebuild_custom_commands_list(self) -> None:
+        for card in self._custom_cards:
+            self.custom_list_layout.removeWidget(card)
+            card.deleteLater()
+        self._custom_cards.clear()
+
+        customs = self.repo.load_custom_commands()
+        if not customs:
+            self.empty_custom_lbl.show()
+            return
+
+        self.empty_custom_lbl.hide()
+        for cmd in customs:
+            is_override = cmd["trigger"] in BUILTIN_COMMANDS
+            card = _CustomCommandCard(cmd, is_override, self._tokens, parent=self.custom_list_container)
+            card.delete_requested.connect(self._on_delete_custom_command)
+            self.custom_list_layout.addWidget(card)
+            self._custom_cards.append(card)
+
+    def _clear_cmd_error(self) -> None:
+        if self.cmd_error_lbl.isVisible():
+            self.cmd_error_lbl.clear()
+            self.cmd_error_lbl.hide()
+
+    def _on_add_command_clicked(self) -> None:
+        raw_trigger = self.ed_trigger.text()
+        raw_desc = self.ed_desc.text()
+        raw_tpl = self.ed_template.toPlainText()
+
+        ok, message = self.repo.upsert_custom_command(raw_trigger, raw_desc, raw_tpl)
+        if not ok:
+            self.cmd_error_lbl.setText(f"⚠️ {message}")
+            self.cmd_error_lbl.show()
+            return
+
+        self._clear_cmd_error()
+        self.ed_trigger.clear()
+        self.ed_desc.clear()
+        self.ed_template.clear()
+        self._rebuild_custom_commands_list()
+        self.context.notify(message, "success")
+
+    def _on_delete_custom_command(self, trigger: str) -> None:
+        if self.repo.delete_custom_command(trigger):
+            self._rebuild_custom_commands_list()
+            self.context.notify(f"دستور سفارشی /{trigger} حذف شد.", "info")
+
+    # ---------------------------------------------------------------
+    # هماهنگی زنده با تم تاریک/روشن و رنگ تاکیدی CCR
+    # ---------------------------------------------------------------
+
+    def _apply_theme(self, theme_tokens: Optional[Dict[str, Any]] = None) -> None:
+        tokens = _resolve_theme_tokens(self.context, theme_tokens)
+        self._tokens = tokens
+
+        self.setStyleSheet(f"""
+            QWidget#promptModesSettingsRoot {{
+                background-color: transparent;
+                color: {tokens['text']};
+            }}
+            QFrame#pmSectionFrame {{
+                background-color: {tokens['panel']};
+                border: 1px solid {tokens['border']};
+                border-radius: 10px;
+            }}
+            QFrame#pmBuiltinsBox,
+            QFrame#pmAddFormFrame {{
+                background-color: {tokens['bg']};
+                border: 1px solid {tokens['border']};
+                border-radius: 8px;
+            }}
+            QLabel#pmSectionTitle {{
+                color: {tokens['accent']};
+                font-size: 13px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }}
+            QLabel#pmFieldLabel {{
+                color: {tokens['text']};
+                font-size: 11.5px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }}
+            QLabel#pmSubtleText {{
+                color: {tokens['muted']};
+                font-size: 11px;
+                background: transparent;
+                border: none;
+            }}
+            QLabel#pmSummaryBox {{
+                color: {tokens['muted']};
+                background-color: {tokens['bg']};
+                border: 1px solid {tokens['border']};
+                border-radius: 7px;
+                padding: 8px 10px;
+                font-size: 11.5px;
+            }}
+            QLabel#pmBuiltinCmdName {{
+                color: {tokens['accent']};
+                background-color: rgba(236, 72, 153, 0.12);
+                border: 1px solid rgba(236, 72, 153, 0.35);
+                border-radius: 5px;
+                padding: 1px 6px;
+            }}
+            QLabel#pmBuiltinCmdDesc {{
+                color: {tokens['muted']};
+                font-size: 11px;
+                background: transparent;
+                border: none;
+            }}
+            QLabel#pmInlineError {{
+                color: #EF4444;
+                background-color: rgba(239, 68, 68, 0.12);
+                border: 1px solid rgba(239, 68, 68, 0.42);
+                border-radius: 6px;
+                padding: 6px 8px;
+                font-size: 11px;
+                font-weight: bold;
+            }}
+            QComboBox#pmCombo {{
+                background-color: {tokens['bg']};
+                color: {tokens['text']};
+                border: 1px solid {tokens['border']};
+                border-radius: 7px;
+                padding: 6px 8px;
+                font-size: 12px;
+            }}
+            QComboBox#pmCombo:focus {{
+                border: 1px solid {tokens['accent']};
+            }}
+            QComboBox#pmCombo QAbstractItemView {{
+                background-color: {tokens['panel']};
+                color: {tokens['text']};
+                border: 1px solid {tokens['border']};
+                selection-background-color: {tokens['accent']};
+                selection-color: #FFFFFF;
+            }}
+            QLineEdit#pmInput,
+            QPlainTextEdit#pmTextArea {{
+                background-color: {tokens['panel']};
+                color: {tokens['text']};
+                border: 1px solid {tokens['border']};
+                border-radius: 7px;
+                padding: 6px 8px;
+                font-size: 11.5px;
+                selection-background-color: {tokens['accent']};
+            }}
+            QLineEdit#pmInput:focus,
+            QPlainTextEdit#pmTextArea:focus {{
+                border: 1px solid {tokens['accent']};
+            }}
+            QCheckBox#pmCheckBox {{
+                color: {tokens['text']};
+                font-size: 12px;
+                font-weight: bold;
+                spacing: 8px;
+                background: transparent;
+            }}
+            QPushButton#pmPrimaryBtn {{
+                background-color: {tokens['accent']};
+                color: #FFFFFF;
+                border: none;
+                border-radius: 7px;
+                padding: 7px 12px;
+                font-size: 12px;
+                font-weight: bold;
+            }}
+            QPushButton#pmPrimaryBtn:hover {{
+                background-color: {tokens['accent_hover']};
+            }}
+            QPushButton#pmPrimaryBtn:pressed {{
+                background-color: {tokens['accent_pressed']};
+            }}
+            QPushButton#pmSecondaryBtn {{
+                background-color: rgba(148, 163, 184, 0.14);
+                color: {tokens['text']};
+                border: 1px solid {tokens['border']};
+                border-radius: 7px;
+                padding: 6px 10px;
+                font-size: 11.5px;
+                font-weight: bold;
+            }}
+            QPushButton#pmSecondaryBtn:hover {{
+                background-color: {tokens['hover']};
+                border: 1px solid {tokens['accent']};
+            }}
+            QPushButton#pmCollapseBtn {{
+                background-color: {tokens['bg']};
+                color: {tokens['text']};
+                border: 1px solid {tokens['border']};
+                border-radius: 7px;
+                padding: 6px 10px;
+                font-size: 11.5px;
+                text-align: right;
+            }}
+            QPushButton#pmCollapseBtn:hover {{
+                border: 1px solid {tokens['accent']};
+            }}
+        """)
+
+        for card in self._custom_cards:
+            card.apply_theme(tokens)
+
+
+# ===================================================================
+# ۷. و) کلاس اصلی و مدیریت چرخه حیات (PromptModesPlugin)
+# ===================================================================
+
+class PromptModesPlugin(BasePlugin):
+    """
+    کلاس ورودی رسمی افزونه `prompt_modes` مطابق قرارداد `BasePlugin` در CCR.
+    دارای قابلیت‌های `chat_hook` و `settings_widget` (بدون اشغال فضا در داک کناری).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._settings_widget: Optional[PromptModesSettingsWidget] = None
+
+    def on_load(self, context: PluginContext) -> None:
+        """ذخیره رفرنس Context و اعتبارسنجی اولیه داده‌های ذخیره‌شده بدون ایجاد خطا."""
+        super().on_load(context)
+        self._context = context
+        repo = PromptModesRepository(context)
+        repo.get_active_mode_id()
+        repo.load_custom_commands()
 
     def create_settings_widget(self, context: PluginContext) -> Optional[QWidget]:
-        try:
-            self.context = context
-            self._context = context
-            root = QWidget()
-            root.setObjectName("timeCoachSettingsRoot")
-            root.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-            root.setMinimumWidth(0)
-            root.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-
-            layout = QVBoxLayout(root)
-            layout.setContentsMargins(8, 8, 8, 8)
-            layout.setSpacing(8)
-
-            layout.addWidget(self._make_label("تنظیمات مربی زمان", "titleLabel"))
-            layout.addWidget(
-                self._make_label(
-                    "سقف روزانه، یادآور استراحت و اعلان‌ها را تنظیم کنید. داده‌ها در فضای ایزوله افزونه ذخیره می‌شوند.",
-                    "mutedLabel",
-                )
-            )
-
-            self._settings_track = QCheckBox("فعال بودن ثبت زمان استفاده")
-            self._settings_track.setMinimumWidth(0)
-            layout.addWidget(self._settings_track)
-
-            layout.addWidget(self._make_label("سقف روزانه", "mutedLabel"))
-            self._settings_limit = QSpinBox()
-            self._settings_limit.setRange(0, 1440)
-            self._settings_limit.setSuffix(" دقیقه")
-            self._settings_limit.setSpecialValueText("بدون محدودیت")
-            self._settings_limit.setMinimumWidth(0)
-            self._settings_limit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            layout.addWidget(self._settings_limit)
-
-            layout.addWidget(self._make_label("یادآور استراحت پس از", "mutedLabel"))
-            self._settings_break = QSpinBox()
-            self._settings_break.setRange(0, 240)
-            self._settings_break.setSuffix(" دقیقه")
-            self._settings_break.setSpecialValueText("غیرفعال")
-            self._settings_break.setMinimumWidth(0)
-            self._settings_break.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            layout.addWidget(self._settings_break)
-
-            layout.addWidget(self._make_label("فاصله زمانی تکرار اعلان سقف", "mutedLabel"))
-            self._settings_cooldown = QSpinBox()
-            self._settings_cooldown.setRange(1, 240)
-            self._settings_cooldown.setSuffix(" دقیقه")
-            self._settings_cooldown.setMinimumWidth(0)
-            self._settings_cooldown.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            layout.addWidget(self._settings_cooldown)
-
-            self._settings_notify = QCheckBox("نمایش اعلان سقف روزانه و استراحت")
-            self._settings_notify.setMinimumWidth(0)
-            layout.addWidget(self._settings_notify)
-
-            save_btn = QPushButton("ذخیره تنظیمات")
-            save_btn.setObjectName("primaryButton")
-            save_btn.setMinimumWidth(0)
-            save_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            save_btn.clicked.connect(self._on_save_settings_clicked)
-            layout.addWidget(save_btn)
-
-            reset_btn = QPushButton("پاک کردن داده‌های مصرف")
-            reset_btn.setObjectName("dangerButton")
-            reset_btn.setMinimumWidth(0)
-            reset_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            reset_btn.clicked.connect(self._on_reset_usage_clicked)
-            layout.addWidget(reset_btn)
-
-            layout.addStretch(1)
-
-            self._settings_widget = root
-            self._load_prefs_into_settings()
-            self._apply_theme_to_all(context.get_theme_tokens())
-            return root
-        except Exception as exc:
-            try:
-                context.log_error(f"TimeCoach create_settings_widget failed: {exc}")
-                context.notify("خطا در ساخت تنظیمات مربی زمان.", "error")
-            except Exception:
-                return None
-            return None
-
-    def _load_prefs_into_settings(self) -> None:
-        try:
-            if self._settings_track is not None:
-                self._settings_track.setChecked(_safe_bool(self._prefs.get("track_enabled"), True))
-            if self._settings_limit is not None:
-                self._settings_limit.setValue(_safe_int(self._prefs.get("daily_limit_minutes"), 120, 0, 1440))
-            if self._settings_break is not None:
-                self._settings_break.setValue(_safe_int(self._prefs.get("break_reminder_minutes"), 45, 0, 240))
-            if self._settings_cooldown is not None:
-                self._settings_cooldown.setValue(_safe_int(self._prefs.get("alert_cooldown_minutes"), 30, 1, 240))
-            if self._settings_notify is not None:
-                self._settings_notify.setChecked(_safe_bool(self._prefs.get("notifications_enabled"), True))
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach load settings UI failed: {exc}")
-
-    def _on_save_settings_clicked(self) -> None:
-        try:
-            if self._context is None:
-                return
-            self._prefs["track_enabled"] = (
-                self._settings_track.isChecked() if self._settings_track is not None else True
-            )
-            self._prefs["daily_limit_minutes"] = (
-                _safe_int(self._settings_limit.value(), 120, 0, 1440)
-                if self._settings_limit is not None
-                else 120
-            )
-            self._prefs["break_reminder_minutes"] = (
-                _safe_int(self._settings_break.value(), 45, 0, 240)
-                if self._settings_break is not None
-                else 45
-            )
-            self._prefs["alert_cooldown_minutes"] = (
-                _safe_int(self._settings_cooldown.value(), 30, 1, 240)
-                if self._settings_cooldown is not None
-                else 30
-            )
-            self._prefs["notifications_enabled"] = (
-                self._settings_notify.isChecked() if self._settings_notify is not None else True
-            )
-            self._dirty = True
-            self._save_state()
-            self._update_ui()
-            self._refresh_report()
-            self._context.notify("تنظیمات ذخیره شد.", "success")
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach save settings failed: {exc}")
-                self._context.notify("خطا در ذخیره تنظیمات.", "error")
-
-    def _on_reset_usage_clicked(self) -> None:
-        try:
-            if self._context is None:
-                return
-            answer = QMessageBox.question(
-                self._settings_widget,
-                "پاک کردن داده‌ها",
-                "همه داده‌های مصرف زمان پاک شود؟ این عمل قابل بازگشت نیست.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-            self._usage = {}
-            self._dirty = True
-            self._save_state()
-            self._update_ui()
-            self._refresh_report()
-            self._context.notify("داده‌های مصرف پاک شد.", "success")
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach reset usage failed: {exc}")
-                self._context.notify("خطا در پاک کردن داده‌ها.", "error")
-
-    def _on_add_timer_clicked(self) -> None:
-        try:
-            if self._context is None or self._timer_name_edit is None or self._timer_minutes is None:
-                return
-            name = self._timer_name_edit.text().strip()
-            if not name:
-                self._context.notify("نام تایمر را وارد کنید.", "warning")
-                return
-            minutes = _safe_int(self._timer_minutes.value(), 25, 1, 1440)
-            created = self._create_timer(name, minutes, auto_start=False, notify=True)
-            if created is not None:
-                self._timer_name_edit.clear()
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach add timer failed: {exc}")
-                self._context.notify("خطا در افزودن تایمر.", "error")
-
-    def _create_timer(
-        self,
-        name: str,
-        duration_minutes: int,
-        auto_start: bool = False,
-        notify: bool = True,
-    ) -> Optional[Dict[str, Any]]:
-        try:
-            if self._context is None:
-                return None
-            clean_name = str(name).strip()[:60]
-            if not clean_name:
-                clean_name = "تایمر"
-            minutes = _safe_int(duration_minutes, 25, 1, 1440)
-            seconds = minutes * 60
-            now_ts = time.time()
-            timer = {
-                "id": uuid.uuid4().hex,
-                "name": clean_name,
-                "duration_seconds": seconds,
-                "remaining_seconds": seconds,
-                "running": bool(auto_start),
-                "last_tick": now_ts,
-                "created_ts": now_ts,
-                "notified": False,
-            }
-            self._timers.append(timer)
-            self._dirty = True
-            self._save_state()
-            self._refresh_timer_rows()
-            self._update_ui()
-            if notify and _safe_bool(self._prefs.get("notifications_enabled"), True):
-                self._context.notify(f"تایمر «{clean_name}» ساخته شد.", "success")
-            return timer
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach create timer failed: {exc}")
-                self._context.notify("خطا در ساخت تایمر.", "error")
-            return None
-
-    def _toggle_timer(self, timer_id: str) -> None:
-        try:
-            for timer in self._timers:
-                if not isinstance(timer, dict) or str(timer.get("id")) != timer_id:
-                    continue
-                now_ts = time.time()
-                if _safe_bool(timer.get("running"), False):
-                    last_tick = _safe_float(timer.get("last_tick"), now_ts)
-                    delta = max(0, int(now_ts - last_tick))
-                    remaining = max(0, _safe_int(timer.get("remaining_seconds"), 0, 0) - delta)
-                    timer["remaining_seconds"] = remaining
-                    timer["running"] = False
-                else:
-                    remaining = _safe_int(timer.get("remaining_seconds"), 0, 0)
-                    if remaining <= 0:
-                        remaining = _safe_int(timer.get("duration_seconds"), 25 * 60, 1, 86400)
-                        timer["notified"] = False
-                    timer["remaining_seconds"] = remaining
-                    timer["running"] = True
-                    timer["last_tick"] = now_ts
-                self._dirty = True
-                self._save_state()
-                self._refresh_timer_rows()
-                self._update_ui()
-                return
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach toggle timer failed: {exc}")
-                self._context.notify("خطا در تغییر وضعیت تایمر.", "error")
-
-    def _reset_timer(self, timer_id: str) -> None:
-        try:
-            for timer in self._timers:
-                if not isinstance(timer, dict) or str(timer.get("id")) != timer_id:
-                    continue
-                timer["remaining_seconds"] = _safe_int(timer.get("duration_seconds"), 25 * 60, 1, 86400)
-                timer["running"] = False
-                timer["notified"] = False
-                timer["last_tick"] = time.time()
-                self._dirty = True
-                self._save_state()
-                self._refresh_timer_rows()
-                self._update_ui()
-                return
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach reset timer failed: {exc}")
-                self._context.notify("خطا در بازنشانی تایمر.", "error")
-
-    def _delete_timer(self, timer_id: str) -> None:
-        try:
-            self._timers = [
-                item
-                for item in self._timers
-                if not (isinstance(item, dict) and str(item.get("id")) == timer_id)
-            ]
-            self._dirty = True
-            self._save_state()
-            self._refresh_timer_rows()
-            self._update_ui()
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach delete timer failed: {exc}")
-                self._context.notify("خطا در حذف تایمر.", "error")
-
-    def _clear_layout(self, layout: Any) -> None:
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-            child = item.layout()
-            if child is not None:
-                self._clear_layout(child)
-
-    def _refresh_timer_rows(self) -> None:
-        try:
-            if self._timer_list_layout is None:
-                return
-            self._clear_layout(self._timer_list_layout)
-            self._timer_labels = {}
-            if not self._timers:
-                self._timer_list_layout.addWidget(self._make_label("هنوز تایمری اضافه نشده است.", "mutedLabel"))
-                self._timer_list_layout.addStretch(1)
-                return
-
-            for timer in self._timers:
-                if not isinstance(timer, dict):
-                    continue
-                timer_id = str(timer.get("id", ""))
-                row = QFrame()
-                row.setObjectName("timerRow")
-                row_layout = QVBoxLayout(row)
-                row_layout.setContentsMargins(8, 8, 8, 8)
-                row_layout.setSpacing(4)
-
-                name_label = self._make_label(str(timer.get("name") or "تایمر"), "timerName")
-                time_label = self._make_label("", "timerTime")
-                self._timer_labels[timer_id] = time_label
-                row_layout.addWidget(name_label)
-                row_layout.addWidget(time_label)
-
-                buttons = QHBoxLayout()
-                buttons.setSpacing(4)
-                running = _safe_bool(timer.get("running"), False)
-                toggle_btn = QPushButton("توقف" if running else "شروع")
-                toggle_btn.setMinimumWidth(0)
-                toggle_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                toggle_btn.clicked.connect(lambda checked=False, tid=timer_id: self._toggle_timer(tid))
-
-                reset_btn = QPushButton("بازنشانی")
-                reset_btn.setMinimumWidth(0)
-                reset_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                reset_btn.clicked.connect(lambda checked=False, tid=timer_id: self._reset_timer(tid))
-
-                delete_btn = QPushButton("حذف")
-                delete_btn.setObjectName("dangerButton")
-                delete_btn.setMinimumWidth(0)
-                delete_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                delete_btn.clicked.connect(lambda checked=False, tid=timer_id: self._delete_timer(tid))
-
-                buttons.addWidget(toggle_btn)
-                buttons.addWidget(reset_btn)
-                buttons.addWidget(delete_btn)
-                row_layout.addLayout(buttons)
-                self._timer_list_layout.addWidget(row)
-
-            self._timer_list_layout.addStretch(1)
-            self._update_timer_labels()
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach refresh timer rows failed: {exc}")
-
-    def _update_timer_labels(self) -> None:
-        try:
-            if not self._timer_labels:
-                return
-            for timer in self._timers:
-                if not isinstance(timer, dict):
-                    continue
-                label = self._timer_labels.get(str(timer.get("id")))
-                if label is None:
-                    continue
-                remaining = _safe_int(timer.get("remaining_seconds"), 0, 0)
-                running = _safe_bool(timer.get("running"), False)
-                status = "در حال اجرا" if running else "متوقف"
-                label.setText(f"زمان باقی‌مانده: {_format_duration(remaining)} • {status}")
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach update timer labels failed: {exc}")
-
-    def _update_ui(self) -> None:
-        try:
-            today_total = self._today_total()
-            active_count = sum(
-                1 for item in self._timers if isinstance(item, dict) and _safe_bool(item.get("running"), False)
-            )
-            if self._today_label is not None:
-                self._today_label.setText(f"امروز: {_format_duration(today_total)}")
-            if self._active_label is not None:
-                self._active_label.setText(f"تایمر فعال: {active_count}")
-
-            limit_minutes = _safe_int(self._prefs.get("daily_limit_minutes"), 120, 0, 1440)
-            notifications_enabled = _safe_bool(self._prefs.get("notifications_enabled"), True)
-            if self._progress is not None:
-                if limit_minutes > 0:
-                    max_seconds = limit_minutes * 60
-                    self._progress.setMaximum(max_seconds)
-                    self._progress.setValue(min(today_total, max_seconds))
-                    self._progress.setFormat("%p%")
-                else:
-                    self._progress.setMaximum(1)
-                    self._progress.setValue(0)
-                    self._progress.setFormat("بدون سقف")
-
-            if self._alert_label is not None:
-                if limit_minutes > 0 and today_total >= limit_minutes * 60 and notifications_enabled:
-                    self._alert_label.setText(
-                        f"سقف روزانه {_format_duration(limit_minutes * 60)} تکمیل شده است. استراحت کنید."
-                    )
-                    self._alert_label.setVisible(True)
-                else:
-                    self._alert_label.setVisible(False)
-            self._update_timer_labels()
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach update UI failed: {exc}")
-
-    def _on_refresh_report_clicked(self) -> None:
-        try:
-            self._refresh_report()
-            if self._context is not None:
-                self._context.notify("گزارش به‌روزرسانی شد.", "info")
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach refresh report click failed: {exc}")
-                self._context.notify("خطا در به‌روزرسانی گزارش.", "error")
-
-    def _refresh_report(self) -> None:
-        try:
-            if self._report_label is not None:
-                self._report_label.setText(self._build_report_text())
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach refresh report failed: {exc}")
-
-    def _on_insert_ai_report_clicked(self) -> None:
-        try:
-            if self._context is None:
-                return
-            prompt = (
-                "سلام. لطفاً به عنوان مربی زمان، گزارش مصرف CCR من را تحلیل کن و برنامه‌ای واقع‌بینانه "
-                "شامل تمرکز، استراحت و اولویت‌ها پیشنهاد بده.\n\n"
-                + self._build_report_text()
-                + "\n\nاگر لازم است تایمر بسازی، از ابزار time_coach_apply_schedule استفاده کن."
-            )
-            if self._context.insert_chat_input(prompt):
-                self._context.notify("گزارش برای هوش مصنوعی درج شد.", "success")
-            else:
-                self._context.notify("درج گزارش در کادر گفتگو انجام نشد.", "warning")
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach insert AI report failed: {exc}")
-                self._context.notify("خطا در درج گزارش هوش مصنوعی.", "error")
-
-    def _on_insert_ai_plan_clicked(self) -> None:
-        try:
-            if self._context is None:
-                return
-            prompt = (
-                "لطفاً بر اساس گزارش زیر یک برنامه روزانه کوتاه و عملی برای من بساز. "
-                "برای هر بلوک تمرکز و استراحت، تایمر مناسب تعیین کن و با ابزار time_coach_apply_schedule "
-                "تایمرها را ایجاد کن.\n\n"
-                + self._build_report_text()
-                + "\n\nبرنامه باید با الگوی استفاده من هماهنگ باشد و از بیش‌کاری جلوگیری کند."
-            )
-            if self._context.insert_chat_input(prompt):
-                self._context.notify("درخواست برنامه برای مربی درج شد.", "success")
-            else:
-                self._context.notify("درج درخواست برنامه انجام نشد.", "warning")
-        except Exception as exc:
-            if self._context is not None:
-                self._context.log_error(f"TimeCoach insert AI plan failed: {exc}")
-                self._context.notify("خطا در درج درخواست برنامه.", "error")
+        """ساخت و بازگرداندن ویجت تنظیمات اختصاصی جهت نمایش در پنل مدیریت افزونه‌ها."""
+        self._context = context
+        self._settings_widget = PromptModesSettingsWidget(context)
+        return self._settings_widget
 
     def modify_system_prompt(self, prompt: str, context: PluginContext) -> str:
-        try:
-            block = "\n\n<time_coach_context>\n" + self._build_ai_context_text() + "\n</time_coach_context>\n"
-            return str(prompt) + block
-        except Exception as exc:
-            try:
-                context.log_error(f"TimeCoach modify_system_prompt failed: {exc}")
-            except Exception:
-                return str(prompt)
-            return str(prompt)
+        """
+        خواندن لحظه‌ای حالت مربی فعال از تنظیمات و تزریق ساختارمند `<active_mentor_mode>`
+        به System Prompt بدون نیاز به ری‌استارت برنامه و بدون تداخل با پروفایل آزمون و حافظه.
+        """
+        repo = PromptModesRepository(context)
+        active_mode_id = repo.get_active_mode_id()
+        custom_prompt = repo.get_custom_mode_prompt()
+        return build_system_prompt_with_mode(prompt, active_mode_id, custom_prompt)
 
-    def get_ai_tools(self, context: PluginContext) -> List[Dict[str, Any]]:
-        return [
-            {
-                "type": "function",
-                "function": {
-                    "name": "time_coach_get_usage_report",
-                    "description": "دریافت گزارش مصرف زمان CCR شامل امروز، هفت روز اخیر، الگوی ساعتی و تایمرها.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "period": {
-                                "type": "string",
-                                "enum": ["today", "week", "all"],
-                                "description": "بازه گزارش. پیش‌فرض week است.",
-                            }
-                        },
-                        "required": [],
-                    },
-                },
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "time_coach_create_timer",
-                    "description": "ساخت یک تایمر جدید در افزونه مربی زمان CCR.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string", "description": "نام تایمر."},
-                            "duration_minutes": {
-                                "type": "integer",
-                                "minimum": 1,
-                                "maximum": 1440,
-                                "description": "مدت تایمر به دقیقه.",
-                            },
-                            "auto_start": {
-                                "type": "boolean",
-                                "description": "آیا تایمر بلافاصله شروع شود؟",
-                            },
-                        },
-                        "required": ["name", "duration_minutes"],
-                    },
-                },
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "time_coach_apply_schedule",
-                    "description": "ایجاد چند تایمر روزانه به صورت یکجا بر اساس برنامه مربی هوش مصنوعی.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "schedule": {
-                                "type": "array",
-                                "maxItems": 20,
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "title": {"type": "string", "description": "عنوان بلوک یا تایمر."},
-                                        "duration_minutes": {
-                                            "type": "integer",
-                                            "minimum": 1,
-                                            "maximum": 1440,
-                                            "description": "مدت بلوک به دقیقه.",
-                                        },
-                                        "auto_start": {
-                                            "type": "boolean",
-                                            "description": "آیا این تایمر بلافاصله شروع شود؟",
-                                        },
-                                    },
-                                    "required": ["title", "duration_minutes"],
-                                },
-                            }
-                        },
-                        "required": ["schedule"],
-                    },
-                },
-            },
-        ]
-
-    def execute_tool(self, name: str, args: Dict[str, Any], context: PluginContext) -> str:
-        try:
-            if not isinstance(args, dict):
-                args = {}
-            if name == "time_coach_get_usage_report":
-                period = str(args.get("period", "week"))
-                summary = self._get_usage_summary_dict()
-                if period == "today":
-                    payload = {
-                        "period": "today",
-                        "today": summary.get("today"),
-                        "peak_period_today": summary.get("peak_period_today"),
-                        "pattern_today": summary.get("pattern_today"),
-                        "timers": summary.get("timers"),
-                    }
-                elif period == "all":
-                    payload = summary
-                else:
-                    payload = summary
-                return json.dumps(payload, ensure_ascii=False)
-            if name == "time_coach_create_timer":
-                timer_name = str(args.get("name", "")).strip()
-                if not timer_name:
-                    return "خطا: نام تایمر الزامی است."
-                duration = _safe_int(args.get("duration_minutes"), 25, 1, 1440)
-                auto_start = _safe_bool(args.get("auto_start"), False)
-                created = self._create_timer(timer_name, duration, auto_start=auto_start, notify=True)
-                if created is None:
-                    return "خطا: ساخت تایمر انجام نشد."
-                return (
-                    f"تایمر «{created.get('name')}» با مدت {_format_duration(created.get('duration_seconds'))} "
-                    f"ساخته شد. وضعیت: {'در حال اجرا' if _safe_bool(created.get('running'), False) else 'متوقف'}"
-                )
-            if name == "time_coach_apply_schedule":
-                schedule = args.get("schedule")
-                if not isinstance(schedule, list):
-                    return "خطا: schedule باید آرایه باشد."
-                created_count = 0
-                lines: List[str] = []
-                for item in schedule[:20]:
-                    if not isinstance(item, dict):
-                        continue
-                    title = str(item.get("title", "")).strip()
-                    if not title:
-                        continue
-                    minutes = _safe_int(item.get("duration_minutes"), 25, 1, 1440)
-                    auto_start = _safe_bool(item.get("auto_start"), False)
-                    created = self._create_timer(title, minutes, auto_start=auto_start, notify=False)
-                    if created is not None:
-                        created_count += 1
-                        lines.append(f"• {created.get('name')}: {_format_duration(created.get('duration_seconds'))}")
-                if created_count <= 0:
-                    return "هیچ تایمری ساخته نشد. ورودی schedule معتبر نبود."
-                if _safe_bool(self._prefs.get("notifications_enabled"), True):
-                    context.notify(f"{created_count} تایمر از برنامه مربی ساخته شد.", "success")
-                return f"{created_count} تایمر ساخته شد:\n" + "\n".join(lines)
-            return f"خطا: ابزار ناشناخته {name}"
-        except Exception as exc:
-            try:
-                context.log_error(f"TimeCoach execute_tool failed: {exc}")
-            except Exception:
-                return f"خطا در اجرای ابزار: {exc}"
-            return f"خطا در اجرای ابزار: {exc}"
+    def on_before_send(self, user_text: str, context: PluginContext) -> str:
+        """
+        خواندن لحظه‌ای وضعیت اسلش‌کامندها و بسط میان‌برهای معتبر ابتدای پیام کاربر
+        پیش از ارسال به مدل هوش مصنوعی.
+        """
+        repo = PromptModesRepository(context)
+        enabled = repo.is_slash_commands_enabled()
+        merged_commands = repo.get_merged_commands()
+        return expand_slash_command(user_text, merged_commands, enabled=enabled)
 
     def on_theme_changed(self, theme_tokens: Dict[str, Any]) -> None:
-        self._apply_theme_to_all(theme_tokens)
-
-    def _apply_theme_to_all(self, tokens: Dict[str, Any]) -> None:
-        if not isinstance(tokens, dict):
-            tokens = {}
-        if self._widget is not None:
-            try:
-                self._widget.setStyleSheet(self._build_qss("timeCoachRoot", tokens))
-            except Exception as exc:
-                if self._context is not None:
-                    self._context.log_error(f"TimeCoach panel theme failed: {exc}")
+        """هماهنگ‌سازی زنده رنگ‌بندی ویجت تنظیمات در صورت باز بودن."""
         if self._settings_widget is not None:
             try:
-                self._settings_widget.setStyleSheet(self._build_qss("timeCoachSettingsRoot", tokens))
-            except Exception as exc:
-                if self._context is not None:
-                    self._context.log_error(f"TimeCoach settings theme failed: {exc}")
+                self._settings_widget._apply_theme(theme_tokens)
+            except RuntimeError:
+                self._settings_widget = None
 
-    def _build_qss(self, root_name: str, tokens: Dict[str, Any]) -> str:
-        panel = tokens.get("panel", "#212128")
-        border = tokens.get("border", "#33333d")
-        text = tokens.get("text", "#f1f1f1")
-        muted = tokens.get("muted", "#9a9aa5")
-        hover = tokens.get("hover", "#2c2c36")
-        accent = tokens.get("accent", "#e5383b")
-        accent_hover = tokens.get("accent_hover", "#f05255")
-        accent_pressed = tokens.get("accent_pressed", "#c72d30")
-        return f"""
-QWidget#{root_name} {{
-    background: transparent;
-    color: {text};
-}}
-QWidget#{root_name} QLabel {{
-    color: {text};
-    background: transparent;
-}}
-QWidget#{root_name} QLabel#mutedLabel {{
-    color: {muted};
-}}
-QWidget#{root_name} QLabel#titleLabel {{
-    font-size: 16px;
-    font-weight: 700;
-}}
-QWidget#{root_name} QLabel#sectionLabel {{
-    font-weight: 600;
-    margin-top: 4px;
-}}
-QWidget#{root_name} QLabel#alertLabel {{
-    color: #f59e0b;
-    font-weight: 600;
-}}
-QWidget#{root_name} QLabel#reportLabel {{
-    background: {panel};
-    border: 1px solid {border};
-    border-radius: 8px;
-    padding: 8px;
-}}
-QWidget#{root_name} QFrame#card, QWidget#{root_name} QFrame#timerRow {{
-    background: {panel};
-    border: 1px solid {border};
-    border-radius: 8px;
-}}
-QWidget#{root_name} QPushButton {{
-    background: {panel};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 6px;
-    padding: 6px 8px;
-}}
-QWidget#{root_name} QPushButton:hover {{
-    background: {hover};
-}}
-QWidget#{root_name} QPushButton#primaryButton {{
-    background: {accent};
-    color: #ffffff;
-    border: 1px solid {accent};
-}}
-QWidget#{root_name} QPushButton#primaryButton:hover {{
-    background: {accent_hover};
-}}
-QWidget#{root_name} QPushButton#primaryButton:pressed {{
-    background: {accent_pressed};
-}}
-QWidget#{root_name} QPushButton#dangerButton {{
-    color: {accent};
-    border: 1px solid {accent};
-}}
-QWidget#{root_name} QLineEdit, QWidget#{root_name} QSpinBox {{
-    background: {panel};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 6px;
-    padding: 5px;
-    selection-background-color: {accent};
-}}
-QWidget#{root_name} QCheckBox {{
-    color: {text};
-    spacing: 6px;
-}}
-QWidget#{root_name} QProgressBar {{
-    background: {panel};
-    color: {text};
-    border: 1px solid {border};
-    border-radius: 6px;
-    text-align: center;
-    min-height: 18px;
-}}
-QWidget#{root_name} QProgressBar::chunk {{
-    background: {accent};
-    border-radius: 5px;
-}}
-QWidget#{root_name} QScrollArea {{
-    background: transparent;
-    border: none;
-}}
-QWidget#{root_name} QScrollBar:vertical {{
-    background: transparent;
-    width: 8px;
-    margin: 0px;
-}}
-QWidget#{root_name} QScrollBar::handle:vertical {{
-    background: {border};
-    border-radius: 4px;
-    min-height: 24px;
-}}
-QWidget#{root_name} QScrollBar::add-line:vertical, QWidget#{root_name} QScrollBar::sub-line:vertical {{
-    height: 0px;
-}}
-"""
+    def on_unload(self) -> None:
+        """پاک‌سازی امن رفرنس‌ها هنگام غیرفعال‌سازی، حذف یا خروج از برنامه."""
+        self._settings_widget = None
+        super().on_unload()

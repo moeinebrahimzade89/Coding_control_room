@@ -6,12 +6,24 @@
 را از کاربر بگیرد و یک آموزش کوتاه تصویری ارائه دهد.
 """
 
+from __future__ import annotations
+
+from typing import Dict, Optional
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QStackedWidget, QWidget, QLineEdit, QGridLayout, QFrame, 
-    QGraphicsDropShadowEffect
+    QDialog,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from data import storage
@@ -19,19 +31,20 @@ from data import storage
 
 class CustomWarningBox(QDialog):
     """یک دیالوگ خطای سفارشی و مدرن برای جایگزینی QMessageBox پیش‌فرض"""
-    def __init__(self, title, message, parent=None):
+
+    def __init__(self, title: str, message: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setMinimumWidth(350)
-        self.setLayoutDirection(Qt.RightToLeft)
-        
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
         # حذف حاشیه‌های ویندوز و شفاف کردن پس‌زمینه دیالوگ
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
-        
+
         frame = QFrame(self)
         frame.setStyleSheet("""
             QFrame {
@@ -57,61 +70,62 @@ class CustomWarningBox(QDialog):
                 background-color: #ba1826;
             }
         """)
-        
+
         # اضافه کردن سایه
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(15)
         shadow.setColor(QColor(0, 0, 0, 150))
         shadow.setOffset(0, 4)
         frame.setGraphicsEffect(shadow)
-        
+
         frame_layout = QVBoxLayout(frame)
         frame_layout.setContentsMargins(20, 20, 20, 20)
-        
+
         title_lbl = QLabel(f"⚠️ {title}")
         title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #ffc300;")
-        
+
         msg_lbl = QLabel(message)
         msg_lbl.setWordWrap(True)
-        msg_lbl.setStyleSheet("line-height: 1.5;")
-        
+        msg_lbl.setStyleSheet("padding: 2px 0px;")
+
         btn_ok = QPushButton("متوجه شدم")
-        btn_ok.setCursor(Qt.PointingHandCursor)
+        btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_ok.clicked.connect(self.accept)
-        
+
         btn_layout = QHBoxLayout()
         btn_layout.addStretch(1)
         btn_layout.addWidget(btn_ok)
-        
+
         frame_layout.addWidget(title_lbl)
         frame_layout.addSpacing(10)
         frame_layout.addWidget(msg_lbl)
         frame_layout.addSpacing(15)
         frame_layout.addLayout(btn_layout)
-        
+
         layout.addWidget(frame)
 
 
 class OnboardingWindow(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("خوش آمدید")
         self.resize(750, 500)
-        self.setLayoutDirection(Qt.RightToLeft)
-        
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
         # حذف حاشیه‌های پیش‌فرض ویندوز برای طراحی مدرن‌تر
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         # متغیرهای موقت برای ذخیره انتخاب‌های کاربر
-        self.selected_theme = "dark"
-        self.selected_color = "red"
+        self.selected_theme: str = "dark"
+        self.selected_color: str = "red"
+        self._color_hex_map: Dict[str, str] = {}
 
         self._build_ui()
         # اعمال تم اولیه (تاریک)
         self._apply_theme_style("dark")
 
-    def _apply_theme_style(self, mode):
+    def _apply_theme_style(self, mode: str) -> None:
         """اعمال پویا و لحظه‌ای استایل بر اساس تم انتخابی کاربر"""
         if mode == "dark":
             bg_color = "#1e1e1e"
@@ -189,11 +203,11 @@ class OnboardingWindow(QDialog):
         h_layout.addStretch(1)
         return h_layout
 
-    def _build_ui(self):
+    def _build_ui(self) -> None:
         # فریم اصلی با گوشه‌های گرد و سایه
         self.main_frame = QFrame(self)
         self.main_frame.setObjectName("mainFrame")
-        
+
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(20)
         shadow.setColor(QColor(0, 0, 0, 150))
@@ -219,14 +233,14 @@ class OnboardingWindow(QDialog):
 
         # نوار پایین (دکمه‌های ناوبری)
         nav_layout = QHBoxLayout()
-        
+
         self.btn_prev = QPushButton("مرحله قبل")
         self.btn_prev.clicked.connect(self._prev_slide)
-        self.btn_prev.hide() # در اسلاید اول مخفی است
-        
+        self.btn_prev.hide()  # در اسلاید اول مخفی است
+
         self.btn_skip = QPushButton("رد کردن")
         self.btn_skip.clicked.connect(self._skip_slide)
-        
+
         self.btn_next = QPushButton("مرحله بعد")
         self.btn_next.setObjectName("primaryBtn")
         self.btn_next.clicked.connect(self._next_slide)
@@ -237,7 +251,7 @@ class OnboardingWindow(QDialog):
         nav_layout.addWidget(self.btn_next)
 
         frame_layout.addLayout(nav_layout)
-        
+
         self.stack.currentChanged.connect(self._update_nav_buttons)
 
     # ==========================================
@@ -246,14 +260,14 @@ class OnboardingWindow(QDialog):
     def _build_theme_slide(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        
+
         title = QLabel("قدم اول: انتخاب پوسته")
         title.setObjectName("titleLabel")
         subtitle = QLabel("ترجیح می‌دهید در چه محیطی کار کنید؟ (بعداً قابل تغییر است)")
         subtitle.setObjectName("subtitleLabel")
-        
-        layout.addWidget(title, alignment=Qt.AlignCenter)
-        layout.addWidget(subtitle, alignment=Qt.AlignCenter)
+
+        layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(subtitle, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addStretch(1)
 
         grid = QGridLayout()
@@ -261,7 +275,7 @@ class OnboardingWindow(QDialog):
 
         self.btn_dark = QPushButton("🌙 محیط تاریک")
         self.btn_dark.setFixedSize(180, 110)
-        
+
         self.btn_light = QPushButton("☀️ محیط روشن")
         self.btn_light.setFixedSize(180, 110)
 
@@ -283,31 +297,33 @@ class OnboardingWindow(QDialog):
 
         grid_widget = QWidget()
         grid_widget.setLayout(grid)
-        
+
         layout.addLayout(self._center_widget(grid_widget))
         layout.addStretch(1)
-        
+
         # مقداردهی اولیه استایل دکمه‌ها
         self._select_theme("dark")
         return widget
 
-    def _select_theme(self, mode):
+    def _select_theme(self, mode: str) -> None:
         self.selected_theme = mode
-        
+
         # استفاده از تابع متمرکز در storage برای محاسبه تم واقعی (حذف کد تکراری)
         preview_mode = storage.resolve_theme(mode)
-        self._apply_theme_style(preview_mode) # تغییر زنده استایل کل پنجره
-        
-        # استایل‌های پایه برای دکمه‌ها
-        unselected_dark = "font-size: 16px; background-color: #2a2a2a; color: white; border: 2px solid transparent; border-radius: 10px;"
-        unselected_light = "font-size: 16px; background-color: #f0f0f0; color: #111111; border: 2px solid transparent; border-radius: 10px;"
-        selected_border = "border: 2px solid #e5383b;"
-        
-        # بروزرسانی ظاهر هر ۴ دکمه
-        self.btn_dark.setStyleSheet(unselected_dark + (selected_border if mode == "dark" else ""))
-        self.btn_light.setStyleSheet(unselected_light + (selected_border if mode == "light" else ""))
-        self.btn_system.setStyleSheet(unselected_dark + (selected_border if mode == "system" else ""))
-        self.btn_adaptive.setStyleSheet(unselected_dark + (selected_border if mode == "adaptive" else ""))
+        self._apply_theme_style(preview_mode)  # تغییر زنده استایل کل پنجره
+
+        theme_buttons = (
+            ("dark", self.btn_dark, "#2a2a2a", "#ffffff"),
+            ("light", self.btn_light, "#f0f0f0", "#111111"),
+            ("system", self.btn_system, "#2a2a2a", "#ffffff"),
+            ("adaptive", self.btn_adaptive, "#2a2a2a", "#ffffff"),
+        )
+        for btn_mode, btn, bg_hex, fg_hex in theme_buttons:
+            border_css = "2px solid #e5383b" if mode == btn_mode else "2px solid transparent"
+            btn.setStyleSheet(
+                f"font-size: 16px; background-color: {bg_hex}; color: {fg_hex}; "
+                f"border: {border_css}; border-radius: 10px;"
+            )
 
     # ==========================================
     # اسلاید ۲: انتخاب رنگ سیستم
@@ -315,60 +331,64 @@ class OnboardingWindow(QDialog):
     def _build_color_slide(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        
+
         title = QLabel("قدم دوم: رنگ سیستم")
         title.setObjectName("titleLabel")
         subtitle = QLabel("رنگ اصلی دکمه‌ها و المان‌های برنامه را انتخاب کنید.")
         subtitle.setObjectName("subtitleLabel")
-        
-        layout.addWidget(title, alignment=Qt.AlignCenter)
-        layout.addWidget(subtitle, alignment=Qt.AlignCenter)
+
+        layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(subtitle, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addStretch(1)
 
         grid = QGridLayout()
         grid.setSpacing(10)
-        
+
         # رنگ‌ها با کدهای HEX مدرن
         colors = [
             ("قرمز", "red", "#e5383b"), ("آبی", "blue", "#3b82f6"),
             ("سبز", "green", "#10b981"), ("نارنجی", "orange", "#fb923c"),
             ("زرد", "yellow", "#eab308"), ("بنفش", "purple", "#a855f7"),
             ("صورتی", "pink", "#ec4899"), ("مشکی", "black", "#3f3f46"),
-            ("قهوه‌ای", "brown", "#92400e"), ("سرمه‌ای", "navy", "#1e3a8a")
+            ("قهوه‌ای", "brown", "#92400e"), ("سرمه‌ای", "navy", "#1e3a8a"),
         ]
-        
-        self.color_btns = {}
+
+        self.color_btns: Dict[str, QPushButton] = {}
+        self._color_hex_map = {}
         row, col = 0, 0
         for name, key, hex_code in colors:
             btn = QPushButton(name)
             btn.setFixedSize(110, 55)
-            btn.setStyleSheet(f"background-color: {hex_code}; color: white; font-size: 16px; border: none; border-radius: 6px;")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._color_hex_map[key] = hex_code
             btn.clicked.connect(lambda checked=False, k=key, b=btn: self._select_color(k, b))
             grid.addWidget(btn, row, col)
             self.color_btns[key] = btn
-            
+
             col += 1
-            if col > 4: # تنظیم برای ۵ ستون و ۲ ردیف
+            if col > 4:  # تنظیم برای ۵ ستون و ۲ ردیف
                 col = 0
                 row += 1
-                
+
         # انتخاب پیش‌فرض
         self._select_color("red", self.color_btns["red"])
 
         grid_widget = QWidget()
         grid_widget.setLayout(grid)
-        
+
         layout.addLayout(self._center_widget(grid_widget))
         layout.addStretch(1)
         return widget
 
-    def _select_color(self, key, active_btn):
+    def _select_color(self, key: str, active_btn: Optional[QPushButton] = None) -> None:
         self.selected_color = key
         for k, btn in self.color_btns.items():
-            if btn == active_btn:
-                btn.setStyleSheet(btn.styleSheet() + "border: 3px solid white;")
-            else:
-                btn.setStyleSheet(btn.styleSheet().replace("border: 3px solid white;", "border: none;"))
+            hex_code = self._color_hex_map.get(k, "#e5383b")
+            border_css = "3px solid #ffffff" if k == key else "3px solid transparent"
+            btn.setStyleSheet(
+                f"background-color: {hex_code}; color: #ffffff; font-size: 16px; "
+                f"border: {border_css}; border-radius: 6px;"
+            )
 
     # ==========================================
     # اسلاید ۳: کلیدهای API
@@ -376,30 +396,30 @@ class OnboardingWindow(QDialog):
     def _build_api_slide(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        
+
         title = QLabel("قدم سوم: اتصال به هوش مصنوعی")
         title.setObjectName("titleLabel")
         subtitle = QLabel("کلیدهای API خود را وارد کنید. (اگر کلید ندارید، دکمه «رد کردن» را بزنید)")
         subtitle.setObjectName("subtitleLabel")
-        
-        layout.addWidget(title, alignment=Qt.AlignCenter)
-        layout.addWidget(subtitle, alignment=Qt.AlignCenter)
+
+        layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(subtitle, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addStretch(1)
-        
+
         form_layout = QVBoxLayout()
         form_layout.setSpacing(15)
-        
+
         lbl_main = QLabel("کلید اصلی (OpenAI / Deepseek / ...):")
         self.api_main = QLineEdit()
-        self.api_main.setEchoMode(QLineEdit.Password)
+        self.api_main.setEchoMode(QLineEdit.EchoMode.Password)
         self.api_main.setPlaceholderText("sk-...")
-        self.api_main.setLayoutDirection(Qt.LeftToRight)
-        
+        self.api_main.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+
         lbl_groq = QLabel("کلید جایگزین (Groq API):")
         self.api_groq = QLineEdit()
-        self.api_groq.setEchoMode(QLineEdit.Password)
+        self.api_groq.setEchoMode(QLineEdit.EchoMode.Password)
         self.api_groq.setPlaceholderText("gsk_...")
-        self.api_groq.setLayoutDirection(Qt.LeftToRight)
+        self.api_groq.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
 
         form_layout.addWidget(lbl_main)
         form_layout.addWidget(self.api_main)
@@ -420,10 +440,10 @@ class OnboardingWindow(QDialog):
     def _build_tutorial_slide(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        
+
         title = QLabel("آموزش سریع و کاربردی 🚀")
         title.setObjectName("titleLabel")
-        layout.addWidget(title, alignment=Qt.AlignCenter)
+        layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addSpacing(20)
 
         grid = QGridLayout()
@@ -433,20 +453,25 @@ class OnboardingWindow(QDialog):
             ("🧠 انتخاب مدل", "از منوی کشویی بالای صفحه می‌توانید مدل‌های مختلف (مثل Claude یا Groq) را انتخاب کنید."),
             ("💻 زبان برنامه‌نویسی", "زبان پروژه خود را از منوی بالا انتخاب کنید تا هوش مصنوعی پاسخ را متناسب با آن تنظیم کند."),
             ("📚 پنل گفتگوها (سایدبار)", "با کلیک روی نوار سمت راست یا فشردن Ctrl+Alt+H تاریخچه چت‌های خود را ببینید."),
-            ("⚙️ تنظیمات پیشرفته", "آیکون چرخ‌دنده در پایین صفحه (یا Ctrl+Alt+S) برای تغییر فونت، تم و مسیر ذخیره فایل‌ها است.")
+            ("⚙️ تنظیمات پیشرفته", "آیکون چرخ‌دنده در پایین صفحه (یا Ctrl+Alt+S) برای تغییر فونت، تم و مسیر ذخیره فایل‌ها است."),
         ]
 
         row = 0
         for header, desc in tutorials:
             h_lbl = QLabel(header)
             h_lbl.setStyleSheet("font-weight: bold; font-size: 16px; color: #e5383b;")
-            
+
             d_lbl = QLabel(desc)
             d_lbl.setWordWrap(True)
             d_lbl.setStyleSheet("color: #888888; font-size: 14px;")
-            
-            grid.addWidget(h_lbl, row, 0, alignment=Qt.AlignTop | Qt.AlignRight)
-            grid.addWidget(d_lbl, row, 1, alignment=Qt.AlignTop)
+
+            grid.addWidget(
+                h_lbl,
+                row,
+                0,
+                alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
+            )
+            grid.addWidget(d_lbl, row, 1, alignment=Qt.AlignmentFlag.AlignTop)
             row += 1
 
         grid.setColumnStretch(1, 1)
@@ -457,9 +482,9 @@ class OnboardingWindow(QDialog):
     # ==========================================
     # منطق ناوبری و ذخیره‌سازی
     # ==========================================
-    def _update_nav_buttons(self, index):
+    def _update_nav_buttons(self, index: int) -> None:
         self.btn_prev.setVisible(index > 0)
-        
+
         if index == self.stack.count() - 1:
             self.btn_next.setText("شروع کار با برنامه ✔️")
             self.btn_skip.hide()
@@ -467,12 +492,12 @@ class OnboardingWindow(QDialog):
             self.btn_next.setText("مرحله بعد")
             self.btn_skip.show()
 
-    def _prev_slide(self):
+    def _prev_slide(self) -> None:
         current = self.stack.currentIndex()
         if current > 0:
             self.stack.setCurrentIndex(current - 1)
 
-    def _skip_slide(self):
+    def _skip_slide(self) -> None:
         """بدون اعتبارسنجی مستقیماً به اسلاید بعد می‌رود"""
         current = self.stack.currentIndex()
         if current < self.stack.count() - 1:
@@ -480,9 +505,9 @@ class OnboardingWindow(QDialog):
         else:
             self._save_all_and_finish()
 
-    def _next_slide(self):
+    def _next_slide(self) -> None:
         current = self.stack.currentIndex()
-        
+
         # استفاده از دیالوگ سفارشی به جای QMessageBox پیش‌فرض
         if current == 2:
             main_key = self.api_main.text().strip()
@@ -490,7 +515,7 @@ class OnboardingWindow(QDialog):
                 warning_box = CustomWarningBox(
                     "اخطار اعتبارسنجی",
                     "لطفاً کلید API خود را وارد کنید.\n\nاگر در حال حاضر کلیدی ندارید، می‌توانید به جای «مرحله بعد» دکمه‌ی «رد کردن» را بزنید تا تنظیمات را بعداً انجام دهید.",
-                    self
+                    self,
                 )
                 warning_box.exec()
                 return
@@ -501,19 +526,21 @@ class OnboardingWindow(QDialog):
         else:
             self.stack.setCurrentIndex(current + 1)
 
-    def _save_all_and_finish(self):
+    def _save_all_and_finish(self) -> None:
         """ذخیره تمام اطلاعات در دیتابیس و بستن دیالوگ"""
         # ذخیره تم و رنگ
         storage.set_theme_settings(self.selected_theme, self.selected_color)
-        
+
         # ذخیره کلیدهای API (اگر وارد شده باشند)
         main_key = self.api_main.text().strip()
         groq_key = self.api_groq.text().strip()
-        
-        if main_key: storage.set_setting("user_main_api_key", main_key)
-        if groq_key: storage.set_setting("user_groq_api_key", groq_key)
-        
+
+        if main_key:
+            storage.set_setting("user_main_api_key", main_key)
+        if groq_key:
+            storage.set_setting("user_groq_api_key", groq_key)
+
         # ثبت اینکه Onboarding انجام شده است
         storage.set_setting("is_first_run", "False")
-        
+
         self.accept()

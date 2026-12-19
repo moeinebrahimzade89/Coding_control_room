@@ -1,22 +1,26 @@
 """
 لایه ابزارهای کمکی (Utils Layer) - معماری لایه‌بندی شده (مسیر: utils/search_tool.py)
 
-ابزار جستجوی وب برای ساب‌ایجنت محقق (RAG).
+ابزار جستجوی وب برای ساب‌ایجنت محقق (RAG) — کاملاً مستقل از PySide6 و لایه UI.
 معماری ۴ لایه‌ای ضدقطعی (Anti-Freeze 4-Layer Hybrid):
 ۱. لایه اول: جستجوی اولیه با Tavily API (سریع و دقیق برای AI)
 ۲. لایه دوم: جستجوی جایگزین با Serper.dev API (پایدار بر پایه موتور گوگل)
-۳. لایه سوم: جستجوی پشتیبان با DDGS (استفاده از متدهای بومی html برای عبور از ضدربات)
-۴. لایه چهارم: جستجوی موازی SearxNG (استفاده از curl_cffi برای جعل TLS و BeautifulSoup برای استخراج HTML)
+۳. لایه سوم: جستجوی پشتیبان با DDGS با قطع‌کننده غیرمسدودکننده ۶ ثانیه‌ای (`shutdown(wait=False)`)
+۴. لایه چهارم: جستجوی موازی SearxNG با خروج زودهنگام واقعی (Early Exit) و تایم‌اوت سراسری ۸ ثانیه‌ای
 
-* قابلیت جدید: پشتیبانی از جستجوی همزمان/ترتیبی در چندین دامنه دلخواه به صورت آرایه.
-* کنترل سراسری: محدود کردن خروجی نهایی به حداکثر ۵ لینک با مکانیزم خروج زودهنگام (Early Exit).
+* پشتیبانی از جستجوی ترتیبی در چندین دامنه دلخواه به صورت آرایه یا رشته.
+* کنترل سراسری: محدود کردن خروجی نهایی به حداکثر ۵ لینک با مکانیزم خروج زودهنگام.
 """
 
-import os
-import json
-import requests
+from __future__ import annotations
+
 import concurrent.futures
+import json
+import os
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlparse
+
+import requests
 
 from core import config
 
@@ -25,14 +29,17 @@ try:
     from ddgs import DDGS
     _has_ddgs = True
 except ImportError:
+    DDGS = None  # type: ignore[assignment, misc]
     _has_ddgs = False
 
 # ایمپورت ایمن برای لایه چهارم (جعل TLS و استخراج HTML)
 try:
-    from curl_cffi import requests as curl_requests
     from bs4 import BeautifulSoup
+    from curl_cffi import requests as curl_requests
     _has_curl_bs4 = True
 except ImportError:
+    curl_requests = None  # type: ignore[assignment]
+    BeautifulSoup = None  # type: ignore[assignment, misc]
     _has_curl_bs4 = False
 
 
@@ -51,26 +58,26 @@ def _extract_clean_domain(raw_entry: str) -> str:
     return domain.strip().lower()
 
 
-def load_approved_sites() -> list:
+def load_approved_sites() -> List[str]:
     """بارگذاری لیست دامنه‌های معتبر برای جستجو از فایل data/site.txt (با پشتیبانی از JSON و لیست پیش‌فرض)."""
     current_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(current_dir)
     site_txt_path = os.path.join(project_root, "data", "site.txt")
     json_path = os.path.join(project_root, "data", "approved_sites.json")
-    
+
     default_sites = [
         "stackoverflow.com",
         "github.com",
         "docs.python.org",
         "developer.mozilla.org",
         "geeksforgeeks.org",
-        "w3schools.com"
+        "w3schools.com",
     ]
-    
+
     # ۱. اولویت اول: خواندن از فایل متنی data/site.txt و پاکسازی آدرس‌ها
     try:
         if os.path.exists(site_txt_path):
-            sites = []
+            sites: List[str] = []
             with open(site_txt_path, "r", encoding="utf-8") as f:
                 for line in f:
                     domain = _extract_clean_domain(line)
@@ -92,12 +99,12 @@ def load_approved_sites() -> list:
                     return sites
     except Exception:
         pass
-        
+
     return default_sites
 
 
 # ساختار استاندارد ابزار (Function Calling Schema) - ارتقا یافته برای پشتیبانی از لیست دامنه‌ها
-SEARCH_TOOL_SCHEMA = {
+SEARCH_TOOL_SCHEMA: Dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "perform_site_search",
@@ -107,26 +114,26 @@ SEARCH_TOOL_SCHEMA = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "عبارت کلیدی کوتاه برای جستجو (به زبان انگلیسی)"
+                    "description": "عبارت کلیدی کوتاه برای جستجو (به زبان انگلیسی)",
                 },
                 "site_domains": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "type": "string",
                     },
-                    "description": "لیست دامنه‌های سایت‌های هدف برای جستجو (مثلاً ['stackoverflow.com', 'github.com', 'docs.python.org'])"
-                }
+                    "description": "لیست دامنه‌های سایت‌های هدف برای جستجو (مثلاً ['stackoverflow.com', 'github.com', 'docs.python.org'])",
+                },
             },
-            "required": ["query", "site_domains"]
-        }
-    }
+            "required": ["query", "site_domains"],
+        },
+    },
 }
 
 
-def _tavily_search(query: str, site_domain: str, max_results: int) -> list:
+def _tavily_search(query: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
     """لایه اول: جستجو از طریق سرور پایدار Tavily"""
     api_key = getattr(config, "TAVILY_API_KEY", "")
-    
+
     if not api_key or api_key == "YOUR_TAVILY_API_KEY_HERE":
         raise ValueError("کلید API مربوط به Tavily تنظیم نشده است.")
 
@@ -136,101 +143,101 @@ def _tavily_search(query: str, site_domain: str, max_results: int) -> list:
         "query": f"{query} site:{site_domain}",
         "search_depth": "basic",
         "include_answer": False,
-        "max_results": max_results
+        "max_results": max_results,
     }
-    
+
     response = requests.post(url, json=payload, timeout=5.0)
     response.raise_for_status()
-    
+
     data = response.json()
-    results = []
-    
+    results: List[Dict[str, Any]] = []
+
     for res in data.get("results", []):
         results.append({
             "title": res.get("title", "بدون عنوان"),
             "href": res.get("url", "#"),
             "body": res.get("content", "")[:150] + "...",
-            "source_domain": site_domain
+            "source_domain": site_domain,
         })
-        
+
     return results
 
 
-def _serper_search(query: str, site_domain: str, max_results: int) -> list:
+def _serper_search(query: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
     """لایه دوم: جستجو از طریق سرور پایدار Serper.dev بر پایه گوگل"""
     api_key = getattr(config, "SERPER_API_KEY", "")
-    
+
     if not api_key or api_key == "YOUR_SERPER_API_KEY_HERE":
         raise ValueError("کلید API مربوط به Serper.dev تنظیم نشده است.")
 
     url = "https://google.serper.dev/search"
     payload = json.dumps({
         "q": f"{query} site:{site_domain}",
-        "num": max_results
+        "num": max_results,
     })
     headers = {
-        'X-API-KEY': api_key,
-        'Content-Type': 'application/json'
+        "X-API-KEY": api_key,
+        "Content-Type": "application/json",
     }
 
     response = requests.post(url, headers=headers, data=payload, timeout=5.0)
     response.raise_for_status()
-    
+
     data = response.json()
-    results = []
-    
+    results: List[Dict[str, Any]] = []
+
     organic_results = data.get("organic", [])
     for res in organic_results[:max_results]:
         results.append({
             "title": res.get("title", "بدون عنوان"),
             "href": res.get("link", "#"),
             "body": res.get("snippet", "")[:150] + "...",
-            "source_domain": site_domain
+            "source_domain": site_domain,
         })
-        
+
     return results
 
 
-def _ddgs_search_sync(query: str, site_domain: str, max_results: int) -> list:
+def _ddgs_search_sync(query: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
     """هسته لایه سوم: جستجو در DuckDuckGo مجهز به سیستم تغییر بک‌اند بومی"""
-    if not _has_ddgs:
+    if not _has_ddgs or DDGS is None:
         return []
 
     try:
         with DDGS() as ddgs:
             search_query = f"{query} site:{site_domain}"
             ddgs_results = list(ddgs.text(search_query, max_results=max_results))
-            
+
             if not ddgs_results:
                 ddgs_results = list(ddgs.text(query, max_results=max_results))
-                
-            results = []
+
+            results: List[Dict[str, Any]] = []
             for res in ddgs_results:
                 results.append({
                     "title": res.get("title", "بدون عنوان"),
                     "href": res.get("href", "#"),
                     "body": res.get("body", "")[:150] + "...",
-                    "source_domain": site_domain
+                    "source_domain": site_domain,
                 })
             return results
-            
+
     except Exception as e:
         print(f"[Search Engine] DDGS default API backend blocked ({e}), switching to HTML backend...")
         try:
             with DDGS() as ddgs:
                 search_query = f"{query} site:{site_domain}"
                 ddgs_results = list(ddgs.text(search_query, backend="html", max_results=max_results))
-                
+
                 if not ddgs_results:
                     ddgs_results = list(ddgs.text(query, backend="html", max_results=max_results))
-                    
+
                 results = []
                 for res in ddgs_results:
                     results.append({
                         "title": res.get("title", "بدون عنوان"),
                         "href": res.get("href", "#"),
                         "body": res.get("body", "")[:150] + "...",
-                        "source_domain": site_domain
+                        "source_domain": site_domain,
                     })
                 return results
         except Exception as html_err:
@@ -238,98 +245,113 @@ def _ddgs_search_sync(query: str, site_domain: str, max_results: int) -> list:
             return []
 
 
-def _ddgs_search_async(query: str, site_domain: str, max_results: int) -> list:
-    """اجرای لایه سوم در یک رشته مجزا (Thread) با قطع‌کننده ۶ ثانیه‌ای"""
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(_ddgs_search_sync, query, site_domain, max_results)
+def _ddgs_search_async(query: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
+    """اجرای لایه سوم در یک رشته مجزا (Thread) با قطع‌کننده غیرمسدودکننده ۶ ثانیه‌ای"""
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(_ddgs_search_sync, query, site_domain, max_results)
+    try:
+        return future.result(timeout=6.0)
+    except concurrent.futures.TimeoutError:
+        future.cancel()
+        print("[Search Engine] DDGS timeout! Dropping request to save UI performance.")
+        return []
+    except Exception as e:
+        print(f"[Search Engine] DDGS fallback failed: {e}")
+        return []
+    finally:
         try:
-            return future.result(timeout=6.0)
-        except concurrent.futures.TimeoutError:
-            print("[Search Engine] DDGS timeout! Dropping request to save UI performance.")
-            return []
-        except Exception as e:
-            print(f"[Search Engine] DDGS fallback failed: {e}")
-            return []
+            executor.shutdown(wait=False, cancel_futures=True)
+        except TypeError:
+            executor.shutdown(wait=False)
 
 
-def _parse_searxng_html(html_text: str, site_domain: str, max_results: int) -> list:
+def _parse_searxng_html(html_text: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
     """تابع کمکی برای استخراج لینک‌ها و توضیحات از کدهای HTML سرور SearxNG"""
-    soup = BeautifulSoup(html_text, 'html.parser')
-    parsed_results = []
-    
-    for el in soup.find_all(['article', 'div'], class_='result'):
-        header = el.find(['h4', 'h3'])
+    if not _has_curl_bs4 or BeautifulSoup is None:
+        return []
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    parsed_results: List[Dict[str, Any]] = []
+
+    for el in soup.find_all(["article", "div"], class_="result"):
+        header = el.find(["h4", "h3"])
         if not header:
             continue
-            
-        a_tag = header.find('a')
+
+        a_tag = header.find("a")
         if not a_tag:
             continue
-            
+
         title = a_tag.get_text(strip=True)
-        href = a_tag.get('href', '#')
-        
-        content_tag = el.find('p', class_='content')
+        raw_href = a_tag.get("href")
+        href = str(raw_href) if raw_href else "#"
+
+        content_tag = el.find("p", class_="content")
         body = content_tag.get_text(strip=True) if content_tag else ""
-        
+
         parsed_results.append({
             "title": title,
             "href": href,
             "body": body[:150] + "...",
-            "source_domain": site_domain
+            "source_domain": site_domain,
         })
-        
+
         if len(parsed_results) >= max_results:
             break
-            
+
     return parsed_results
 
 
-def _fetch_single_searxng(instance: str, query: str, site_domain: str, max_results: int) -> list:
+def _fetch_single_searxng(
+    instance: str,
+    query: str,
+    site_domain: str,
+    max_results: int,
+) -> List[Dict[str, Any]]:
     """تابع کمکی برای ارسال درخواست با جعل TLS مرورگر کروم واقعی و استخراج HTML"""
-    if not _has_curl_bs4:
+    if not _has_curl_bs4 or curl_requests is None:
         return []
-        
+
     url = f"{instance.rstrip('/')}/search"
     search_query = f"{query} site:{site_domain}"
-    
+
     try:
         response = curl_requests.get(
-            url, 
-            params={"q": search_query}, 
-            impersonate="chrome120", 
-            timeout=7.0
+            url,
+            params={"q": search_query},
+            impersonate="chrome120",
+            timeout=7.0,
         )
-        
+
         if response.status_code == 200:
             results = _parse_searxng_html(response.text, site_domain, max_results)
-            
+
             if not results:
                 response = curl_requests.get(
-                    url, 
-                    params={"q": query}, 
-                    impersonate="chrome120", 
-                    timeout=7.0
+                    url,
+                    params={"q": query},
+                    impersonate="chrome120",
+                    timeout=7.0,
                 )
                 if response.status_code == 200:
                     results = _parse_searxng_html(response.text, site_domain, max_results)
-                    
+
             return results
         else:
             print(f"[Search Engine] SearxNG instance {instance} invalid response: Status {response.status_code}")
-                
+
     except Exception as e:
         print(f"[Search Engine] SearxNG instance {instance} internal error: {e}")
-        
+
     return []
 
 
-def _searxng_search_parallel(query: str, site_domain: str, max_results: int) -> list:
-    """لایه چهارم: اجرای موازی روی سرورهای باثبات با مکانیزم Web Scraping و جعل مرورگر"""
+def _searxng_search_parallel(query: str, site_domain: str, max_results: int) -> List[Dict[str, Any]]:
+    """لایه چهارم: اجرای موازی روی سرورهای SearxNG با خروج زودهنگام واقعی و بدون انتظار برای سرورهای کند"""
     if not _has_curl_bs4:
         print("[Search Engine] SearxNG layer skipped. Libraries 'curl_cffi' or 'beautifulsoup4' are missing.")
         return []
-        
+
     instances = [
         "https://searx.linxx.net/",
         "https://searx.oloke.xyz/",
@@ -340,16 +362,17 @@ def _searxng_search_parallel(query: str, site_domain: str, max_results: int) -> 
         "https://search.hbubli.cc/",
         "https://search.pi.vps.pw/",
         "https://searx.mbuf.net/",
-        "https://searx.dresden.network/"
+        "https://searx.dresden.network/",
     ]
-    
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(instances)) as executor:
-        future_to_instance = {
-            executor.submit(_fetch_single_searxng, inst, query, site_domain, max_results): inst
-            for inst in instances
-        }
-        
-        for future in concurrent.futures.as_completed(future_to_instance):
+
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(instances))
+    future_to_instance = {
+        executor.submit(_fetch_single_searxng, inst, query, site_domain, max_results): inst
+        for inst in instances
+    }
+
+    try:
+        for future in concurrent.futures.as_completed(future_to_instance, timeout=8.0):
             inst = future_to_instance[future]
             try:
                 result = future.result()
@@ -358,14 +381,21 @@ def _searxng_search_parallel(query: str, site_domain: str, max_results: int) -> 
                     return result
             except Exception as e:
                 print(f"[Search Engine] SearxNG instance {inst} parallel error: {e}")
-                
+    except concurrent.futures.TimeoutError:
+        print("[Search Engine] SearxNG parallel search timed out after 8.0s.")
+    finally:
+        for f in future_to_instance:
+            f.cancel()
+        try:
+            executor.shutdown(wait=False, cancel_futures=True)
+        except TypeError:
+            executor.shutdown(wait=False)
+
     return []
 
 
-def _search_single_domain(query: str, site_domain: str, max_results: int = 3) -> list:
-    """
-    روتر جستجوی ۴ لایه‌ای (آبشاری) برای یک دامنه مشخص:
-    """
+def _search_single_domain(query: str, site_domain: str, max_results: int = 3) -> List[Dict[str, Any]]:
+    """روتر جستجوی ۴ لایه‌ای (آبشاری) برای یک دامنه مشخص"""
     # ------------------ تلاش اول: Tavily ------------------
     try:
         results = _tavily_search(query, site_domain, max_results)
@@ -388,21 +418,26 @@ def _search_single_domain(query: str, site_domain: str, max_results: int = 3) ->
     results = _ddgs_search_async(query, site_domain, max_results)
     if results:
         return results
-        
+
     # ------------------ تلاش چهارم: SearxNG ------------------
     print(f"[Search Engine] Activating Layer 4 fallback (SearxNG Parallel) for {site_domain}...")
     results = _searxng_search_parallel(query, site_domain, max_results)
-    
+
     return results
 
 
-def perform_site_search(query: str, site_domains: list = None, site_domain: str = None, max_results: int = 3) -> list:
+def perform_site_search(
+    query: str,
+    site_domains: Optional[Union[List[str], str]] = None,
+    site_domain: Optional[str] = None,
+    max_results: int = 3,
+) -> List[Dict[str, Any]]:
     """
     دریافت لیست دامنه‌ها از هوش مصنوعی، اجرای جستجو برای تک‌تک آن‌ها و تجمیع نتایج.
     محدودیت سراسری: حداکثر ۵ نتیجه کلی (لینک) برای حفظ عملکرد و جلوگیری از شلوغی رابط کاربری.
     """
-    domains_to_search = []
-    
+    domains_to_search: List[str] = []
+
     # مدیریت پشتیبانی از هر دو فرمت ارسال آرایه (جدید) و رشته تکی (قدیمی)
     if isinstance(site_domains, list):
         for d in site_domains:
@@ -413,35 +448,30 @@ def perform_site_search(query: str, site_domains: list = None, site_domain: str 
         clean_d = _extract_clean_domain(site_domains)
         if clean_d:
             domains_to_search.append(clean_d)
-        
+
     if isinstance(site_domain, str):
         clean_d = _extract_clean_domain(site_domain)
         if clean_d and clean_d not in domains_to_search:
             domains_to_search.append(clean_d)
-        
+
     # دامنه پیش‌فرض در صورت خالی بودن
     if not domains_to_search:
         domains_to_search = load_approved_sites()[:3]
-        
-    all_combined_results = []
+
+    all_combined_results: List[Dict[str, Any]] = []
     MAX_TOTAL_RESULTS = 5  # سقف نهایی تعداد لینک‌ها
-    
-    # جستجو در دامنه‌ها به صورت ترتیبی انجام می‌شود تا از خطای 429 به دلیل ترافیک سنگین
-    # در لایه‌های پایین‌تر جلوگیری شود.
+
     for domain in domains_to_search:
         print(f"\n[Search Engine] === Aggregator: Searching in {domain} ===")
-        
-        # برای ایجاد تنوع، هر دامنه می‌تواند حداکثر ۳ نتیجه بدهد.
+
         domain_results = _search_single_domain(query, domain, max_results=max_results)
         all_combined_results.extend(domain_results)
-        
-        # خروج زودهنگام: اگر تعداد نتایج تجمیع‌شده به مرز ۵ رسید یا عبور کرد، حلقه را بشکن
+
         if len(all_combined_results) >= MAX_TOTAL_RESULTS:
             print(f"[Search Engine] Reached global limit of {MAX_TOTAL_RESULTS} results. Stopping early.")
             break
-            
-    # در گام آخر، لیست را دقیقاً روی سقف تنظیم شده (۵ عدد) برش می‌زنیم
+
     final_results = all_combined_results[:MAX_TOTAL_RESULTS]
     print(f"[Search Engine] Total aggregated results finalized: {len(final_results)}")
-    
+
     return final_results

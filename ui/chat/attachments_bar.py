@@ -2,7 +2,8 @@
 لایه رابط کاربری (Presentation Layer) - نوار پیوست فایل و تصویر (مسیر: ui/chat/attachments_bar.py)
 
 مسئولیت‌ها:
-۱. نگهداری لیست فایل‌های پیوست آماده ارسال (`ProcessedAttachment`) و نمایش چیپ‌های شیشه‌ای با دکمه حذف.
+۱. نگهداری لیست فایل‌های پیوست آماده ارسال (`ProcessedAttachment`) و نمایش چیپ‌های شیشه‌ای
+   با استفاده مستقیم از کلاس مرجع `AttachmentChipWidget` در `ui/widgets.py`.
 ۲. باز کردن پنجره انتخاب چندگانه فایل (`open_file_dialog`) و اعتبارسنجی پیوست‌ها از طریق `utils/file_processor.py`.
 ۳. پردازش فایل‌های کشیده‌شده (`add_files`) و پیست مستقیم تصویر یا فایل از کلیپ‌بورد (`handle_clipboard_paste`).
 ۴. مخفی شدن خودکار هنگام خالی بودن لیست پیوست‌ها و انتشار سیگنال `attachments_changed(list)`.
@@ -11,157 +12,31 @@
 from __future__ import annotations
 
 import os
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from PySide6.QtCore import QByteArray, Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QMessageBox,
-    QPushButton,
     QScrollArea,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from ui import widgets as ui_widgets
-from ui.chat.styles import build_attachment_chip_stylesheet
+from ui.widgets import AttachmentChipWidget, get_theme_palette
 from utils.file_processor import (
     MAX_ATTACHMENTS_PER_MESSAGE,
     ProcessedAttachment,
     get_file_dialog_filter,
     process_file_attachment,
     process_qimage_attachment,
-    shorten_filename,
 )
 
-
-class _FallbackAttachmentChipWidget(QFrame):
-    """
-    ویجت چیپ کپسولی شیشه‌ای برای نمایش هر فایل پیوست در نوار پیش‌نمایش بالای کادر تایپ.
-    در صورت وجود `AttachmentChipWidget` در `ui/widgets.py` از آن استفاده می‌شود و این کلاس
-    تضمین می‌کند برنامه در هر شرایطی بدون خطا اجرا گردد.
-    """
-
-    remove_requested = Signal(str)
-
-    def __init__(self, attachment: ProcessedAttachment, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.attachment_id = attachment.id
-        self.setObjectName("attachmentChip")
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(40)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 4, 8, 4)
-        layout.setSpacing(8)
-
-        # ۱. آیکون نوع فایل یا بندانگشتی (Thumbnail) مربعی برای تصاویر
-        icon_lbl = QLabel()
-        icon_lbl.setFixedSize(28, 28)
-        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        if attachment.category == "image" and attachment.thumbnail_data_url:
-            pixmap = self._data_url_to_pixmap(attachment.thumbnail_data_url, 28)
-            if not pixmap.isNull():
-                icon_lbl.setPixmap(pixmap)
-                icon_lbl.setStyleSheet("border-radius: 6px; background: rgba(0,0,0,0.18);")
-            else:
-                icon_lbl.setText("🖼️")
-        else:
-            ext_badge, badge_color = self._get_category_badge(attachment)
-            icon_lbl.setText(ext_badge)
-            icon_lbl.setStyleSheet(
-                f"background-color: {badge_color}22; color: {badge_color}; "
-                f"border: 1px solid {badge_color}55; border-radius: 6px; "
-                f"font-family: Consolas, monospace; font-size: 10px; font-weight: bold;"
-            )
-
-        # ۲. نام کوتاه‌شده و حجم فایل
-        text_col = QVBoxLayout()
-        text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(1)
-
-        name_lbl = QLabel(shorten_filename(attachment.name, 20))
-        name_lbl.setObjectName("attachmentChipName")
-        name_lbl.setToolTip(f"{attachment.name} ({attachment.size_label})")
-        name_lbl.setStyleSheet("font-size: 12px; font-weight: bold; background: transparent; border: none;")
-
-        meta_str = attachment.size_label
-        if attachment.category == "pdf" and attachment.page_count > 0:
-            meta_str = f"{attachment.page_count} صفحه • {meta_str}"
-        size_lbl = QLabel(meta_str)
-        size_lbl.setObjectName("attachmentChipMeta")
-        size_lbl.setStyleSheet("font-size: 10px; opacity: 0.75; background: transparent; border: none;")
-
-        text_col.addWidget(name_lbl)
-        text_col.addWidget(size_lbl)
-
-        # ۳. دکمه حذف دایره‌ای (×)
-        remove_btn = QPushButton("×")
-        remove_btn.setObjectName("attachmentChipRemoveBtn")
-        remove_btn.setFixedSize(20, 20)
-        remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        remove_btn.setToolTip("حذف پیوست")
-        remove_btn.clicked.connect(lambda: self.remove_requested.emit(self.attachment_id))
-
-        layout.addWidget(icon_lbl)
-        layout.addLayout(text_col)
-        layout.addWidget(remove_btn)
-
-        self.apply_theme_style()
-
-    @staticmethod
-    def _data_url_to_pixmap(data_url: str, size: int) -> QPixmap:
-        try:
-            if "," in data_url:
-                b64_part = data_url.split(",", 1)[1]
-                raw = QByteArray.fromBase64(b64_part.encode("ascii"))
-                img = QImage.fromData(raw)
-                if not img.isNull():
-                    return QPixmap.fromImage(
-                        img.scaled(
-                            size,
-                            size,
-                            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                            Qt.TransformationMode.SmoothTransformation,
-                        )
-                    )
-        except Exception:
-            pass
-        return QPixmap()
-
-    @staticmethod
-    def _get_category_badge(att: ProcessedAttachment) -> tuple:
-        if att.category == "pdf":
-            return "PDF", "#ef4444"
-        if att.category == "image":
-            return "IMG", "#10b981"
-        ext = (att.extension or "").lstrip(".").upper()
-        color_map = {
-            "PY": "#3b82f6",
-            "JS": "#eab308",
-            "TS": "#2563eb",
-            "CPP": "#0284c7",
-            "C": "#06b6d4",
-            "RS": "#f97316",
-            "JAVA": "#ef4444",
-            "HTML": "#f97316",
-            "CSS": "#8b5cf6",
-            "JSON": "#10b981",
-            "SQL": "#ec4899",
-        }
-        badge = ext[:4] if ext else "TXT"
-        return badge, color_map.get(ext, "#9a9aa5")
-
-    def apply_theme_style(self) -> None:
-        self.setStyleSheet(build_attachment_chip_stylesheet())
+# حفظ Alias سازگار با ui/chat/__init__.py و ui/chat_panel.py بدون تکرار کلاس
+_FallbackAttachmentChipWidget = AttachmentChipWidget
 
 
 class ChatAttachmentsBar(QWidget):
@@ -173,7 +48,7 @@ class ChatAttachmentsBar(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._pending_attachments: List[ProcessedAttachment] = []
-        self._chip_widgets: List[QWidget] = []
+        self._chip_widgets: List[AttachmentChipWidget] = []
 
         self.setStyleSheet("background: transparent; border: none;")
         self._build_ui()
@@ -322,14 +197,11 @@ class ChatAttachmentsBar(QWidget):
             self.attachments_changed.emit([])
             return
 
-        chip_cls = getattr(ui_widgets, "AttachmentChipWidget", _FallbackAttachmentChipWidget)
+        pal = get_theme_palette()
         for att in self._pending_attachments:
-            try:
-                chip = chip_cls(att, self.attachment_chips_container)
-            except TypeError:
-                chip = _FallbackAttachmentChipWidget(att, self.attachment_chips_container)
-            if hasattr(chip, "remove_requested"):
-                chip.remove_requested.connect(self.remove_attachment)
+            chip = AttachmentChipWidget(att, self.attachment_chips_container)
+            chip.apply_theme_style(pal)
+            chip.remove_requested.connect(self.remove_attachment)
             self.attachment_chips_layout.insertWidget(self.attachment_chips_layout.count() - 1, chip)
             self._chip_widgets.append(chip)
 
@@ -337,13 +209,15 @@ class ChatAttachmentsBar(QWidget):
         self.show()
         self.attachments_changed.emit(list(self._pending_attachments))
 
-    def apply_theme(self) -> None:
+    def apply_theme(self, palette: Optional[Dict[str, str]] = None) -> None:
+        """به‌روزرسانی همگام استایل تمام چیپ‌های پیوست با یک بار واکشی پالت تم."""
+        pal = palette if isinstance(palette, dict) else get_theme_palette()
         for chip in self._chip_widgets:
-            if hasattr(chip, "apply_theme_style"):
-                chip.apply_theme_style()
+            chip.apply_theme_style(pal)
 
 
 __all__ = [
+    "AttachmentChipWidget",
     "_FallbackAttachmentChipWidget",
     "ChatAttachmentsBar",
 ]

@@ -3,7 +3,8 @@
 (مسیر: ui/assessment/results_view.py)
 
 مسئولیت‌ها:
-۱. پیاده‌سازی `AssessmentShimmerWidget` و نمای انتظار تحلیل هوش مصنوعی (`AssessmentLoadingView`).
+۱. پیاده‌سازی `AssessmentShimmerWidget` (با کش رنگ‌های تم خارج از `paintEvent` و صفر کوئری در هر فریم)
+   و نمای انتظار تحلیل هوش مصنوعی (`AssessmentLoadingView`).
 ۲. پیاده‌سازی صفحه وب سفارشی `AssessmentResultsWebPage` برای رهگیری لینک‌های عملیاتی کارنامه.
 ۳. پیاده‌سازی `AssessmentResultsView` شامل `QWebEngineView`، دکمه عملیاتی هوشمند صعود/نزول سطح
    (`promote` / `demote`)، دکمه آزمون مجدد و دکمه بازگشت به چت.
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt, QUrl, QUrlQuery, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, Qt, QUrl, QUrlQuery, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -26,14 +27,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from data import storage
+from ui import widgets as ui_widgets
 from ui.assessment.engine import (
     TIER_SHORT_LABELS,
     normalize_tier_key,
     resolve_recommended_tier_action,
 )
 from ui.assessment.results_renderer import RESOURCES_DIR, write_results_runtime_html
-from ui.widgets import ACCENTS
 
 
 class AssessmentResultsWebPage(QWebEnginePage):
@@ -59,12 +59,15 @@ class AssessmentResultsWebPage(QWebEnginePage):
 
 
 class AssessmentShimmerWidget(QWidget):
-    """ویجت انیمیشن شیمر اسکلتی برای صفحه انتظار تحلیل هوش مصنوعی."""
+    """ویجت انیمیشن شیمر اسکلتی برای صفحه انتظار تحلیل هوش مصنوعی (بدون کوئری در paintEvent)."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setFixedHeight(210)
         self._offset = 0.0
+        self._base_color: QColor = QColor("#25252d")
+        self._highlight_color: QColor = QColor(229, 56, 59, 65)
+
         self.anim = QVariantAnimation(self)
         self.anim.setDuration(1400)
         self.anim.setStartValue(0.0)
@@ -72,7 +75,23 @@ class AssessmentShimmerWidget(QWidget):
         self.anim.setLoopCount(-1)
         self.anim.valueChanged.connect(self._on_anim_step)
 
+        self.refresh_theme_colors()
+
+    def refresh_theme_colors(self, palette: Optional[Dict[str, Any]] = None) -> None:
+        """به‌روزرسانی و کش رنگ‌های شیمر از پالت واحد تم (خارج از حلقه فریم‌محور paintEvent)."""
+        pal = palette if isinstance(palette, dict) else ui_widgets.get_theme_palette()
+        is_dark = pal.get("theme_mode", "dark") == "dark"
+
+        self._base_color = QColor("#25252d" if is_dark else "#e5e7eb")
+        hi_c = QColor(str(pal.get("accent") or "#e5383b"))
+        if not hi_c.isValid():
+            hi_c = QColor("#e5383b")
+        hi_c.setAlpha(65 if is_dark else 45)
+        self._highlight_color = hi_c
+        self.update()
+
     def start(self) -> None:
+        self.refresh_theme_colors()
         if self.anim.state() != QVariantAnimation.State.Running:
             self.anim.start()
 
@@ -83,24 +102,21 @@ class AssessmentShimmerWidget(QWidget):
         self._offset = float(val)
         self.update()
 
+    def changeEvent(self, event) -> None:
+        if event is not None and event.type() == QEvent.Type.StyleChange:
+            self.refresh_theme_colors()
+        super().changeEvent(event)
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        theme_mode, accent = storage.get_effective_theme_settings()
-        is_dark = theme_mode == "dark"
-        ac = ACCENTS.get(accent, ACCENTS["red"])
-
-        base_c = QColor("#25252d" if is_dark else "#e5e7eb")
-        hi_c = QColor(ac["base"])
-        hi_c.setAlpha(65 if is_dark else 45)
-
         w = self.width()
         grad = QLinearGradient(0, 0, w, 0)
         pos = self._offset
-        grad.setColorAt(max(0.0, pos - 0.3), base_c)
-        grad.setColorAt(pos, hi_c)
-        grad.setColorAt(min(1.0, pos + 0.3), base_c)
+        grad.setColorAt(max(0.0, pos - 0.3), self._base_color)
+        grad.setColorAt(pos, self._highlight_color)
+        grad.setColorAt(min(1.0, pos + 0.3), self._base_color)
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(grad)
@@ -158,6 +174,12 @@ class AssessmentLoadingView(QWidget):
 
     def stop_loading(self) -> None:
         self.shimmer_widget.stop()
+
+    def apply_theme(self, palette: Optional[Dict[str, Any]] = None) -> None:
+        """همگام‌سازی رنگ‌های شیمر صفحه انتظار با پالت تم فعال."""
+        self.shimmer_widget.refresh_theme_colors(palette)
+
+    reload_theme = apply_theme
 
 
 class AssessmentResultsView(QWidget):

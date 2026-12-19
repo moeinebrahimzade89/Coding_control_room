@@ -2,13 +2,15 @@
 لایه هسته و منطق برنامه (Core Layer) - موتور ساب‌ایجنت حافظه بلندمدت میان‌چتی
 (مسیر: core/api/memory_tasks.py)
 
-مسئولیت‌ها (کاملاً بدون وابستگی به PySide6):
-۱. پاک‌سازی قطعی پیام‌های همگام‌نشده از بلوک‌های کد فنس‌شده، تصاویر Base64 و اجزای Generative UI
-   (`_sanitize_messages_for_memory`).
+مسئولیت‌ها (کاملاً بدون وابستگی به PySide6 یا utils.file_processor):
+۱. پاک‌سازی قطعی و یک‌باره پیام‌های همگام‌نشده از بلوک‌های کد فنس‌شده، تصاویر Base64،
+   پیوست‌های `<attached_file>` و اجزای Generative UI (`_sanitize_messages_for_memory` /
+   `sanitize_messages_for_memory`).
 ۲. دسته‌بندی متناسب با پنجره متنی مدل (`_chunk_sanitized_messages`) و قالب‌بندی زمانی مکالمه.
-۳. فراخوانی مدل سریع/اقتصادی با زنجیره Fallback ایمن و دمای پایین (`_call_memory_consolidator_llm` و `update_user_memory`).
-4. منطق همگام‌سازی تک‌گفتگو (`sync_single_chat_memory`) و همگام‌سازی کامل تاریخچه (`sync_all_unsynced_chats_memory`)
-   با قفل Mutex سراسری (`_MEMORY_SYNC_MUTEX`) برای مصرف مستقیم در `MemorySyncWorker`.
+۳. فراخوانی مدل سریع/اقتصادی با زنجیره Fallback ایمن و دمای پایین (`_call_memory_consolidator_llm`
+   و `update_user_memory` / `consolidate_user_memory` با پشتیبانی از `pre_sanitized=True`).
+4. همگام‌سازی تک‌گفتگو (`sync_single_chat_memory`) و همگام‌سازی کامل تاریخچه (`sync_all_unsynced_chats_memory`)
+   بدون پاک‌سازی مضاعف و با حفظ دقیق `last_memory_msg_id` از روی پیام‌های خام.
 """
 
 from __future__ import annotations
@@ -31,11 +33,6 @@ from core.prompts import (
     strip_user_memory_from_prompt,
 )
 from data import storage
-
-try:
-    from utils.file_processor import strip_attached_file_tags_for_display
-except ImportError:
-    strip_attached_file_tags_for_display = None
 
 
 # الگوهای پاک‌سازی قطعی کدهای فنس‌شده و تگ‌های غیرمتنی پیش از ارسال به ساب‌ایجنت حافظه
@@ -89,11 +86,8 @@ def _sanitize_messages_for_memory(messages: List[Dict[str, Any]]) -> List[Dict[s
             continue
 
         text = _THINK_TAG_RE.sub("", text)
-        if "<attached_file" in text:
-            if strip_attached_file_tags_for_display is not None:
-                text = strip_attached_file_tags_for_display(text)
-            else:
-                text = _ATTACHED_FILE_TAG_RE.sub("", text)
+        if "<attached_file" in text.lower():
+            text = _ATTACHED_FILE_TAG_RE.sub("", text)
 
         text, _ = parse_generative_ui(text)
         text = _EXTRA_GEN_UI_XML_RE.sub("", text)
@@ -122,6 +116,10 @@ def _sanitize_messages_for_memory(messages: List[Dict[str, Any]]) -> List[Dict[s
         sanitized.append(entry)
 
     return sanitized
+
+
+# نام عمومی معادل برای استفاده خوانا و تست‌ها
+sanitize_messages_for_memory = _sanitize_messages_for_memory
 
 
 def _format_sanitized_messages_transcript(sanitized_messages: List[Dict[str, Any]]) -> str:
@@ -256,14 +254,25 @@ def _call_memory_consolidator_llm(current_summary: str, transcript_text: str) ->
 def update_user_memory(
     current_summary: str,
     unsynced_messages: List[Dict[str, Any]],
+    *,
+    pre_sanitized: bool = False,
 ) -> Tuple[bool, str]:
     """
     ساب‌ایجنت تجمیع تدریجی حافظه بلندمدت میان‌چتی:
-    ۱. پاک‌سازی پیام‌های ورودی از کدها و اجزای Generative UI.
+    ۱. در حالت پیش‌فرض (`pre_sanitized=False`)، پیام‌های ورودی را از کدها و اجزای Generative UI پاک‌سازی می‌کند؛
+       در حالت `pre_sanitized=True`، بدون اجرای مجدد Regexها مستقیماً لیست ازپیش‌پاک‌سازی‌شده را مصرف می‌نماید.
     ۲. بدون مصرف توکن در صورت نبود متن معنادار.
     ۳. پردازش دسته‌ای با دمای 0.2 و حفظ `last_memory_msg_id` در صورت بروز خطای شبکه.
     """
-    sanitized_messages = _sanitize_messages_for_memory(unsynced_messages)
+    if pre_sanitized:
+        sanitized_messages = (
+            [m for m in unsynced_messages if isinstance(m, dict)]
+            if isinstance(unsynced_messages, list)
+            else []
+        )
+    else:
+        sanitized_messages = _sanitize_messages_for_memory(unsynced_messages)
+
     if not sanitized_messages:
         return True, str(current_summary or "").strip()
 
@@ -282,15 +291,23 @@ def update_user_memory(
     return True, running_summary
 
 
+# نام عمومی معادل برای سازگاری کامل با مستندات فنی و تست‌ها
+consolidate_user_memory = update_user_memory
+
+
 def sync_single_chat_memory(
     chat_id: str,
     is_cancelled_cb: Optional[Callable[[], bool]] = None,
 ) -> Tuple[bool, str, str, bool]:
-    """همگام‌سازی افزایشی یک گفتگو؛ خروجی: `(success, summary_or_err, status_msg, did_change)`."""
+    """
+    همگام‌سازی افزایشی یک گفتگو با دقیقاً یک بار پاک‌سازی پیام‌ها و حفظ دقیق `last_msg_id`
+    از روی لیست خام اولیه (تا پیام‌های صرفاً کدی انتهای گفتگو نیز همگام‌شده علامت بخورند).
+    """
     unsynced = storage.get_unsynced_messages(chat_id)
     if not unsynced:
         return True, storage.get_user_memory(), "پیام جدیدی برای همگام‌سازی در این گفتگو وجود ندارد.", False
 
+    # محاسبه قطعی شناسه آخرین پیام از روی لیست خام پیش از حذف پیام‌های صرفاً کدی
     last_msg_id = max(int(m.get("msg_id", 0) or 0) for m in unsynced)
     current_summary = storage.get_user_memory()
 
@@ -299,7 +316,7 @@ def sync_single_chat_memory(
         storage.mark_chat_memory_synced(chat_id, last_msg_id)
         return True, current_summary, "پیام‌های اخیر فاقد متن جدید برای ثبت در حافظه بودند.", False
 
-    ok, new_summary_or_err = update_user_memory(current_summary, unsynced)
+    ok, new_summary_or_err = update_user_memory(current_summary, sanitized, pre_sanitized=True)
     if not ok:
         return False, new_summary_or_err, "خطا در ارتباط با ساب‌ایجنت حافظه؛ پیام‌ها برای تلاش بعدی حفظ شدند.", False
 
@@ -316,7 +333,8 @@ def sync_all_unsynced_chats_memory(
 ) -> Tuple[bool, str, str, bool]:
     """
     ساخت اولیه تاریخچه (Bootstrapping) یا همگام‌سازی دستی کامل:
-    پردازش چت‌های همگام‌نشده از قدیمی‌ترین به جدیدترین در دسته‌های متناسب با پنجره متنی مدل.
+    پردازش چت‌های همگام‌نشده از قدیمی‌ترین به جدیدترین با دقیقاً یک بار پاک‌سازی پیام‌ها
+    و حفظ قطعی `latest_msg_id` خام هر گفتگو.
     """
     pending_chats = storage.get_all_unsynced_chats()
     current_summary = storage.get_user_memory()
@@ -367,7 +385,7 @@ def sync_all_unsynced_chats_memory(
         for _, _, s_msgs in batch:
             combined_msgs.extend(s_msgs)
 
-        ok, result_or_err = update_user_memory(running_summary, combined_msgs)
+        ok, result_or_err = update_user_memory(running_summary, combined_msgs, pre_sanitized=True)
         if not ok:
             return False, result_or_err, "خطای شبکه هنگام به‌روزرسانی حافظه؛ داده‌های همگام‌نشده حفظ شدند.", any_changed
 
@@ -395,11 +413,13 @@ __all__ = [
     "_MEMORY_SYNC_MUTEX",
     "_MEMORY_BATCH_MAX_CHARS",
     "_sanitize_messages_for_memory",
+    "sanitize_messages_for_memory",
     "_format_sanitized_messages_transcript",
     "_chunk_sanitized_messages",
     "_clean_memory_subagent_output",
     "_call_memory_consolidator_llm",
     "update_user_memory",
+    "consolidate_user_memory",
     "sync_single_chat_memory",
     "sync_all_unsynced_chats_memory",
 ]

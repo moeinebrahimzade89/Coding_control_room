@@ -1,11 +1,13 @@
 """
-لایه مدیریت داده‌ها (Data Layer) - ریپازیتوری پروفایل مهارتی آزمون تعیین سطح (مسیر: data/repositories/assessments_repo.py)
+لایه مدیریت داده‌ها (Data Layer) - ریپازیتوری پروفایل مهارتی آزمون تعیین سطح
+(مسیر: data/repositories/assessments_repo.py)
 
 مسئولیت‌ها:
 ۱. استانداردسازی، ارتقای خودکار کارنامه‌های قدیمی ۳ سطحی به ساختار ۵ سطحی و ادغام هوشمند (Merge)
-   نتایج نوبت‌های مختلف آزمون تعیین سطح جهت حفظ تاریخچه تمام زبان‌ها و مهارت‌ها.
+   نتایج نوبت‌های مختلف آزمون تعیین سطح با اتکای یکپارچه به منبع واحد حقیقت (`data/question_bank.py`).
 ۲. ذخیره، بازیابی، بررسی وجود و پاک‌سازی پروفایل مهارتی در جدول `settings` SQLite
-   (`save_skill_profile`، `get_skill_profile`، `has_skill_profile`، `clear_skill_profile`).
+   (`save_skill_profile`، `get_skill_profile`، `has_skill_profile`، `clear_skill_profile`)
+   همراه با ابطال خودکار کش تنظیمات برای کلید `use_skill_profile_in_chat`.
 ۳. مدیریت ماندگار کلید کنترل ارسال نتایج آزمون در چت‌ها (`use_skill_profile_in_chat`).
 """
 
@@ -16,74 +18,32 @@ import sqlite3
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from data.question_bank import (
+    CATEGORY_ALIASES,
+    CATEGORY_DISPLAY_NAMES,
+    FIVE_TIER_FA_LABELS,
+    VALID_LEVELS,
+    canonical_category_key,
+    compute_tier_recommendation,
+    get_adjacent_level,
+    normalize_level,
+)
 from data.repositories.connection import _get_connection
-from data.repositories.settings_repo import get_setting, set_setting
+from data.repositories.settings_repo import (
+    get_setting,
+    invalidate_setting_cache,
+    set_setting,
+)
 
 
 # کلید استاندارد تنظیم وضعیت ارسال نتایج آزمون به مدل در چت‌ها ("1" روشن / "0" خاموش)
 USE_SKILL_PROFILE_SETTING_KEY: str = "use_skill_profile_in_chat"
 
-_FIVE_TIER_VALID_KEYS = ("novice", "beginner", "intermediate", "advanced", "expert")
-
-_FIVE_TIER_FA_LABELS: Dict[str, str] = {
-    "novice": "تازه‌کار",
-    "beginner": "مبتدی",
-    "intermediate": "متوسط",
-    "advanced": "پیشرفته",
-    "expert": "متخصص",
-}
-
-_CATEGORY_CANONICAL_ALIASES: Dict[str, str] = {
-    "py": "python",
-    "python": "python",
-    "python3": "python",
-    "پایتون": "python",
-    "c": "c",
-    "c_lang": "c",
-    "سی": "c",
-    "cpp": "cpp",
-    "c++": "cpp",
-    "cxx": "cpp",
-    "سی پلاس پلاس": "cpp",
-    "سی‌پلاس‌پلاس": "cpp",
-    "js": "javascript",
-    "javascript": "javascript",
-    "جاوااسکریپت": "javascript",
-    "جاوا اسکریپت": "javascript",
-    "java": "java",
-    "جاوا": "java",
-    "html": "html_css",
-    "css": "html_css",
-    "html/css": "html_css",
-    "html / css": "html_css",
-    "html & css": "html_css",
-    "html-css": "html_css",
-    "html_css": "html_css",
-    "rust": "rust",
-    "rs": "rust",
-    "راست": "rust",
-    "git": "git",
-    "گیت": "git",
-    "github": "github",
-    "gh": "github",
-    "گیت‌هاب": "github",
-    "گیتهاب": "github",
-    "docker": "docker",
-    "داکر": "docker",
-}
-
-_CANONICAL_DISPLAY_NAMES: Dict[str, str] = {
-    "python": "Python",
-    "c": "C",
-    "cpp": "C++",
-    "javascript": "JavaScript",
-    "java": "Java",
-    "html_css": "HTML",
-    "rust": "Rust",
-    "git": "Git",
-    "github": "GitHub",
-    "docker": "Docker",
-}
+# نام‌های معادل سازگار با Facade (`data/storage.py`) متصل به منبع واحد حقیقت
+_FIVE_TIER_VALID_KEYS = VALID_LEVELS
+_FIVE_TIER_FA_LABELS = FIVE_TIER_FA_LABELS
+_CATEGORY_CANONICAL_ALIASES = CATEGORY_ALIASES
+_CANONICAL_DISPLAY_NAMES = CATEGORY_DISPLAY_NAMES
 
 
 # ===================================================================
@@ -91,83 +51,23 @@ _CANONICAL_DISPLAY_NAMES: Dict[str, str] = {
 # ===================================================================
 
 def _canonical_category_key(raw_name: Any, raw_category: Any = None) -> str:
-    """
-    تبدیل نام زبان یا مهارت به کلید یکتا و استاندارد برای جلوگیری از ایجاد رکوردهای تکراری
-    هنگام ادغام نتایج نوبت‌های مختلف آزمون (مثلاً ادغام 'HTML / CSS' با 'HTML' یا 'html_css').
-    """
-    for candidate in (raw_category, raw_name):
-        if candidate is None:
-            continue
-        cleaned = str(candidate).strip().lower()
-        if not cleaned:
-            continue
-        if cleaned in _CATEGORY_CANONICAL_ALIASES:
-            return _CATEGORY_CANONICAL_ALIASES[cleaned]
-    return str(raw_name or raw_category or "").strip().lower()
+    """تبدیل نام زبان یا مهارت به کلید یکتا و استاندارد از طریق `data.question_bank`."""
+    return canonical_category_key(raw_name, raw_category)
 
 
 def _normalize_storage_tier_key(raw_level: Any, fallback_score: Optional[float] = None) -> str:
-    """
-    تبدیل ایمن نام سطح (انگلیسی یا فارسی، ۵ سطحی جدید یا ۳ سطحی قدیمی) به کلید استاندارد ۵ سطحی.
-    در صورت ابهام، از امتیاز عددی (`fallback_score`) برای تعیین دقیق سطح استفاده می‌کند.
-    """
-    if raw_level:
-        val = str(raw_level).strip().lower()
-        if val in _FIVE_TIER_VALID_KEYS:
-            return val
-        fa_map = {
-            "تازه کار": "novice",
-            "تازه‌کار": "novice",
-            "مقدماتی": "novice",
-            "مبتدی": "beginner",
-            "متوسط": "intermediate",
-            "متوسط رو به بالا": "intermediate",
-            "پیشرفته": "advanced",
-            "متخصص": "expert",
-            "ارشد": "expert",
-        }
-        for fa_k, en_v in fa_map.items():
-            if fa_k in val:
-                return en_v
-
-    if fallback_score is not None:
-        try:
-            sc = float(fallback_score)
-            if sc >= 85:
-                return "expert"
-            if sc >= 70:
-                return "advanced"
-            if sc >= 50:
-                return "intermediate"
-            if sc >= 30:
-                return "beginner"
-            return "novice"
-        except (ValueError, TypeError):
-            pass
-
-    return "intermediate"
+    """تبدیل ایمن نام سطح (انگلیسی یا فارسی) یا امتیاز عددی به کلید استاندارد ۵ سطحی."""
+    return normalize_level(raw_level, default="intermediate", fallback_score=fallback_score)
 
 
 def _compute_storage_tier_recommendation(score: float, target_tier: str) -> str:
     """محاسبه وضعیت صعود/تثبیت/نزول (promote بالای ۸۵، demote زیر ۳۰، stay بین ۳۰ تا ۸۵)."""
-    norm_tier = _normalize_storage_tier_key(target_tier, score)
-    if score > 85 and norm_tier != "expert":
-        return "promote"
-    if score < 30 and norm_tier != "novice":
-        return "demote"
-    return "stay"
+    return compute_tier_recommendation(score, target_tier)
 
 
 def _get_storage_adjacent_tier(target_tier: str, rec: str) -> str:
-    """محاسبه کلید سطح بعدی/قبلی بر اساس وضعیت promote یا demote."""
-    norm_tier = _normalize_storage_tier_key(target_tier)
-    idx = _FIVE_TIER_VALID_KEYS.index(norm_tier)
-    rec_clean = str(rec or "stay").strip().lower()
-    if rec_clean == "promote" and idx < len(_FIVE_TIER_VALID_KEYS) - 1:
-        return _FIVE_TIER_VALID_KEYS[idx + 1]
-    if rec_clean == "demote" and idx > 0:
-        return _FIVE_TIER_VALID_KEYS[idx - 1]
-    return norm_tier
+    """محاسبه کلید سطح بعدی/قبلی بر اساس وضعیت promote یا demote (در حالت stay همان سطح را برمی‌گرداند)."""
+    return get_adjacent_level(target_tier, rec) or normalize_level(target_tier)
 
 
 def _normalize_score_item(
@@ -383,7 +283,7 @@ def save_skill_profile(profile_data: dict, merge_with_existing: bool = True) -> 
     - در حالت پیش‌فرض (`merge_with_existing=True`)، پروفایل قبلی پاک نمی‌شود؛ بلکه نتایج جدید
       با داده‌های قبلی SQLite ادغام (Merge) می‌گردند.
     - در صورت ثبت اولین کارنامه و نبود کلید `use_skill_profile_in_chat` در دیتابیس،
-      مقدار پیش‌فرض `"1"` ثبت می‌شود.
+      مقدار پیش‌فرض `"1"` ثبت و کش تنظیمات فوراً باطل می‌شود.
     """
     if not isinstance(profile_data, dict) or not profile_data:
         return False
@@ -419,6 +319,7 @@ def save_skill_profile(profile_data: dict, merge_with_existing: bool = True) -> 
                     "INSERT INTO settings (key, value) VALUES (?, ?)",
                     (USE_SKILL_PROFILE_SETTING_KEY, "1"),
                 )
+        invalidate_setting_cache(USE_SKILL_PROFILE_SETTING_KEY)
         return True
     except (sqlite3.Error, TypeError, ValueError):
         return False
@@ -480,13 +381,14 @@ def set_use_skill_profile_in_chat(enabled: bool) -> None:
 
 
 def clear_skill_profile() -> None:
-    """حذف پروفایل مهارتی ذخیره‌شده و بازنشانی وضعیت ارسال آن در دیتابیس."""
+    """حذف پروفایل مهارتی ذخیره‌شده، بازنشانی وضعیت ارسال آن در دیتابیس و ابطال کش تنظیمات."""
     try:
         with _get_connection() as conn:
             conn.execute(
                 "DELETE FROM settings WHERE key IN ('user_skill_profile', 'user_skill_profile_updated_at', ?)",
                 (USE_SKILL_PROFILE_SETTING_KEY,),
             )
+        invalidate_setting_cache(USE_SKILL_PROFILE_SETTING_KEY)
     except sqlite3.Error:
         pass
 

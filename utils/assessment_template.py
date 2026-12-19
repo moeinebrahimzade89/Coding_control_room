@@ -8,9 +8,9 @@
   - `results.js`
 
 ویژگی‌ها:
-- رندر واکنش‌گرا برای ۱ تا ۴ دسته (۰-۱ زبان + ۰-۳ مهارت).
-- ساخت بنر پیشنهاد تغییر سطح دقیقاً برای دسته‌های آزمون‌داده‌شده در نوبت جاری.
-- نمایش شفاف سوابق تجمیعی ادغام‌شده از نوبت‌های قبلی در SQLite.
+- اتکای یکپارچه به منبع واحد حقیقت `data/question_bank.py` برای سطوح ۵ گانه، رنگ‌ها و آستانه صعود/نزول.
+- بررسی وجود و غیرخالی بودن تمام فایل‌های قالب جهت جلوگیری قطعی از رندر صفحه سفید.
+- پشتیبانی از مسیرهای حالت سورس پایتون و حالت بسته‌بندی‌شده (`PyInstaller`).
 - جایگذاری صرفاً با `.replace()` و تزریق داده‌های JS از طریق `json.dumps` بدون تداخل آکولاد.
 """
 
@@ -18,105 +18,97 @@ from __future__ import annotations
 
 import html
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
+from data.question_bank import (
+    LEVEL_METADATA,
+    SKILL_CATEGORIES,
+    VALID_LEVELS,
+    canonical_category_key,
+    compute_tier_recommendation,
+    get_adjacent_level,
+    normalize_level,
+)
+
 
 # ===================================================================
-# مسیر پوشه قالب‌های ارزیابی و ثابت‌های استاندارد ۵ سطحی
+# مسیر پوشه قالب‌های ارزیابی و ثابت‌های استاندارد ۵ سطحی (متصل به SSOT)
 # ===================================================================
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
-ASSESSMENT_TEMPLATES_DIR: Path = PROJECT_ROOT / "resources" / "templates" / "assessment"
 
+
+def _resolve_assessment_templates_dir() -> Path:
+    """
+    تشخیص مسیر دقیق پوشه `resources/templates/assessment/` در هر دو حالت سورس پایتون
+    و فایل اجرایی بسته‌بندی‌شده (`PyInstaller` با `sys._MEIPASS`).
+    """
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent / "resources" / "templates" / "assessment"
+        if exe_dir.is_dir():
+            return exe_dir
+        meipass_raw = getattr(sys, "_MEIPASS", None)
+        if meipass_raw:
+            bundled_dir = Path(meipass_raw).resolve() / "resources" / "templates" / "assessment"
+            if bundled_dir.is_dir():
+                return bundled_dir
+        return exe_dir
+    return PROJECT_ROOT / "resources" / "templates" / "assessment"
+
+
+ASSESSMENT_TEMPLATES_DIR: Path = _resolve_assessment_templates_dir()
+
+# ساخت یکپارچه پالت ۵ سطحی از منبع واحد حقیقت در data/question_bank.py
 FIVE_TIER_PALETTE_META = [
-    ("novice",       "تازه‌کار", "#06b6d4"),
-    ("beginner",     "مبتدی",    "#3b82f6"),
-    ("intermediate", "متوسط",    "#10b981"),
-    ("advanced",     "پیشرفته",  "#f59e0b"),
-    ("expert",       "متخصص",    "#a855f7"),
+    (
+        lvl,
+        str(LEVEL_METADATA[lvl]["title_fa"]),
+        str(LEVEL_METADATA[lvl]["badge_color"]),
+    )
+    for lvl in VALID_LEVELS
 ]
 
-FIVE_TIER_LABELS_MAP = {k: lbl for k, lbl, _ in FIVE_TIER_PALETTE_META}
-FIVE_TIER_COLOR_MAP = {k: col for k, _, col in FIVE_TIER_PALETTE_META}
-FIVE_TIER_ORDER = [k for k, _, _ in FIVE_TIER_PALETTE_META]
+FIVE_TIER_LABELS_MAP: Dict[str, str] = {k: lbl for k, lbl, _ in FIVE_TIER_PALETTE_META}
+FIVE_TIER_COLOR_MAP: Dict[str, str] = {k: col for k, _, col in FIVE_TIER_PALETTE_META}
+FIVE_TIER_ORDER: List[str] = list(VALID_LEVELS)
 
-_TEMPLATE_CAT_ALIASES = {
-    "py": "python",
-    "python": "python",
-    "c": "c",
-    "cpp": "cpp",
-    "c++": "cpp",
-    "js": "javascript",
-    "javascript": "javascript",
-    "java": "java",
-    "html": "html_css",
-    "html/css": "html_css",
-    "html / css": "html_css",
-    "html & css": "html_css",
-    "html_css": "html_css",
-    "rust": "rust",
-    "git": "git",
-    "github": "github",
-    "docker": "docker",
-}
-
-_TEMPLATE_SKILL_KEYS = {"git", "github", "docker"}
+_TEMPLATE_SKILL_KEYS = set(SKILL_CATEGORIES)
 
 
 def _read_assessment_asset(filename: str) -> str:
-    """خواندن ایمن فایل قالب از پوشه `resources/templates/assessment/` با انکودینگ UTF-8."""
+    """
+    خواندن ایمن فایل قالب از پوشه `resources/templates/assessment/` با انکودینگ UTF-8.
+    در صورت نبود فایل یا خالی بودن محتوای آن، استثنا پرتاب می‌کند تا Fallback فعال شود
+    و هرگز صفحه سفید رندر نگردد.
+    """
     target = ASSESSMENT_TEMPLATES_DIR / filename
     if not target.is_file():
         raise FileNotFoundError(
             f"فایل قالب کارنامه آزمون یافت نشد: {target}"
         )
-    return target.read_text(encoding="utf-8")
+    content = target.read_text(encoding="utf-8")
+    if not content.strip():
+        raise ValueError(
+            f"فایل قالب کارنامه آزمون خالی است و نمی‌تواند رندر شود: {target}"
+        )
+    return content
 
 
 def _canonical_template_cat(raw_name: Any, raw_category: Any = None) -> str:
-    """تبدیل نام دسته به کلید یکتا جهت تفکیک دقیق دسته‌های نوبت جاری از سوابق قبلی."""
-    for candidate in (raw_category, raw_name):
-        if candidate is None:
-            continue
-        cleaned = str(candidate).strip().lower()
-        if cleaned:
-            return _TEMPLATE_CAT_ALIASES.get(cleaned, cleaned)
-    return ""
+    """تبدیل نام دسته به کلید یکتا از طریق `data.question_bank.canonical_category_key`."""
+    return canonical_category_key(raw_name, raw_category)
 
 
 def _resolve_template_tier_key(raw_val: Any, fallback: str = "intermediate") -> str:
-    """تشخیص کلید استاندارد ۵ سطحی (novice تا expert) از روی مقدار انگلیسی یا فارسی."""
-    if not raw_val:
-        return fallback
-    val = str(raw_val).strip().lower()
-    if val in FIVE_TIER_LABELS_MAP:
-        return val
-    fa_map = {
-        "تازه کار": "novice",
-        "تازه‌کار": "novice",
-        "مقدماتی": "novice",
-        "مبتدی": "beginner",
-        "متوسط": "intermediate",
-        "پیشرفته": "advanced",
-        "متخصص": "expert",
-        "ارشد": "expert",
-    }
-    for fa_k, en_v in fa_map.items():
-        if fa_k in val:
-            return en_v
-    return fallback
+    """تشخیص کلید استاندارد ۵ سطحی (novice تا expert) از طریق `data.question_bank.normalize_level`."""
+    return normalize_level(raw_val, default=fallback)
 
 
 def _get_template_adjacent_tier(curr_tier: str, rec: str) -> str:
-    norm = _resolve_template_tier_key(curr_tier)
-    idx = FIVE_TIER_ORDER.index(norm) if norm in FIVE_TIER_ORDER else 2
-    rec_clean = str(rec or "stay").strip().lower()
-    if rec_clean == "promote" and idx < len(FIVE_TIER_ORDER) - 1:
-        return FIVE_TIER_ORDER[idx + 1]
-    if rec_clean == "demote" and idx > 0:
-        return FIVE_TIER_ORDER[idx - 1]
-    return ""
+    """دریافت کلید سطح مجاور برای promote/demote (یا رشته خالی در حالت stay)."""
+    return get_adjacent_level(curr_tier, rec) or ""
 
 
 def _normalize_dashboard_score_entry(
@@ -141,10 +133,7 @@ def _normalize_dashboard_score_entry(
     it_col = FIVE_TIER_COLOR_MAP.get(it_tier, accent_color)
     it_rec = str(item.get("tier_recommendation", "")).strip().lower()
     if it_rec not in ("promote", "stay", "demote"):
-        it_rec = (
-            "promote" if (sc > 85 and it_tier != "expert")
-            else ("demote" if (sc < 30 and it_tier != "novice") else "stay")
-        )
+        it_rec = compute_tier_recommendation(sc, it_tier)
 
     adj_lvl = str(item.get("recommended_level") or "").strip().lower()
     if adj_lvl not in FIVE_TIER_LABELS_MAP or adj_lvl == it_tier:
@@ -317,12 +306,7 @@ def build_assessment_results_html(profile_data: Dict[str, Any], theme_tokens: Di
     # =========================================================================
     raw_rec = str(profile.get("tier_recommendation", "")).strip().lower()
     if raw_rec not in ("promote", "stay", "demote"):
-        if overall_score > 85 and target_tier_key != "expert":
-            raw_rec = "promote"
-        elif overall_score < 30 and target_tier_key != "novice":
-            raw_rec = "demote"
-        else:
-            raw_rec = "stay"
+        raw_rec = compute_tier_recommendation(overall_score, target_tier_key)
 
     adjacent_tier_key = str(profile.get("recommended_next_level") or "").strip().lower()
     if adjacent_tier_key not in FIVE_TIER_LABELS_MAP or adjacent_tier_key == target_tier_key:
@@ -598,21 +582,30 @@ def build_assessment_results_html(profile_data: Dict[str, Any], theme_tokens: Di
         f"            --gauge-glow: {gauge_color}55;",
         f"            --gauge-circumference: {circumference};",
         f"            --gauge-dash-offset: {dash_offset};",
+        f"            --bar-chart-height: {bar_chart_height}px;",
     ])
+    root_vars_block = f":root {{\n{root_vars_css}\n        }}"
 
-    assessment_data_json = json.dumps(
-        {
-            "radar": {"labels": radar_labels, "values": radar_values},
-            "bars": ordered_bars,
-        },
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
+    assessment_data_json = (
+        json.dumps(
+            {
+                "radar": {"labels": radar_labels, "values": radar_values},
+                "bars": ordered_bars,
+            },
+            ensure_ascii=False,
+        )
+        .replace("</", "<\\/")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+    assessment_data_init = f"window.__ASSESSMENT_DATA__ = {assessment_data_json};"
 
     base_html = _read_assessment_asset("results.html")
     css_text = _read_assessment_asset("results.css")
     js_text = _read_assessment_asset("results.js")
 
     replacements = {
+        "/* __ASSESSMENT_ROOT_VARS_BLOCK__ */": root_vars_block,
         "/* __ASSESSMENT_ROOT_VARS__ */": root_vars_css,
         "/* __ASSESSMENT_STYLE__ */": css_text,
         "__OVERALL_SCORE__": str(overall_score),
@@ -630,6 +623,7 @@ def build_assessment_results_html(profile_data: Dict[str, Any], theme_tokens: Di
         "<!-- __COMPARISON_ROWS_HTML__ -->": "".join(comparison_rows_html),
         "<!-- __STRENGTHS_HTML__ -->": strengths_html,
         "<!-- __WEAKNESSES_HTML__ -->": weaknesses_html,
+        "/* __ASSESSMENT_DATA_INIT__ */": assessment_data_init,
         "/* __ASSESSMENT_DATA_JSON__ */": assessment_data_json,
         "/* __ASSESSMENT_SCRIPT__ */": js_text,
     }

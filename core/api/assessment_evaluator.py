@@ -2,13 +2,13 @@
 لایه هسته و منطق برنامه (Core Layer) - موتور ارزیاب آزمون تعیین سطح ۵ سطحی
 (مسیر: core/api/assessment_evaluator.py)
 
-مسئولیت‌ها (کاملاً بدون وابستگی به PySide6):
+مسئولیت‌ها (کاملاً بدون وابستگی به PySide6 و متصل به منبع واحد حقیقت در data/question_bank.py):
 ۱. اعتبارسنجی قطعی ظرفیت آزمون (۰-۱ زبان، ۰-۳ مهارت، سقف ۲۵ سوال) و نرمال‌سازی Payload
-   (`validate_and_normalize_exam_payload`).
+   (`validate_and_normalize_exam_payload`) بر پایه `data.question_bank`.
 ۲. فشرده‌سازی هوشمند Payload آزمون پیش از ارسال به مدل ارزیاب (`_build_compressed_evaluator_payload`).
 ۳. فراخوانی مدل ارزیاب با دمای پایین (0.2) و Fallback خودکار میان سرور اصلی و Groq (`evaluate_skill_assessment`).
-۴. راستی‌آزمایی ریاضی پس از دریافت پاسخ مدل با `compute_deterministic_score` برای تضمین ۱۰۰٪ دقت امتیاز
-   و قانون آستانه صعود/نزول (`promote` / `stay` / `demote`).
+۴. پارس ایمن خروجی مدل از طریق `safe_parse_json_block` و راستی‌آزمایی ریاضی پس از دریافت پاسخ
+   با `data.question_bank.compute_deterministic_score` جهت تضمین ۱۰۰٪ یکپارچگی امتیاز و آستانه صعود/نزول.
 """
 
 from __future__ import annotations
@@ -17,147 +17,78 @@ import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import config
 from core.api.errors import mask_sensitive_text
 from core.api.models_registry import get_groq_model_name, resolve_model_id
 from core.api.providers import get_groq_client, get_main_client
-from core.api.stream_parser import _sanitize_and_parse_json
+from core.api.stream_parser import safe_parse_json_block
 from core.prompts import ASSESSMENT_EVALUATOR_PROMPT
-
-try:
-    from data import question_bank
-except ImportError:
-    question_bank = None
-
-
-# ===================================================================
-# ۱. ثابت‌های ظرفیت آزمون و نگاشت‌های استاندارد ۵ سطحی
-# ===================================================================
-
-MAX_LANGUAGES_PER_EXAM: int = getattr(question_bank, "MAX_LANGUAGES_PER_EXAM", 1)
-MAX_SKILLS_PER_EXAM: int = getattr(question_bank, "MAX_SKILLS_PER_EXAM", 3)
-QUESTIONS_PER_LANGUAGE: int = getattr(question_bank, "QUESTIONS_PER_LANGUAGE", 10)
-QUESTIONS_PER_SKILL: int = getattr(question_bank, "QUESTIONS_PER_SKILL", 5)
-MAX_TOTAL_QUESTIONS_PER_EXAM: int = getattr(question_bank, "MAX_TOTAL_QUESTIONS_PER_EXAM", 25)
-
-VALID_ASSESSMENT_TIERS: Tuple[str, ...] = getattr(
-    question_bank,
-    "VALID_LEVELS",
-    ("novice", "beginner", "intermediate", "advanced", "expert"),
+from data.question_bank import (
+    ALL_CATEGORIES,
+    CATEGORY_DISPLAY_NAMES,
+    DEMOTE_THRESHOLD,
+    FIVE_TIER_FA_LABELS,
+    LANGUAGE_CATEGORIES,
+    MAX_LANGUAGES_PER_EXAM,
+    MAX_RAW_SCORE_PER_LANGUAGE,
+    MAX_RAW_SCORE_PER_SKILL,
+    MAX_SKILLS_PER_EXAM,
+    MAX_TOTAL_QUESTIONS_PER_EXAM,
+    MAX_TOTAL_RAW_SCORE_PER_EXAM,
+    PROMOTE_THRESHOLD,
+    QUESTIONS_PER_LANGUAGE,
+    QUESTIONS_PER_SKILL,
+    SKILL_CATEGORIES,
+    SUB_DIFFICULTY_WEIGHTS,
+    VALID_LEVELS,
+    canonical_category_key,
+    compute_deterministic_score,
+    compute_tier_recommendation,
+    get_adjacent_level,
+    normalize_category,
+    normalize_level,
+    validate_exam_selection,
 )
 
-_LANGUAGE_CATEGORY_KEYS: Tuple[str, ...] = getattr(
-    question_bank,
-    "LANGUAGE_CATEGORIES",
-    ("python", "c", "cpp", "javascript", "java", "html_css", "rust"),
-)
 
-_SKILL_CATEGORY_KEYS: Tuple[str, ...] = getattr(
-    question_bank,
-    "SKILL_CATEGORIES",
-    ("git", "github", "docker"),
-)
+# ===================================================================
+# ۱. نام‌های معادل سازگار با Facade (`core/api_client.py` و `core/api/__init__.py`)
+#    تمامی مقادیر مستقیماً از منبع واحد حقیقت (`data/question_bank.py`) تامین می‌شوند.
+# ===================================================================
 
-_CATEGORY_TO_DISPLAY_NAME: Dict[str, str] = {
-    "python": "Python",
-    "c": "C",
-    "cpp": "C++",
-    "javascript": "JavaScript",
-    "java": "Java",
-    "html_css": "HTML",
-    "rust": "Rust",
-    "git": "Git",
-    "github": "GitHub",
-    "docker": "Docker",
-}
-
-_CLAIM_FA_MAP: Dict[str, str] = {
-    "novice": "تازه‌کار",
-    "beginner": "مبتدی",
-    "intermediate": "متوسط",
-    "advanced": "پیشرفته",
-    "expert": "متخصص",
-}
-
-_SUB_DIFF_WEIGHT_FALLBACK: Dict[str, float] = {
-    "easy": 1.0,
-    "medium": 1.5,
-    "hard": 2.0,
-}
+VALID_ASSESSMENT_TIERS: Tuple[str, ...] = VALID_LEVELS
+_LANGUAGE_CATEGORY_KEYS: Tuple[str, ...] = LANGUAGE_CATEGORIES
+_SKILL_CATEGORY_KEYS: Tuple[str, ...] = SKILL_CATEGORIES
+_CATEGORY_TO_DISPLAY_NAME: Dict[str, str] = CATEGORY_DISPLAY_NAMES
+_CLAIM_FA_MAP: Dict[str, str] = FIVE_TIER_FA_LABELS
+_SUB_DIFF_WEIGHT_FALLBACK: Dict[str, float] = SUB_DIFFICULTY_WEIGHTS
 
 
 # ===================================================================
-# ۲. توابع نرمال‌سازی، اعتبارسنجی ظرفیت و فشرده‌سازی Payload
+# ۲. توابع Wrapper سبک روی SSOT، اعتبارسنجی ظرفیت و فشرده‌سازی Payload
 # ===================================================================
 
-def _normalize_category_key(raw_name: Any) -> str:
-    """تبدیل نام نمایشی یا نام مستعار زبان/مهارت به کلید استاندارد ۱۰ گانه."""
-    if question_bank is not None and hasattr(question_bank, "normalize_category"):
-        return question_bank.normalize_category(str(raw_name or ""))
-    val = str(raw_name or "").strip().lower()
-    fallback_aliases = {
-        "c++": "cpp",
-        "html": "html_css",
-        "html/css": "html_css",
-        "html & css": "html_css",
-        "js": "javascript",
-        "py": "python",
-    }
-    return fallback_aliases.get(val, val)
+def _normalize_category_key(raw_name: Any, raw_category: Any = None) -> str:
+    """تبدیل نام نمایشی یا کلید زبان/مهارت به کلید استاندارد ۱۰ گانه از طریق `data.question_bank`."""
+    return canonical_category_key(raw_name, raw_category)
 
 
-def _normalize_tier_key(raw_level: Any, default_tier: str = "intermediate") -> str:
-    """نرمال‌سازی نام انگلیسی یا فارسی سطح به یکی از ۵ کلید استاندارد (novice تا expert)."""
-    if question_bank is not None and hasattr(question_bank, "normalize_level"):
-        return question_bank.normalize_level(str(raw_level or ""), default=default_tier)
-
-    if not raw_level:
-        return default_tier
-    val = str(raw_level).strip().lower()
-    if val in VALID_ASSESSMENT_TIERS:
-        return val
-
-    fa_to_en = {
-        "تازه کار": "novice",
-        "تازه‌کار": "novice",
-        "مقدماتی": "novice",
-        "مبتدی": "beginner",
-        "متوسط": "intermediate",
-        "متوسط رو به بالا": "intermediate",
-        "پیشرفته": "advanced",
-        "متخصص": "expert",
-        "ارشد": "expert",
-    }
-    for fa_k, en_v in fa_to_en.items():
-        if fa_k in val:
-            return en_v
-    return default_tier
+def _normalize_tier_key(
+    raw_level: Any,
+    default_tier: str = "intermediate",
+    fallback_score: Optional[float] = None,
+) -> str:
+    """نرمال‌سازی نام انگلیسی/فارسی سطح به یکی از ۵ کلید استاندارد از طریق `data.question_bank`."""
+    return normalize_level(raw_level, default=default_tier, fallback_score=fallback_score)
 
 
 def _compute_tier_recommendation(score: float, target_level: str) -> str:
-    """محاسبه قطعی قانون آستانه صعود و نزول (`promote` / `stay` / `demote`)."""
-    if question_bank is not None and hasattr(question_bank, "get_tier_recommendation"):
-        rec_info = question_bank.get_tier_recommendation(score, target_level)
-        return str(rec_info.get("status", "stay"))
-
-    norm_tier = _normalize_tier_key(target_level, "intermediate")
-    if score > 85 and norm_tier != "expert":
-        return "promote"
-    if score < 30 and norm_tier != "novice":
-        return "demote"
-    return "stay"
+    """محاسبه قطعی قانون آستانه صعود و نزول (`promote` / `stay` / `demote`) از طریق `data.question_bank`."""
+    return compute_tier_recommendation(score, target_level)
 
 
 def _get_adjacent_tier(current_tier: str, recommendation: str) -> str:
-    """یافتن سطح بعدی یا قبلی بر اساس پیشنهاد promote / demote."""
-    norm_tier = _normalize_tier_key(current_tier, "intermediate")
-    idx = VALID_ASSESSMENT_TIERS.index(norm_tier)
-    rec = str(recommendation or "stay").strip().lower()
-    if rec == "promote" and idx < len(VALID_ASSESSMENT_TIERS) - 1:
-        return VALID_ASSESSMENT_TIERS[idx + 1]
-    if rec == "demote" and idx > 0:
-        return VALID_ASSESSMENT_TIERS[idx - 1]
-    return norm_tier
+    """یافتن کلید سطح بعدی/قبلی بر اساس پیشنهاد promote/demote (در حالت stay همان سطح برگردانده می‌شود)."""
+    return get_adjacent_level(current_tier, recommendation) or normalize_level(current_tier)
 
 
 def _unify_question_type(raw_type: Any) -> str:
@@ -175,7 +106,8 @@ def _unify_question_type(raw_type: Any) -> str:
 def validate_and_normalize_exam_payload(exam_payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     اعتبارسنجی قطعی قوانین ظرفیت آزمون (حداکثر ۱ زبان، حداکثر ۳ مهارت، سقف ۲۵ سوال)
-    و نرمال‌سازی کامل ساختار Payload پیش از ارسال به مدل ارزیاب.
+    بر پایه `data.question_bank.validate_exam_selection` و نرمال‌سازی کامل ساختار Payload
+    پیش از ارسال به مدل ارزیاب.
     """
     if not isinstance(exam_payload, dict):
         raise ValueError("ساختار داده‌های آزمون نامعتبر است.")
@@ -203,14 +135,14 @@ def validate_and_normalize_exam_payload(exam_payload: Dict[str, Any]) -> Dict[st
     claimed_levels_by_cat: Dict[str, str] = {}
     if isinstance(raw_sel_langs, dict):
         for k, v in raw_sel_langs.items():
-            ck = _normalize_category_key(k)
+            ck = normalize_category(k)
             if ck:
-                claimed_levels_by_cat[ck] = _normalize_tier_key(v)
+                claimed_levels_by_cat[ck] = normalize_level(v)
     if isinstance(raw_sel_skills, dict):
         for k, v in raw_sel_skills.items():
-            ck = _normalize_category_key(k)
+            ck = normalize_category(k)
             if ck:
-                claimed_levels_by_cat[ck] = _normalize_tier_key(v)
+                claimed_levels_by_cat[ck] = normalize_level(v)
 
     inferred_langs: List[str] = []
     inferred_skills: List[str] = []
@@ -221,26 +153,27 @@ def validate_and_normalize_exam_payload(exam_payload: Dict[str, Any]) -> Dict[st
         if not isinstance(q, dict):
             continue
 
-        raw_cat = q.get("category") or q.get("topic") or ""
-        cat_key = _normalize_category_key(raw_cat)
-        if cat_key not in _LANGUAGE_CATEGORY_KEYS and cat_key not in _SKILL_CATEGORY_KEYS:
-            alt_cat = _normalize_category_key(q.get("topic") or "")
-            if alt_cat in _LANGUAGE_CATEGORY_KEYS or alt_cat in _SKILL_CATEGORY_KEYS:
+        # اولویت تشخیص دسته با کلید استاندارد category (نه عنوان فارسی topic)
+        cat_key = canonical_category_key(q.get("topic"), q.get("category"))
+        if cat_key not in ALL_CATEGORIES:
+            alt_cat = normalize_category(q.get("topic") or "")
+            if alt_cat in ALL_CATEGORIES:
                 cat_key = alt_cat
             else:
+                raw_label = q.get("category") or q.get("topic") or ""
                 raise ValueError(
-                    f"دسته‌بندی سوال شماره {idx + 1} («{raw_cat}») در فهرست استاندارد سیستم معتبر نیست."
+                    f"دسته‌بندی سوال شماره {idx + 1} («{raw_label}») در فهرست استاندارد سیستم معتبر نیست."
                 )
 
-        if cat_key in _LANGUAGE_CATEGORY_KEYS and cat_key not in inferred_langs:
+        if cat_key in LANGUAGE_CATEGORIES and cat_key not in inferred_langs:
             inferred_langs.append(cat_key)
-        elif cat_key in _SKILL_CATEGORY_KEYS and cat_key not in inferred_skills:
+        elif cat_key in SKILL_CATEGORIES and cat_key not in inferred_skills:
             inferred_skills.append(cat_key)
 
         per_cat_counts[cat_key] = per_cat_counts.get(cat_key, 0) + 1
 
-        display_topic = _CATEGORY_TO_DISPLAY_NAME.get(cat_key, str(q.get("topic") or cat_key))
-        target_lvl = _normalize_tier_key(
+        display_topic = CATEGORY_DISPLAY_NAMES.get(cat_key, str(q.get("topic") or cat_key))
+        target_lvl = normalize_level(
             q.get("target_level")
             or q.get("difficulty")
             or claimed_levels_by_cat.get(cat_key)
@@ -249,10 +182,10 @@ def validate_and_normalize_exam_payload(exam_payload: Dict[str, Any]) -> Dict[st
         claimed_levels_by_cat.setdefault(cat_key, target_lvl)
 
         sub_diff = str(q.get("sub_difficulty") or "medium").strip().lower()
-        if sub_diff not in _SUB_DIFF_WEIGHT_FALLBACK:
+        if sub_diff not in SUB_DIFFICULTY_WEIGHTS:
             sub_diff = "medium"
 
-        default_w = _SUB_DIFF_WEIGHT_FALLBACK[sub_diff]
+        default_w = SUB_DIFFICULTY_WEIGHTS[sub_diff]
         try:
             weight = float(q.get("weight", default_w) or default_w)
         except (ValueError, TypeError):
@@ -299,53 +232,36 @@ def validate_and_normalize_exam_payload(exam_payload: Dict[str, Any]) -> Dict[st
             "ai_rubric": str(q.get("ai_rubric") or "").strip(),
         })
 
+    # اعتبارسنجی قطعی ظرفیت (۰-۱ زبان، ۰-۳ مهارت، حداقل ۱ دسته) از منبع واحد حقیقت
     all_langs_to_check = list(dict.fromkeys(declared_lang_keys + inferred_langs))
     all_skills_to_check = list(dict.fromkeys(declared_skill_keys + inferred_skills))
-
-    if question_bank is not None and hasattr(question_bank, "validate_exam_selection"):
-        valid_lang_cats, valid_skill_cats = question_bank.validate_exam_selection(
-            all_langs_to_check, all_skills_to_check
-        )
-    else:
-        valid_lang_cats = [
-            c for c in dict.fromkeys(_normalize_category_key(x) for x in all_langs_to_check)
-            if c in _LANGUAGE_CATEGORY_KEYS
-        ]
-        valid_skill_cats = [
-            c for c in dict.fromkeys(_normalize_category_key(x) for x in all_skills_to_check)
-            if c in _SKILL_CATEGORY_KEYS
-        ]
-        if len(valid_lang_cats) > MAX_LANGUAGES_PER_EXAM:
-            raise ValueError(f"حداکثر {MAX_LANGUAGES_PER_EXAM} زبان برنامه‌نویسی در هر آزمون مجاز است.")
-        if len(valid_skill_cats) > MAX_SKILLS_PER_EXAM:
-            raise ValueError(f"حداکثر {MAX_SKILLS_PER_EXAM} مهارت توسعه در هر آزمون مجاز است.")
-        if not valid_lang_cats and not valid_skill_cats:
-            raise ValueError("انتخاب حداقل یک زبان برنامه‌نویسی یا یک مهارت توسعه الزامی است.")
+    valid_lang_cats, valid_skill_cats = validate_exam_selection(
+        all_langs_to_check, all_skills_to_check
+    )
 
     for cat_key, q_count in per_cat_counts.items():
-        if cat_key in _LANGUAGE_CATEGORY_KEYS and q_count > QUESTIONS_PER_LANGUAGE:
-            disp = _CATEGORY_TO_DISPLAY_NAME.get(cat_key, cat_key)
+        if cat_key in LANGUAGE_CATEGORIES and q_count > QUESTIONS_PER_LANGUAGE:
+            disp = CATEGORY_DISPLAY_NAMES.get(cat_key, cat_key)
             raise ValueError(
                 f"تعداد سوالات زبان {disp} ({q_count} سوال) بیش از سهمیه استاندارد ({QUESTIONS_PER_LANGUAGE} سوال) است."
             )
-        if cat_key in _SKILL_CATEGORY_KEYS and q_count > QUESTIONS_PER_SKILL:
-            disp = _CATEGORY_TO_DISPLAY_NAME.get(cat_key, cat_key)
+        if cat_key in SKILL_CATEGORIES and q_count > QUESTIONS_PER_SKILL:
+            disp = CATEGORY_DISPLAY_NAMES.get(cat_key, cat_key)
             raise ValueError(
                 f"تعداد سوالات مهارت {disp} ({q_count} سوال) بیش از سهمیه استاندارد ({QUESTIONS_PER_SKILL} سوال) است."
             )
 
-    selected_langs_display: Dict[str, str] = {}
-    for c_key in valid_lang_cats:
-        disp = _CATEGORY_TO_DISPLAY_NAME.get(c_key, c_key)
-        selected_langs_display[disp] = claimed_levels_by_cat.get(c_key, "intermediate")
-
-    selected_skills_display: Dict[str, str] = {}
-    for c_key in valid_skill_cats:
-        disp = _CATEGORY_TO_DISPLAY_NAME.get(c_key, c_key)
-        selected_skills_display[disp] = claimed_levels_by_cat.get(c_key, "intermediate")
+    selected_langs_display: Dict[str, str] = {
+        CATEGORY_DISPLAY_NAMES.get(c_key, c_key): claimed_levels_by_cat.get(c_key, "intermediate")
+        for c_key in valid_lang_cats[:MAX_LANGUAGES_PER_EXAM]
+    }
+    selected_skills_display: Dict[str, str] = {
+        CATEGORY_DISPLAY_NAMES.get(c_key, c_key): claimed_levels_by_cat.get(c_key, "intermediate")
+        for c_key in valid_skill_cats[:MAX_SKILLS_PER_EXAM]
+    }
 
     all_targets = list(selected_langs_display.values()) + list(selected_skills_display.values())
-    primary_target = _normalize_tier_key(
+    primary_target = normalize_level(
         exam_payload.get("target_level") or (all_targets[0] if all_targets else "intermediate")
     )
 
@@ -354,12 +270,12 @@ def validate_and_normalize_exam_payload(exam_payload: Dict[str, Any]) -> Dict[st
         "target_level": primary_target,
         "selected_languages": selected_langs_display,
         "selected_skills": selected_skills_display,
-        "tested_language_keys": valid_lang_cats,
-        "tested_skill_keys": valid_skill_cats,
+        "tested_language_keys": valid_lang_cats[:MAX_LANGUAGES_PER_EXAM],
+        "tested_skill_keys": valid_skill_cats[:MAX_SKILLS_PER_EXAM],
         "tested_languages": list(selected_langs_display.keys()),
         "tested_skills": list(selected_skills_display.keys()),
         "total_questions": len(normalized_responses),
-        "responses": normalized_responses,
+        "responses": normalized_responses[:MAX_TOTAL_QUESTIONS_PER_EXAM],
     }
 
 
@@ -367,86 +283,14 @@ def _run_python_deterministic_score(
     responses: List[Dict[str, Any]],
     short_answer_ai_scores: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
-    """اجرای محاسبه‌گر قطعی امتیاز وزنی (بر پایه `data.question_bank.compute_deterministic_score`)."""
-    if question_bank is not None and hasattr(question_bank, "compute_deterministic_score"):
-        return question_bank.compute_deterministic_score(
-            responses, short_answer_ai_scores=short_answer_ai_scores
-        )
-
-    short_scores = short_answer_ai_scores or {}
-    buckets: Dict[str, Dict[str, Any]] = {}
-    total_earned = 0.0
-    total_max = 0.0
-
-    for item in responses:
-        q_id = str(item.get("id", ""))
-        cat = _normalize_category_key(item.get("category") or item.get("topic") or "python")
-        lvl = _normalize_tier_key(item.get("target_level") or "intermediate")
-        q_type = _unify_question_type(item.get("type"))
-        weight = float(item.get("weight", 1.0) or 1.0)
-
-        b = buckets.setdefault(
-            cat,
-            {
-                "earned": 0.0,
-                "max": 0.0,
-                "target_level": lvl,
-                "objective_earned": 0.0,
-                "objective_max": 0.0,
-                "subjective_max": 0.0,
-            },
-        )
-
-        earned = 0.0
-        if q_type in ("mcq", "bug_trap"):
-            b["objective_max"] += weight
-            correct_txt = str(item.get("correct_answer") or "").strip()
-            user_txt = str(item.get("user_answer_text") or "").strip()
-            is_ok = False
-            if correct_txt and user_txt:
-                is_ok = user_txt == correct_txt
-            elif item.get("correct_option") is not None and item.get("user_answer") == item.get("correct_option"):
-                is_ok = True
-            if is_ok:
-                earned = weight
-                b["objective_earned"] += weight
-        else:
-            b["subjective_max"] += weight
-            if q_id in short_scores:
-                ratio = max(0.0, min(1.0, float(short_scores[q_id])))
-                earned = weight * ratio
-            else:
-                ans_len = len(str(item.get("user_answer_text") or "").strip())
-                earned = weight * (0.75 if ans_len >= 40 else (0.5 if ans_len >= 15 else 0.0))
-
-        b["earned"] += earned
-        b["max"] += weight
-        total_earned += earned
-        total_max += weight
-
-    overall_norm = round((total_earned / total_max) * 100.0, 1) if total_max > 0 else 0.0
-    per_cat: Dict[str, Dict[str, Any]] = {}
-    for cat, data in buckets.items():
-        c_norm = round((data["earned"] / data["max"]) * 100.0, 1) if data["max"] > 0 else 0.0
-        rec = _compute_tier_recommendation(c_norm, data["target_level"])
-        per_cat[cat] = {
-            "raw_earned": round(data["earned"], 2),
-            "raw_max": round(data["max"], 2),
-            "objective_earned": round(data["objective_earned"], 2),
-            "objective_max": round(data["objective_max"], 2),
-            "subjective_max": round(data["subjective_max"], 2),
-            "score": c_norm,
-            "tested_level": data["target_level"],
-            "tier_recommendation": rec,
-            "recommended_level": _get_adjacent_tier(data["target_level"], rec),
-        }
-
-    return {
-        "overall_score": overall_norm,
-        "raw_earned": round(total_earned, 2),
-        "raw_max": round(total_max, 2),
-        "categories": per_cat,
-    }
+    """
+    تفویض مستقیم محاسبه قطعی امتیاز وزنی به `data.question_bank.compute_deterministic_score`
+    (حذف کامل تکرار الگوریتم امتیازدهی و یکسان‌سازی ۱۰۰٪ فرمول تخمین پاسخ کوتاه).
+    """
+    return compute_deterministic_score(
+        responses,
+        short_answer_ai_scores=short_answer_ai_scores,
+    )
 
 
 def _build_compressed_evaluator_payload(normalized_payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -516,7 +360,11 @@ def _extract_short_answer_scores_from_ai(
     parsed_json: Dict[str, Any],
     normalized_payload: Dict[str, Any],
 ) -> Dict[str, float]:
-    """استخراج ضرایب تصحیح سوالات تشریحی (0.0 تا 1.0) از خروجی JSON مدل ارزیاب."""
+    """
+    استخراج ضرایب تصحیح سوالات تشریحی (0.0 تا 1.0) از خروجی JSON مدل ارزیاب.
+    برای سوالاتی که مدل ضریب صریح یا نمره دسته برنگردانده باشد، کلید آن‌ها در خروجی درج نمی‌شود
+    تا فرمول یکپارچه `data.question_bank.compute_deterministic_score` اعمال گردد.
+    """
     short_qs = [q for q in normalized_payload["responses"] if q["type"] == "short_answer"]
     if not short_qs:
         return {}
@@ -541,7 +389,7 @@ def _extract_short_answer_scores_from_ai(
             if isinstance(items, list):
                 for item in items:
                     if isinstance(item, dict) and item.get("name") and "score" in item:
-                        ck = _normalize_category_key(item["name"])
+                        ck = canonical_category_key(item.get("name"), item.get("category"))
                         try:
                             ai_cat_scores[ck] = max(0.0, min(100.0, float(item["score"])))
                         except (ValueError, TypeError):
@@ -566,14 +414,6 @@ def _extract_short_answer_scores_from_ai(
                     target_total_earned = (ai_cat_scores[cat] / 100.0) * raw_max
                     inferred_subj_earned = max(0.0, min(subj_max, target_total_earned - obj_earned))
                     extracted[q["id"]] = round(inferred_subj_earned / subj_max, 3)
-                    continue
-
-            if len(ans_txt) >= 55:
-                extracted[q["id"]] = 0.80
-            elif len(ans_txt) >= 20:
-                extracted[q["id"]] = 0.60
-            else:
-                extracted[q["id"]] = 0.35
 
     return extracted
 
@@ -582,7 +422,7 @@ def _finalize_profile_with_deterministic_math(
     parsed_json: Dict[str, Any],
     normalized_payload: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """راستی‌آزمایی ریاضی پس از پاسخ مدل و ساخت دیکشنری نهایی پروفایل ۵ سطحی."""
+    """راستی‌آزمایی ریاضی پس از پاسخ مدل از طریق `data.question_bank` و ساخت دیکشنری نهایی کارنامه."""
     short_scores = _extract_short_answer_scores_from_ai(parsed_json, normalized_payload)
     det_result = _run_python_deterministic_score(
         normalized_payload["responses"],
@@ -593,9 +433,9 @@ def _finalize_profile_with_deterministic_math(
     det_cats: Dict[str, Dict[str, Any]] = det_result.get("categories", {})
 
     primary_target_tier = normalized_payload["target_level"]
-    primary_tier_fa = _CLAIM_FA_MAP.get(primary_target_tier, "متوسط")
+    primary_tier_fa = FIVE_TIER_FA_LABELS.get(primary_target_tier, "متوسط")
 
-    tier_recommendation = _compute_tier_recommendation(overall_score, primary_target_tier)
+    tier_recommendation = compute_tier_recommendation(overall_score, primary_target_tier)
     recommended_next_level = _get_adjacent_tier(primary_target_tier, tier_recommendation)
 
     default_radar = {
@@ -617,17 +457,17 @@ def _finalize_profile_with_deterministic_math(
         radar_metrics = default_radar
 
     language_scores: List[Dict[str, Any]] = []
-    for cat_key in normalized_payload["tested_language_keys"]:
-        disp_name = _CATEGORY_TO_DISPLAY_NAME.get(cat_key, cat_key)
+    for cat_key in normalized_payload["tested_language_keys"][:MAX_LANGUAGES_PER_EXAM]:
+        disp_name = CATEGORY_DISPLAY_NAMES.get(cat_key, cat_key)
         c_info = det_cats.get(cat_key, {})
         c_score = max(0, min(100, int(round(float(c_info.get("score", overall_score))))))
-        c_tier = _normalize_tier_key(
+        c_tier = normalize_level(
             c_info.get("tested_level")
             or normalized_payload["selected_languages"].get(disp_name)
             or primary_target_tier
         )
-        c_tier_fa = _CLAIM_FA_MAP.get(c_tier, "متوسط")
-        c_rec = str(c_info.get("tier_recommendation") or _compute_tier_recommendation(c_score, c_tier))
+        c_tier_fa = FIVE_TIER_FA_LABELS.get(c_tier, "متوسط")
+        c_rec = str(c_info.get("tier_recommendation") or compute_tier_recommendation(c_score, c_tier))
         c_next = str(c_info.get("recommended_level") or _get_adjacent_tier(c_tier, c_rec))
 
         language_scores.append({
@@ -637,24 +477,24 @@ def _finalize_profile_with_deterministic_math(
             "claimed": c_tier_fa,
             "score": c_score,
             "raw_earned": c_info.get("raw_earned", 0.0),
-            "raw_max": c_info.get("raw_max", 15.0),
+            "raw_max": c_info.get("raw_max", MAX_RAW_SCORE_PER_LANGUAGE),
             "verified_level": c_tier_fa,
             "tier_recommendation": c_rec,
             "recommended_level": c_next,
         })
 
     skill_scores: List[Dict[str, Any]] = []
-    for cat_key in normalized_payload["tested_skill_keys"]:
-        disp_name = _CATEGORY_TO_DISPLAY_NAME.get(cat_key, cat_key)
+    for cat_key in normalized_payload["tested_skill_keys"][:MAX_SKILLS_PER_EXAM]:
+        disp_name = CATEGORY_DISPLAY_NAMES.get(cat_key, cat_key)
         c_info = det_cats.get(cat_key, {})
         c_score = max(0, min(100, int(round(float(c_info.get("score", overall_score))))))
-        c_tier = _normalize_tier_key(
+        c_tier = normalize_level(
             c_info.get("tested_level")
             or normalized_payload["selected_skills"].get(disp_name)
             or primary_target_tier
         )
-        c_tier_fa = _CLAIM_FA_MAP.get(c_tier, "متوسط")
-        c_rec = str(c_info.get("tier_recommendation") or _compute_tier_recommendation(c_score, c_tier))
+        c_tier_fa = FIVE_TIER_FA_LABELS.get(c_tier, "متوسط")
+        c_rec = str(c_info.get("tier_recommendation") or compute_tier_recommendation(c_score, c_tier))
         c_next = str(c_info.get("recommended_level") or _get_adjacent_tier(c_tier, c_rec))
 
         skill_scores.append({
@@ -664,7 +504,7 @@ def _finalize_profile_with_deterministic_math(
             "claimed": c_tier_fa,
             "score": c_score,
             "raw_earned": c_info.get("raw_earned", 0.0),
-            "raw_max": c_info.get("raw_max", 7.5),
+            "raw_max": c_info.get("raw_max", MAX_RAW_SCORE_PER_SKILL),
             "verified_level": c_tier_fa,
             "tier_recommendation": c_rec,
             "recommended_level": c_next,
@@ -741,10 +581,10 @@ def evaluate_skill_assessment(
 ) -> Tuple[bool, Any]:
     """
     چرخه‌ی کامل و ایمن ارزیابی آزمون تعیین سطح ۵ سطحی در لایه API:
-    ۱. راستی‌آزمایی ظرفیت و نرمال‌سازی Payload.
+    ۱. راستی‌آزمایی ظرفیت و نرمال‌سازی Payload از طریق `data.question_bank`.
     ۲. فشرده‌سازی Payload تا سقف ۲۵ سوال.
     ۳. فراخوانی مدل ارزیاب با دمای پایین (0.2) و Fallback ایمن.
-    ۴. استخراج JSON و اجرای قطعی `compute_deterministic_score`.
+    ۴. استخراج JSON با `safe_parse_json_block` و اجرای قطعی `compute_deterministic_score`.
     """
     try:
         normalized_payload = validate_and_normalize_exam_payload(exam_payload)
@@ -816,7 +656,7 @@ def evaluate_skill_assessment(
     if not raw_reply or not raw_reply.strip():
         return False, "پاسخ خالی از مدل هوش مصنوعی دریافت شد."
 
-    parsed_dict = _sanitize_and_parse_json(raw_reply)
+    parsed_dict = safe_parse_json_block(raw_reply)
     final_profile = _finalize_profile_with_deterministic_math(parsed_dict, normalized_payload)
     return True, final_profile
 
@@ -827,6 +667,11 @@ __all__ = [
     "QUESTIONS_PER_LANGUAGE",
     "QUESTIONS_PER_SKILL",
     "MAX_TOTAL_QUESTIONS_PER_EXAM",
+    "MAX_RAW_SCORE_PER_LANGUAGE",
+    "MAX_RAW_SCORE_PER_SKILL",
+    "MAX_TOTAL_RAW_SCORE_PER_EXAM",
+    "PROMOTE_THRESHOLD",
+    "DEMOTE_THRESHOLD",
     "VALID_ASSESSMENT_TIERS",
     "_LANGUAGE_CATEGORY_KEYS",
     "_SKILL_CATEGORY_KEYS",

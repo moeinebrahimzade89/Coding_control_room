@@ -12,7 +12,8 @@
 from __future__ import annotations
 
 import os
-from typing import Optional
+import sys
+from typing import Dict, Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
@@ -28,7 +29,7 @@ _PROJECT_ROOT: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abs
 
 _ICON_MAP = {
     "Python": "python.png",
-    "C": "c.png",
+    "C": "C.png",
     "C++": "c++.png",
     "JavaScript": "javascript.png",
     "Java": "java.png",
@@ -43,6 +44,21 @@ _ICON_MAP = {
     "Claude": "claude.png",
     "GPT OSS 120": "chatgpt.png",
 }
+
+
+def _resolve_icon_dir() -> str:
+    """یافتن مسیر پوشه `resources/icon_png` در هر دو حالت سورس پایتون و بسته PyInstaller."""
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.join(os.path.dirname(sys.executable), "resources", "icon_png")
+        if os.path.isdir(exe_dir):
+            return exe_dir
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled_dir = os.path.join(str(meipass), "resources", "icon_png")
+            if os.path.isdir(bundled_dir):
+                return bundled_dir
+        return exe_dir
+    return os.path.join(_PROJECT_ROOT, "resources", "icon_png")
 
 
 class ChatHeaderBar(QWidget):
@@ -94,7 +110,7 @@ class ChatHeaderBar(QWidget):
         options_row.setContentsMargins(0, 0, 0, 0)
         options_row.setSpacing(15)
 
-        icon_dir = os.path.join(_PROJECT_ROOT, "resources", "icon_png")
+        icon_dir = _resolve_icon_dir()
 
         options_row.addWidget(self._make_label("زبان برنامه‌نویسی:", "fieldLabel"))
         self.lang_combo = QComboBox()
@@ -159,9 +175,9 @@ class ChatHeaderBar(QWidget):
         self.set_title("گفتگوی جدید")
         self.set_selectors_enabled(True)
 
-    def apply_theme(self) -> None:
+    def apply_theme(self, tokens: Optional[Dict[str, str]] = None) -> None:
         """اعمال استایل به‌روز کومبوباکس‌ها متناسب با تم و رنگ مکمل فعال."""
-        combo_css = build_combo_stylesheet()
+        combo_css = build_combo_stylesheet(tokens)
         self.lang_combo.setStyleSheet(combo_css)
         self.model_combo.setStyleSheet(combo_css)
 

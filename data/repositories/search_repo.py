@@ -4,7 +4,8 @@
 مسئولیت‌ها:
 ۱. نگاشت استاندارد رنگ موضوعات پروژه (`_TOPIC_COLORS`، `_COLOR_TO_TOPIC`).
 ۲. جستجوی ترکیبی و غیرحساس به حروف بزرگ/کوچک و یکسان‌سازی فارسی/عربی (`search_chats`)
-   در سه دامنه (`all`، `title`، `content`) به همراه فیلتر زبان و موضوع.
+   در سه دامنه (`all`، `title`، `content`) به همراه فیلتر زبان و موضوع و بهینه‌سازی
+   عدم بارگذاری و پارس ستون `messages` در حالت‌های غیرضروری.
 ۳. شمارش پیام‌های منطبق (`match_count`)، تولید پیش‌نمایش خوانای حدود ۱۰۰ کاراکتر (`matched_snippet`)
    و رتبه‌بندی هوشمند نتایج منطبق با انتظار `ui/search_dialog.py`.
 ۴. استخراج گزینه‌های فیلتر زبان و موضوع از دیتابیس (`get_search_filter_options`).
@@ -16,12 +17,12 @@ import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
-from data.repositories.chats_repo import _normalize_chat_row
 from data.repositories.connection import (
     _get_connection,
     _normalize_search_text,
     _normalize_search_text_with_map,
 )
+from data.repositories.messages_repo import _normalize_loaded_messages
 
 
 # ===================================================================
@@ -185,7 +186,7 @@ def search_chats(
 ) -> List[Dict[str, Any]]:
     """
     موتور جستجوی پیشرفته و ترکیبی گفتگوها در جدول `chats` و پیام‌های JSON داخل آن:
-    - پشتیبانی از فیلتر زبان و موضوع حتی زمانی که `query` خالی باشد.
+    - پشتیبانی از فیلتر زبان و موضوع حتی زمانی که `query` خالی باشد (بدون خواندن ستون سنگین `messages`).
     - پشتیبانی از سه دامنه: `"all"` (عنوان و متن)، `"title"` (فقط عنوان) و `"content"` (فقط متن پیام‌ها).
     - نرمال‌سازی فارسی/عربی و انگلیسی (غیرحساس به بزرگی و کوچکی حروف).
     - حذف تکرار گفتگوها همراه با شمارش پیام‌های منطبق (`match_count`) و استخراج خلاصه ~۱۰۰ کاراکتری (`matched_snippet`).
@@ -205,6 +206,8 @@ def search_chats(
     except (ValueError, TypeError):
         safe_limit = 100
 
+    # ستون حجیم messages صرفاً زمانی خوانده و پارس می‌شود که جستجوی متنی در محتوا فعال باشد
+    need_messages = bool(norm_query and clean_scope in ("all", "content"))
     results: List[Dict[str, Any]] = []
 
     try:
@@ -220,7 +223,12 @@ def search_chats(
             where_clauses.append("INSTR(ccr_norm(COALESCE(title, '')), ?) > 0")
             params.append(norm_query)
 
-        sql = "SELECT * FROM chats"
+        select_cols = (
+            "id, title, language, color, is_pinned, pinned_at, created_at, updated_at, messages"
+            if need_messages
+            else "id, title, language, color, is_pinned, pinned_at, created_at, updated_at"
+        )
+        sql = f"SELECT {select_cols} FROM chats"
         if where_clauses:
             sql += " WHERE " + " AND ".join(where_clauses)
         sql += " ORDER BY is_pinned DESC, pinned_at DESC, COALESCE(updated_at, created_at) DESC"
@@ -229,15 +237,27 @@ def search_chats(
             rows = conn.execute(sql, tuple(params)).fetchall()
 
         for row in rows:
-            chat = _normalize_chat_row(row)
-            chat_color = str(chat.get("color") or "#808080")
+            chat_color = str(row["color"] or "#808080")
 
+            # اعمال فیلتر سبک موضوع پیش از هرگونه پارس JSON پیام‌ها
             if clean_topic and not _matches_topic_filter(chat_color, clean_topic):
                 continue
 
-            chat_title = str(chat.get("title") or "بدون عنوان")
-            chat_lang = str(chat.get("language") or "")
+            chat_title = str(row["title"] or "بدون عنوان")
+            chat_lang = str(row["language"] or "")
             chat_topic = _resolve_chat_topic_name(chat_color)
+
+            raw_pinned = row["is_pinned"]
+            try:
+                is_pinned = bool(int(raw_pinned or 0))
+            except (ValueError, TypeError):
+                is_pinned = bool(raw_pinned)
+
+            raw_pinned_at = row["pinned_at"]
+            pinned_at = str(raw_pinned_at) if (is_pinned and raw_pinned_at) else None
+
+            raw_updated_at = row["updated_at"]
+            updated_at = str(raw_updated_at) if raw_updated_at else str(row["created_at"] or "")
 
             match_in_title = False
             match_count = 0
@@ -248,8 +268,8 @@ def search_chats(
                 if clean_scope in ("all", "title"):
                     match_in_title, _ = _match_text_with_position(chat_title, norm_query)
 
-                if clean_scope in ("all", "content"):
-                    messages = chat.get("messages", [])
+                if need_messages:
+                    messages = _normalize_loaded_messages(row["messages"] or "")
                     for msg_idx, msg in enumerate(messages):
                         if not isinstance(msg, dict):
                             continue
@@ -277,14 +297,14 @@ def search_chats(
                     continue
 
             results.append({
-                "chat_id": chat["id"],
+                "chat_id": row["id"],
                 "title": chat_title,
                 "language": chat_lang,
                 "topic": chat_topic,
                 "color": chat_color,
-                "is_pinned": bool(chat.get("is_pinned", False)),
-                "pinned_at": chat.get("pinned_at"),
-                "updated_at": str(chat.get("updated_at") or chat.get("created_at") or ""),
+                "is_pinned": is_pinned,
+                "pinned_at": pinned_at,
+                "updated_at": updated_at,
                 "match_in_title": match_in_title,
                 "match_count": match_count,
                 "matched_snippet": matched_snippet,

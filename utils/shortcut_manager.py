@@ -6,48 +6,59 @@
 این فایل با الگوی Dependency Injection طراحی شده و پنجره اصلی (MainWindow)
 را به عنوان ورودی می‌گیرد تا بتواند دستورات را مستقیماً به بخش‌های مختلف ارسال کند.
 
-در این نسخه، ارتباط با پیام شناور (ToastNotification) اضافه شده است تا پس از اجرای
-دستورات مهم (مثل کپی کردن)، به کاربر بازخورد بصری مناسب داده شود.
+در این نسخه:
+- تمام Enumها به استاندارد سخت‌گیرانه Qt 6 (PySide6) ارتقا یافته‌اند.
+- کلید Enter صفحه کلید عددی (Numpad) با حذف پرچم KeypadModifier به شکل یکسان پشتیبانی می‌شود.
+- اسکرول کیبوردی (PageUp / PageDown) به کنترلر جدید `view_controller.is_loaded` و کانتینر واقعی
+  اسکرول `#scroll-container` متصل شده است.
 """
 
-from PySide6.QtCore import QObject, Qt, QEvent
-from PySide6.QtGui import QKeySequence, QShortcut
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
+
 
 class ShortcutManager(QObject):
-    def __init__(self, main_window):
+    def __init__(self, main_window: Any) -> None:
         super().__init__(main_window)
         self.mw = main_window
-        
+
         # ۱. راه‌اندازی فیلترهای رویداد (برای محیط تایپ پیام)
         self._install_event_filters()
-        
+
         # ۲. راه‌اندازی میانبرهای ترکیبی (Global Shortcuts)
         self._register_global_shortcuts()
 
-    def _install_event_filters(self):
+    def _install_event_filters(self) -> None:
         """فیلتر کردن رویدادهای کیبورد اختصاصی برای کادر متنی پیام‌ها"""
-        if hasattr(self.mw, 'chat_panel') and hasattr(self.mw.chat_panel, 'desc_text'):
+        if hasattr(self.mw, "chat_panel") and hasattr(self.mw.chat_panel, "desc_text"):
             self.mw.chat_panel.desc_text.installEventFilter(self)
 
-    def eventFilter(self, obj, event):
-        """پردازش کلیدهای Enter و Shift+Enter در زمان تایپ"""
-        if hasattr(self.mw, 'chat_panel') and obj == self.mw.chat_panel.desc_text:
-            if event.type() == QEvent.KeyPress:
-                # بررسی فشرده شدن کلید Enter
-                if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        """پردازش کلیدهای Enter (اصلی و Numpad) و Shift+Enter در زمان تایپ"""
+        if hasattr(self.mw, "chat_panel") and obj == self.mw.chat_panel.desc_text:
+            if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+                # بررسی فشرده شدن کلید Enter (صفحه کلید اصلی یا بخش عددی Numpad)
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    # حذف بیت KeypadModifier تا Enter بخش عددی دقیقاً مانند Return عمل کند
+                    mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+
                     # اگر Shift نگه داشته شده بود (Shift + Enter) -> ایجاد خط جدید
-                    if event.modifiers() == Qt.ShiftModifier:
-                        return False # اجازه می‌دهیم خود QTextEdit خط جدید را بسازد
-                    
+                    if mods == Qt.KeyboardModifier.ShiftModifier:
+                        return False  # اجازه می‌دهیم خود QTextEdit خط جدید را بسازد
+
                     # اگر فقط Enter زده شد -> ارسال پیام
-                    elif event.modifiers() == Qt.NoModifier:
+                    if mods == Qt.KeyboardModifier.NoModifier:
                         if self.mw.chat_panel.submit_btn.isEnabled():
                             self.mw.chat_panel.on_submit()
-                        return True # مصرف رویداد (جلوگیری از ایجاد خط جدید)
-                        
+                        return True  # مصرف رویداد (جلوگیری از ایجاد خط جدید)
+
         return super().eventFilter(obj, event)
 
-    def _register_global_shortcuts(self):
+    def _register_global_shortcuts(self) -> None:
         """ثبت تمام میانبرهای ترکیبی در یک دیکشنری برای توسعه‌پذیری بالا"""
         shortcuts = {
             "Ctrl+Alt+C": self.copy_last_ai_msg,
@@ -69,103 +80,138 @@ class ShortcutManager(QObject):
 
         for key_combo, func in shortcuts.items():
             shortcut = QShortcut(QKeySequence(key_combo), self.mw)
-            shortcut.setContext(Qt.ApplicationShortcut)
+            shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
             shortcut.activated.connect(func)
 
     # =========================================================
     # توابع کمکی و منطق اجرایی میانبرها
     # =========================================================
 
-    def _get_last_ai_index(self):
-        """یک تابع کمکی برای پیدا کردن ایندکسِ آخرین پیام هوش مصنوعی در چت فعلی"""
-        if not hasattr(self.mw, 'chat_panel') or not self.mw.chat_panel.current_chat:
+    def _get_last_ai_index(self) -> int:
+        """پیدا کردن ایندکس آخرین پیام هوش مصنوعی در چت فعلی"""
+        if not hasattr(self.mw, "chat_panel") or not self.mw.chat_panel.current_chat:
             return -1
-        
+
         messages = self.mw.chat_panel.current_chat.get("messages", [])
-        # جستجو از انتها به ابتدا برای پیدا کردن آخرین پاسخ سیستم
         for i in range(len(messages) - 1, -1, -1):
             if messages[i].get("role") == "assistant":
                 return i
         return -1
 
-    def copy_last_ai_msg(self):
+    def copy_last_ai_msg(self) -> None:
         idx = self._get_last_ai_index()
-        if idx != -1: 
+        if idx != -1:
             self.mw.chat_panel._copy_action(idx)
-            # نمایش پیام شناور
-            if hasattr(self.mw, 'toast'):
+            if hasattr(self.mw, "toast"):
                 self.mw.toast.show_message("آخرین پیام کپی شد!")
 
-    def regen_last_ai_msg(self):
+    def regen_last_ai_msg(self) -> None:
         idx = self._get_last_ai_index()
-        if idx != -1: 
+        if idx != -1:
             self.mw.chat_panel._regenerate_response(idx)
-            if hasattr(self.mw, 'toast'):
+            if hasattr(self.mw, "toast"):
                 self.mw.toast.show_message("در حال پردازش مجدد پیام...")
 
-    def pdf_last_ai_msg(self):
+    def pdf_last_ai_msg(self) -> None:
         idx = self._get_last_ai_index()
-        if idx != -1: 
+        if idx != -1:
             self.mw.chat_panel._export_pdf_chromium(idx)
-            if hasattr(self.mw, 'toast'):
+            if hasattr(self.mw, "toast"):
                 self.mw.toast.show_message("در حال تهیه خروجی PDF...")
 
-    def branch_last_ai_msg(self):
+    def branch_last_ai_msg(self) -> None:
         idx = self._get_last_ai_index()
-        if idx != -1: 
+        if idx != -1:
             self.mw.chat_panel._branch_chat(idx)
-            if hasattr(self.mw, 'toast'):
+            if hasattr(self.mw, "toast"):
                 self.mw.toast.show_message("شاخه جدید با موفقیت ایجاد شد!")
 
-    def toggle_settings(self):
-        if hasattr(self.mw, 'settings_drawer'):
+    def toggle_settings(self) -> None:
+        if hasattr(self.mw, "settings_drawer"):
             self.mw.settings_drawer.toggle_drawer()
 
     # ---------------------------------------------------------
     # توابع هدایت درخواست‌های ظاهری به سمت پنل تنظیمات
     # ---------------------------------------------------------
 
-    def set_theme(self, mode_name):
+    def set_theme(self, mode_name: str) -> None:
         """ارسال دستور تغییر مستقیم تم به پنل تنظیمات"""
-        if hasattr(self.mw, 'settings_drawer'):
+        if hasattr(self.mw, "settings_drawer"):
             self.mw.settings_drawer.set_theme_from_shortcut(mode_name)
 
-    def toggle_theme_mode(self):
+    def toggle_theme_mode(self) -> None:
         """ارسال دستور چرخش تم به پنل تنظیمات"""
-        if hasattr(self.mw, 'settings_drawer'):
+        if hasattr(self.mw, "settings_drawer"):
             self.mw.settings_drawer.toggle_theme_from_shortcut()
 
-    def adjust_ui_font(self, step):
+    def adjust_ui_font(self, step: int) -> None:
         """ارسال دستور حرکت دادن اسلایدر فونت UI به پنل تنظیمات"""
-        if hasattr(self.mw, 'settings_drawer'):
+        if hasattr(self.mw, "settings_drawer"):
             self.mw.settings_drawer.step_ui_font(step)
 
-    def adjust_chat_font(self, step):
+    def adjust_chat_font(self, step: int) -> None:
         """ارسال دستور حرکت دادن اسلایدر فونت چت به پنل تنظیمات"""
-        if hasattr(self.mw, 'settings_drawer'):
+        if hasattr(self.mw, "settings_drawer"):
             self.mw.settings_drawer.step_chat_font(step)
 
     # ---------------------------------------------------------
+    # مدیریت سایدبار و اسکرول کیبوردی صفحه گفتگو
+    # ---------------------------------------------------------
 
-    def toggle_sidebar(self):
+    def toggle_sidebar(self) -> None:
         """باز و بسته کردن سایدبار (لیست گفتگوها)"""
-        if not hasattr(self.mw, 'splitter'): return
-        
+        if not hasattr(self.mw, "splitter"):
+            return
+
         sizes = self.mw.splitter.sizes()
         if sizes[0] == 0:
             self.mw._restore_sidebar()
         else:
             total = sum(sizes)
             self.mw.splitter.setSizes([0, total])
-            # فراخوانی دستی متد برای بروزرسانی استایلِ نوار رنگی
+            # فراخوانی دستی متد برای بروزرسانی استایل نوار رنگی
             self.mw._on_splitter_moved(0, 1)
 
-    def scroll_up(self):
-        """اسکرول سریع به بالا در صفحه چت"""
-        if hasattr(self.mw, 'chat_panel') and self.mw.chat_panel._page_loaded:
-            self.mw.chat_panel.web_view.page().runJavaScript("window.scrollBy(0, -500);")
+    def _is_chat_page_loaded(self) -> bool:
+        """بررسی امن آماده بودن نمای وب گفتگو (سازگار با ChatViewController جدید و پشتیبان تست‌ها)"""
+        chat_panel = getattr(self.mw, "chat_panel", None)
+        if chat_panel is None:
+            return False
 
-    def scroll_down(self):
+        view_ctrl = getattr(chat_panel, "view_controller", None)
+        if view_ctrl is not None:
+            return bool(getattr(view_ctrl, "is_loaded", False))
+
+        return bool(getattr(chat_panel, "_page_loaded", False))
+
+    def _scroll_chat_by(self, delta_y: int) -> None:
+        """اسکرول نرم روی کانتینر واقعی `#scroll-container` با پشتیبان `window.scrollBy`"""
+        if not self._is_chat_page_loaded():
+            return
+
+        chat_panel = getattr(self.mw, "chat_panel", None)
+        web_view = getattr(chat_panel, "web_view", None) if chat_panel is not None else None
+        if web_view is None:
+            return
+
+        page = web_view.page()
+        if page is None:
+            return
+
+        step = int(delta_y)
+        js_code = (
+            "(() => {"
+            " const c = document.getElementById('scroll-container');"
+            f" if (c) {{ c.scrollBy({{ top: {step}, behavior: 'smooth' }}); }}"
+            f" else {{ window.scrollBy(0, {step}); }}"
+            "})();"
+        )
+        page.runJavaScript(js_code)
+
+    def scroll_up(self) -> None:
+        """اسکرول سریع به بالا در صفحه چت"""
+        self._scroll_chat_by(-500)
+
+    def scroll_down(self) -> None:
         """اسکرول سریع به پایین در صفحه چت"""
-        if hasattr(self.mw, 'chat_panel') and self.mw.chat_panel._page_loaded:
-            self.mw.chat_panel.web_view.page().runJavaScript("window.scrollBy(0, 500);")
+        self._scroll_chat_by(500)

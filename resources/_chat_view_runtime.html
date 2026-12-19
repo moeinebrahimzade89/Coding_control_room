@@ -2065,55 +2065,6 @@ padding: 0;
             min-width: 35px;
             text-align: center;
         }
-        /* استایل کارت‌های فایل پیوست در بالای حباب پیام کاربر */
-        .msg-attachments-row {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            margin-bottom: 8px;
-            max-width: 85%;
-        }
-        .msg-attachment-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 12px;
-            border-radius: 12px;
-            background: rgba(var(--panel-rgb), 0.78);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-            border: 1px solid var(--glass-border);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
-        }
-        .msg-attachment-thumb {
-            width: 32px;
-            height: 32px;
-            border-radius: 6px;
-            object-fit: cover;
-            border: 1px solid rgba(255, 255, 255, 0.18);
-        }
-        .msg-attachment-icon {
-            font-size: 18px;
-            line-height: 1;
-        }
-        .msg-attachment-info {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-        }
-        .msg-attachment-name {
-            font-size: 12px;
-            font-weight: 700;
-            color: var(--text-color);
-            direction: ltr;
-            text-align: left;
-        }
-        .msg-attachment-meta {
-            font-size: 10.5px;
-            color: var(--muted-color);
-            direction: ltr;
-            text-align: left;
-        }
 
 </style>
 
@@ -2128,18 +2079,18 @@ padding: 0;
             --panel-color: #212128;
             --border-color: #33333d;
             --muted-color: #9a9aa5;
-            --accent-color: #3b82f6;
+            --accent-color: #10b981;
             --panel-rgb: 33, 33, 40;
             --text-rgb: 241, 241, 241;
             --border-rgb: 51, 51, 61;
             --muted-rgb: 154, 154, 165;
-            --accent-rgb: 59, 130, 246;
+            --accent-rgb: 16, 185, 129;
             --glass-bg: rgba(33, 33, 40, 0.72);
             --glass-border: rgba(255, 255, 255, 0.08);
             --glass-highlight: rgba(255, 255, 255, 0.05);
             --card-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.45), 0 4px 12px -2px rgba(0, 0, 0, 0.28);
-            --accent-glow: rgba(59, 130, 246, 0.16);
-            --accent-soft: rgba(59, 130, 246, 0.12);
+            --accent-glow: rgba(16, 185, 129, 0.16);
+            --accent-soft: rgba(16, 185, 129, 0.12);
             --chart-grid: rgba(241, 241, 241, 0.07);
             --radar-alt-fill: rgba(154, 154, 165, 0.18);
             --radar-alt-border: rgba(154, 154, 165, 0.72);
@@ -2183,7 +2134,7 @@ padding: 0;
     <script>
         window.__CCR_ICONS__ = {"copy": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-copy\" width=\"14\" height=\"14\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/><\/svg>", "check": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"20 6 9 17 4 12\"><\/polyline><\/svg>"};
         /* ========================================================================= */
-/* هسته سمت وب چت: وضعیت سراسری، marked/hljs، بلوک کد، initChat، اسکرول و تم */
+/* هسته سمت وب چت: وضعیت سراسری، hljs، بلوک کد، initChat، اسکرول و تم       */
 /* ========================================================================= */
 
 let allMessages = [];
@@ -2193,6 +2144,7 @@ let scrollContainer = document.getElementById('scroll-container');
 let chatContent = document.getElementById('chat-content');
 let floatingTooltip = document.getElementById('ccr-floating-tooltip');
 let isLoading = false;
+let _stickyRafPending = false;
 window._ccrChartInstances = {};
 
 // مخزن امن نگهداری متن خام اصلی و وضعیت پیوست پیام‌های کاربر (بدون خواندن از innerText)
@@ -2284,6 +2236,20 @@ function ccrEscapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function ccrSanitizeHttpUrl(rawUrl) {
+    const trimmed = String(rawUrl ?? '').trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+        return '#';
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.href;
+        }
+    } catch (_) {}
+    return '#';
+}
+
 function ccrFormatCodeLangLabel(rawLang) {
     const firstToken = String(rawLang || '').trim().split(/\s+/)[0] || '';
     const cleaned = firstToken.replace(/^language-|^lang-/i, '').trim();
@@ -2310,53 +2276,6 @@ function ccrExtractCodeLangFromElement(codeEl) {
         return codeEl.result.language;
     }
     return '';
-}
-
-function buildCcrCodeBlockHtml(codeHtml, rawLang) {
-    const langToken = String(rawLang || '').trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9_+#.-]/g, '');
-    const displayLang = ccrEscapeHtml(ccrFormatCodeLangLabel(langToken));
-    const langClass = langToken ? ` language-${ccrEscapeHtml(langToken.toLowerCase())}` : '';
-    return (
-        `<div class="ccr-code-block" dir="ltr">` +
-            `<div class="ccr-code-header">` +
-                `<button type="button" class="ccr-copy-code-btn" dir="rtl" title="کپی کد" aria-label="کپی کد">` +
-                    `<span class="ccr-copy-icon">${CCR_COPY_ICON_SVG}</span>` +
-                    `<span class="ccr-copy-label">کپی کد</span>` +
-                `</button>` +
-                `<span class="ccr-code-lang">${displayLang}</span>` +
-            `</div>` +
-            `<pre class="ccr-code-pre"><code class="hljs${langClass}">${codeHtml}</code></pre>` +
-        `</div>`
-    );
-}
-
-// پیکربندی دفاعی renderer.code در صورت وجود marked.js (پشتیبانی هم‌زمان از امضای جدید و کلاسیک)
-if (typeof marked !== 'undefined') {
-    try {
-        const ccrRenderer = typeof marked.Renderer === 'function' ? new marked.Renderer() : {};
-        ccrRenderer.code = function(codeOrToken, infostring) {
-            const isTokenObj = (codeOrToken !== null && typeof codeOrToken === 'object');
-            const rawCode = isTokenObj ? String(codeOrToken.text ?? '') : String(codeOrToken ?? '');
-            const rawLang = isTokenObj ? String(codeOrToken.lang ?? '') : String(infostring ?? '');
-            const langToken = rawLang.trim().split(/\s+/)[0] || '';
-            let renderedCode = ccrEscapeHtml(rawCode);
-            if (typeof hljs !== 'undefined') {
-                try {
-                    if (langToken && typeof hljs.getLanguage === 'function' && hljs.getLanguage(langToken)) {
-                        renderedCode = hljs.highlight(rawCode, { language: langToken, ignoreIllegals: true }).value;
-                    }
-                } catch (_) {
-                    renderedCode = ccrEscapeHtml(rawCode);
-                }
-            }
-            return buildCcrCodeBlockHtml(renderedCode, langToken);
-        };
-        if (typeof marked.use === 'function') {
-            marked.use({ renderer: ccrRenderer });
-        } else if (typeof marked.setOptions === 'function') {
-            marked.setOptions({ renderer: ccrRenderer });
-        }
-    } catch (_) {}
 }
 
 function highlightAll() {
@@ -2476,10 +2395,25 @@ window.registerUserMessageMeta = function(msgId, rawText, hasAttachment) {
 // رندر تاریخچه گفتگو، بارگذاری تنبل پیام‌های قدیمی و هدر Sticky بلوک کد
 // =================================================================
 
+function destroyAllAnalyticalCharts() {
+    if (!window._ccrChartInstances || typeof window._ccrChartInstances !== 'object') {
+        window._ccrChartInstances = {};
+        return;
+    }
+    Object.keys(window._ccrChartInstances).forEach((chartId) => {
+        const instance = window._ccrChartInstances[chartId];
+        if (instance && typeof instance.destroy === 'function') {
+            try { instance.destroy(); } catch (e) {}
+        }
+    });
+    window._ccrChartInstances = {};
+}
+
 function initChat(messagesHtmlArray, userMessagesMeta) {
     if (typeof window.cancelActiveUserEdit === 'function') {
         window.cancelActiveUserEdit();
     }
+    destroyAllAnalyticalCharts();
     if (userMessagesMeta !== undefined) {
         window.setUserMessagesStore(userMessagesMeta);
     }
@@ -2532,26 +2466,48 @@ function loadOlderMessages() {
 
 function updateStickyCodeHeaders() {
     if (!scrollContainer) return;
+
+    // فاز ۱ (Read-Only): جمع‌آوری تمام اندازه‌ها بدون تغییر DOM برای حذف Layout Thrashing
     const containerTop = scrollContainer.getBoundingClientRect().top;
-    document.querySelectorAll('.ccr-code-block').forEach((block) => {
+    const blocks = document.querySelectorAll('.ccr-code-block');
+    const pendingUpdates = [];
+
+    blocks.forEach((block) => {
         const header = block.querySelector('.ccr-code-header');
         if (!header) return;
         const blockRect = block.getBoundingClientRect();
+        const headerHeight = header.offsetHeight;
         const isStuck = (
             blockRect.top < containerTop + 1 &&
-            blockRect.bottom > containerTop + header.offsetHeight
+            blockRect.bottom > containerTop + headerHeight
         );
-        header.classList.toggle('is-stuck', isStuck);
+        pendingUpdates.push({ header, isStuck });
+    });
+
+    // فاز ۲ (Write-Only): اعمال تغییرات کلاس فقط در صورت تغییر واقعی وضعیت
+    pendingUpdates.forEach(({ header, isStuck }) => {
+        if (header.classList.contains('is-stuck') !== isStuck) {
+            header.classList.toggle('is-stuck', isStuck);
+        }
+    });
+}
+
+function scheduleStickyHeadersUpdate() {
+    if (_stickyRafPending) return;
+    _stickyRafPending = true;
+    requestAnimationFrame(() => {
+        _stickyRafPending = false;
+        updateStickyCodeHeaders();
     });
 }
 
 scrollContainer.addEventListener('scroll', function() {
     if (typeof closeAllRegenMenus === 'function') closeAllRegenMenus();
-    updateStickyCodeHeaders();
+    scheduleStickyHeadersUpdate();
     if (this.scrollTop === 0) {
         loadOlderMessages();
     }
-});
+}, { passive: true });
 
 // =================================================================
 // مدیریت پنجره کوچک اطلاعاتی شناور (Tooltip) برای درخت فایل و میله‌ها
@@ -2585,33 +2541,44 @@ document.addEventListener('mouseout', function(e) {
 });
 
 // =================================================================
-// افزودن پویا و زنده کارت‌های مستندات (Sub-Agent)
+// افزودن پویا و زنده کارت‌های مستندات (Sub-Agent) — مقاوم در برابر XSS
 // =================================================================
 
 function appendDocsToMessage(idx, docs) {
-    let loadingEl = document.getElementById(`subagent-loading-${idx}`);
+    const safeIdx = Number(idx);
+    if (!Number.isInteger(safeIdx) || safeIdx < 0) return;
+
+    let loadingEl = document.getElementById(`subagent-loading-${safeIdx}`);
     if (loadingEl) loadingEl.remove();
 
-    if (!docs || docs.length === 0) return;
-    let contentDiv = document.querySelector(`.ai-msg-container[data-idx="${idx}"] .ai-msg-content`);
+    if (!Array.isArray(docs) || docs.length === 0) return;
+    let contentDiv = document.querySelector(`.ai-msg-container[data-idx="${safeIdx}"] .ai-msg-content`);
     if (!contentDiv) return;
 
     if (contentDiv.querySelector('.docs-container')) return;
 
-    let docsHtml = `<div class="docs-container" id="docs-container-${idx}">
-        <div class="docs-header">📚 مستندات پیشنهادی برای مطالعه بیشتر:</div>`;
-
+    let cardsHtml = '';
     docs.forEach(doc => {
-        if (doc.error) return;
-        docsHtml += `
-            <a href="${doc.href}" class="doc-card">
-                <div class="doc-title">${doc.title}</div>
-                <div class="doc-body">${doc.body}</div>
-                <div class="doc-link">${doc.href}</div>
+        if (!doc || doc.error) return;
+        const sanitizedUrl = ccrSanitizeHttpUrl(doc.href);
+        const safeHref = ccrEscapeHtml(sanitizedUrl);
+        const safeTitle = ccrEscapeHtml(doc.title || '');
+        const safeBody = ccrEscapeHtml(doc.body || '');
+        const safeLinkText = ccrEscapeHtml(sanitizedUrl);
+
+        cardsHtml += `
+            <a href="${safeHref}" class="doc-card">
+                <div class="doc-title">${safeTitle}</div>
+                <div class="doc-body">${safeBody}</div>
+                <div class="doc-link">${safeLinkText}</div>
             </a>
         `;
     });
-    docsHtml += `</div>`;
+
+    if (!cardsHtml) return;
+
+    let docsHtml = `<div class="docs-container" id="docs-container-${safeIdx}">
+        <div class="docs-header">📚 مستندات پیشنهادی برای مطالعه بیشتر:</div>${cardsHtml}</div>`;
 
     contentDiv.insertAdjacentHTML('beforeend', docsHtml);
 
@@ -2646,9 +2613,12 @@ window.renderAllAnalyticalCharts = function(forceRebuild = false) {
     let tokens = _getThemeTokensForChart();
     document.querySelectorAll('canvas.ccr-chart-canvas').forEach(canvas => {
         let chartId = canvas.id;
-        if (window._ccrChartInstances[chartId]) {
-            if (!forceRebuild) return;
-            try { window._ccrChartInstances[chartId].destroy(); } catch (e) {}
+        const existingChart = window._ccrChartInstances[chartId];
+        if (existingChart) {
+            if (!forceRebuild && existingChart.canvas === canvas && document.contains(existingChart.canvas)) {
+                return;
+            }
+            try { existingChart.destroy(); } catch (e) {}
             delete window._ccrChartInstances[chartId];
         }
 

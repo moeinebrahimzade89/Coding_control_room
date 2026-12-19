@@ -1,18 +1,59 @@
+"""
+لایه مدیریت داده‌ها (Data Layer) - منبع واحد حقیقت بانک سوالات و منطق آزمون ۵ سطحی
+(مسیر: data/question_bank.py)
+
+مسئولیت‌ها (Single Source of Truth — کاملاً مستقل و بدون وابستگی به GUI):
+۱. تعیین مسیر مطلق پوشه بانک سوالات (`resources/questions/`) با پشتیبانی از هر دو حالت
+   اجرای سورس پایتون و بسته اجرایی `PyInstaller` (`sys._MEIPASS`).
+۲. نگهداری ثابت‌های قطعی ظرفیت آزمون (حداکثر ۱ زبان، حداکثر ۳ مهارت، سقف ۲۵ سوال)،
+   تعاریف ۵ سطح ایزوله، نام‌های نمایشی دسته‌ها و نگاشت‌های فارسی/انگلیسی.
+۳. ارائه توابع مرجع و واحد نرمال‌سازی دسته (`normalize_category`، `canonical_category_key`)،
+   نرمال‌سازی سطح با پشتیبانی از تطبیق زیررشته‌ای فارسی و امتیاز عددی (`normalize_level`)،
+   قانون آستانه صعود/نزول (`compute_tier_recommendation`، `get_adjacent_level`، `get_tier_recommendation`)
+   و محاسبه‌گر قطعی امتیاز وزنی (`compute_deterministic_score`).
+۴. بارگذاری تنبل (Lazy Loading) با کش درون‌حافظه‌ای از ۱۰ فایل JSON بانک سوالات
+   و ساخت آزمون استاندارد (`build_assessment_exam`).
+"""
+
 from __future__ import annotations
 
 import copy
 import json
 import logging
 import random
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 logger = logging.getLogger(__name__)
 
+
 # ==============================================================================
-# مسیر پوشه سوالات ماژولار (۱۰ فایل JSON: ۷ زبان + ۳ مهارت)
+# مسیر پوشه سوالات ماژولار (۱۰ فایل JSON: ۷ زبان + ۳ مهارت در resources/questions/)
 # ==============================================================================
-QUESTIONS_DIR: Path = Path(__file__).resolve().parent / "questions"
+PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+
+
+def _resolve_questions_dir() -> Path:
+    """
+    تشخیص دقیق و مستقل از Working Directory برای پوشه `resources/questions/`
+    در هر دو حالت اجرای سورس پایتون و فایل اجرایی بسته‌بندی‌شده (`PyInstaller`).
+    """
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent / "resources" / "questions"
+        if exe_dir.is_dir():
+            return exe_dir
+        meipass_raw = getattr(sys, "_MEIPASS", None)
+        if meipass_raw:
+            bundled_dir = Path(meipass_raw).resolve() / "resources" / "questions"
+            if bundled_dir.is_dir():
+                return bundled_dir
+        return exe_dir
+    return PROJECT_ROOT / "resources" / "questions"
+
+
+QUESTIONS_DIR: Path = _resolve_questions_dir()
+
 
 # ==============================================================================
 # ثابت‌های قطعی ظرفیت و سهمیه سوالات آزمون تعیین سطح (Single Source of Truth)
@@ -33,6 +74,7 @@ MAX_TOTAL_RAW_SCORE_PER_EXAM: float = (
     MAX_LANGUAGES_PER_EXAM * MAX_RAW_SCORE_PER_LANGUAGE
     + MAX_SKILLS_PER_EXAM * MAX_RAW_SCORE_PER_SKILL
 )  # 37.5 امتیاز خام
+
 
 # ==============================================================================
 # تعاریف استاندارد ۵ سطح ایزوله، ضرایب سختی درون‌سطحی و دسته‌بندی‌ها
@@ -63,6 +105,20 @@ SKILL_CATEGORIES: Tuple[str, ...] = (
 
 ALL_CATEGORIES: Tuple[str, ...] = LANGUAGE_CATEGORIES + SKILL_CATEGORIES
 
+# نگاشت یکتای کلید استاندارد هر دسته به نام نمایشی آن در UI، دیتابیس و کارنامه
+CATEGORY_DISPLAY_NAMES: Dict[str, str] = {
+    "python": "Python",
+    "c": "C",
+    "cpp": "C++",
+    "javascript": "JavaScript",
+    "java": "Java",
+    "html_css": "HTML",
+    "rust": "Rust",
+    "git": "Git",
+    "github": "GitHub",
+    "docker": "Docker",
+}
+
 # سهمیه استاندارد هر آزمون در هر سطح (بدون اختلاط سطوح)
 CATEGORY_QUOTAS: Dict[str, int] = {
     **{lang: QUESTIONS_PER_LANGUAGE for lang in LANGUAGE_CATEGORIES},
@@ -82,7 +138,7 @@ SUB_DIFFICULTY_ORDER: Dict[str, int] = {
     "hard": 2,
 }
 
-# متادیتای کامل ۵ سطح برای استفاده در رابط کاربری، کارنامه و پرامپت‌ها
+# متادیتای کامل ۵ سطح برای استفاده یکپارچه در رابط کاربری، کارنامه و پرامپت‌ها
 LEVEL_METADATA: Dict[str, Dict[str, Any]] = {
     "novice": {
         "index": 0,
@@ -131,39 +187,55 @@ LEVEL_METADATA: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# نگاشت سریع کلید هر سطح ۵ گانه به عنوان فارسی کوتاه آن
+FIVE_TIER_FA_LABELS: Dict[str, str] = {
+    lvl: str(LEVEL_METADATA[lvl]["title_fa"]) for lvl in VALID_LEVELS
+}
+
 # آستانه‌های تصمیم‌گیری برای پیشنهاد ارتقا یا تنزل سطح در کارنامه
 PROMOTE_THRESHOLD: float = 85.0
 DEMOTE_THRESHOLD: float = 30.0
 
-# نگاشت نام‌های جایگزین دسته‌ها و سطوح (انگلیسی و فارسی)
+# نگاشت کامل نام‌های استاندارد و جایگزین دسته‌ها (انگلیسی و فارسی)
 CATEGORY_ALIASES: Dict[str, str] = {
     "py": "python",
+    "python": "python",
     "python3": "python",
     "پایتون": "python",
+    "c": "c",
     "سی": "c",
     "c_lang": "c",
+    "cpp": "cpp",
     "c++": "cpp",
     "cxx": "cpp",
     "سی پلاس پلاس": "cpp",
     "سی‌پلاس‌پلاس": "cpp",
     "js": "javascript",
+    "javascript": "javascript",
     "ts": "javascript",
     "javascript/typescript": "javascript",
     "جاوااسکریپت": "javascript",
     "جاوا اسکریپت": "javascript",
+    "java": "java",
     "جاوا": "java",
     "html": "html_css",
     "css": "html_css",
     "html & css": "html_css",
     "html/css": "html_css",
+    "html / css": "html_css",
     "html-css": "html_css",
+    "html_css": "html_css",
     "اچ تی ام ال و سی اس اس": "html_css",
+    "rust": "rust",
     "راست": "rust",
     "rs": "rust",
+    "git": "git",
     "گیت": "git",
+    "github": "github",
     "گیتهاب": "github",
     "گیت‌هاب": "github",
     "gh": "github",
+    "docker": "docker",
     "داکر": "docker",
 }
 
@@ -174,6 +246,7 @@ LEVEL_ALIASES: Dict[str, str] = {
     "starter": "novice",
     "تازه کار": "novice",
     "تازه‌کار": "novice",
+    "مقدماتی": "novice",
     "2": "beginner",
     "beginner": "beginner",
     "elementary": "beginner",
@@ -185,6 +258,7 @@ LEVEL_ALIASES: Dict[str, str] = {
     "medium": "intermediate",
     "mid": "intermediate",
     "متوسط": "intermediate",
+    "متوسط رو به بالا": "intermediate",
     "4": "advanced",
     "advanced": "advanced",
     "hard": "advanced",
@@ -198,28 +272,133 @@ LEVEL_ALIASES: Dict[str, str] = {
     "ارشد": "expert",
 }
 
+# ترتیب تطبیق زیررشته‌ای فارسی برای عناوین توصیفی (عبارات بلندتر در اولویت قرار دارند)
+_PERSIAN_LEVEL_SUBSTRINGS: Tuple[Tuple[str, str], ...] = (
+    ("تازه کار", "novice"),
+    ("تازه‌کار", "novice"),
+    ("مقدماتی", "novice"),
+    ("مبتدی", "beginner"),
+    ("متوسط رو به بالا", "intermediate"),
+    ("متوسط", "intermediate"),
+    ("پیشرفته", "advanced"),
+    ("متخصص", "expert"),
+    ("ارشد", "expert"),
+)
+
 # کش درون‌حافظه‌ای برای جلوگیری از خواندن تکراری فایل‌های JSON از دیسک
 _CATEGORY_CACHE: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
 
 
 # ==============================================================================
-# توابع نرمال‌سازی نام دسته‌ها، سطوح و اعتبارسنجی ظرفیت آزمون
+# توابع مرجع نرمال‌سازی نام دسته‌ها، سطوح و قوانین آستانه (SSOT)
 # ==============================================================================
-def normalize_category(name: str) -> str:
+
+def normalize_category(name: Any) -> str:
     """نام زبان یا مهارت را به کلید استاندارد ۱۰ گانه سیستم تبدیل می‌کند."""
-    if not isinstance(name, str):
+    if name is None:
         return ""
-    key = name.strip().lower()
+    key = str(name).strip().lower()
+    if not key:
+        return ""
     return CATEGORY_ALIASES.get(key, key)
 
 
-def normalize_level(level: Optional[str], default: str = "intermediate") -> str:
-    """نام سطح (انگلیسی یا فارسی) را به یکی از ۵ کلید استاندارد تبدیل می‌کند."""
-    if not isinstance(level, str) or not level.strip():
-        return default
-    key = level.strip().lower()
-    normalized = LEVEL_ALIASES.get(key, key)
-    return normalized if normalized in VALID_LEVELS else default
+def canonical_category_key(raw_name: Any, raw_category: Any = None) -> str:
+    """
+    تبدیل نام نمایشی یا کلید دسته به کلید یکتای استاندارد برای جلوگیری از ایجاد رکوردهای تکراری
+    (اولویت بررسی ابتدا با `raw_category` و سپس با `raw_name`).
+    """
+    for candidate in (raw_category, raw_name):
+        if candidate is None:
+            continue
+        cleaned = str(candidate).strip()
+        if cleaned:
+            return normalize_category(cleaned)
+    return ""
+
+
+def normalize_level(
+    level: Any = None,
+    default: str = "intermediate",
+    fallback_score: Optional[float] = None,
+) -> str:
+    """
+    نام سطح (انگلیسی، فارسی یا عنوان توصیفی مانند «تازه‌کار (آشنایی اولیه)») را به یکی از
+    ۵ کلید استاندارد تبدیل می‌کند. در صورت عدم تشخیص از متن و ارسال `fallback_score`،
+    سطح دقیق را از روی امتیاز عددی محاسبه می‌کند.
+    """
+    if level is not None:
+        key = str(level).strip().lower()
+        if key:
+            # ۱. تطبیق دقیق در کلیدهای استاندارد و نام‌های جایگزین
+            normalized = LEVEL_ALIASES.get(key, key)
+            if normalized in VALID_LEVELS:
+                return normalized
+
+            # ۲. تطبیق زیررشته‌ای فارسی برای عناوین توصیفی و کارنامه‌های قدیمی
+            for fa_sub, en_lvl in _PERSIAN_LEVEL_SUBSTRINGS:
+                if fa_sub in key:
+                    return en_lvl
+
+    # ۳. استنتاج ایمن از امتیاز عددی در صورت ارسال fallback_score
+    if fallback_score is not None:
+        try:
+            sc = float(fallback_score)
+            if sc >= 85.0:
+                return "expert"
+            if sc >= 70.0:
+                return "advanced"
+            if sc >= 50.0:
+                return "intermediate"
+            if sc >= 30.0:
+                return "beginner"
+            return "novice"
+        except (ValueError, TypeError):
+            pass
+
+    return default
+
+
+def compute_tier_recommendation(
+    normalized_score: float,
+    current_level: str = "intermediate",
+) -> str:
+    """
+    محاسبه قطعی قانون آستانه صعود و نزول (`promote` / `stay` / `demote`):
+    - امتیاز بالای ۸۵ (`PROMOTE_THRESHOLD`) و غیر از `expert`: `"promote"`
+    - امتیاز زیر ۳۰ (`DEMOTE_THRESHOLD`) و غیر از `novice`: `"demote"`
+    - بازه ۳۰ تا ۸۵ (یا مرزهای بالا/پایین): `"stay"`
+    """
+    try:
+        score = float(normalized_score)
+    except (TypeError, ValueError):
+        score = 50.0
+    norm_lvl = normalize_level(current_level, fallback_score=score)
+    if score > PROMOTE_THRESHOLD and norm_lvl != "expert":
+        return "promote"
+    if score < DEMOTE_THRESHOLD and norm_lvl != "novice":
+        return "demote"
+    return "stay"
+
+
+def get_adjacent_level(
+    current_level: str,
+    recommendation: str,
+) -> Optional[str]:
+    """
+    محاسبه کلید سطح بعدی/قبلی بر اساس وضعیت `promote` یا `demote`:
+    - برای `"promote"`: سطح بعدی در `VALID_LEVELS` (یا `None` در سطح `expert`).
+    - برای `"demote"`: سطح قبلی در `VALID_LEVELS` (یا `None` در سطح `novice`).
+    - برای `"stay"` یا مقادیر نامعتبر: `None`.
+    """
+    norm_lvl = normalize_level(current_level)
+    idx = VALID_LEVELS.index(norm_lvl)
+    rec_clean = str(recommendation or "stay").strip().lower()
+    if rec_clean == "promote" and idx < len(VALID_LEVELS) - 1:
+        return VALID_LEVELS[idx + 1]
+    if rec_clean == "demote" and idx > 0:
+        return VALID_LEVELS[idx - 1]
+    return None
 
 
 def get_level_metadata(level: str) -> Dict[str, Any]:
@@ -262,7 +441,6 @@ def validate_exam_selection(
             if norm not in lang_cats:
                 lang_cats.append(norm)
         elif norm in SKILL_CATEGORIES:
-            # در صورت ارسال اشتباه یک مهارت در لیست زبان‌ها، به دسته مهارت‌ها هدایت می‌شود
             if norm not in skill_cats:
                 skill_cats.append(norm)
         elif str(item).strip():
@@ -361,7 +539,7 @@ def _normalize_question_object(
         "target_level": target_level,
         "type": q_type,
         "sub_difficulty": sub_diff,
-        "difficulty": sub_diff,  # حفظ کلید difficulty برای سازگاری کامل با UI قبلی
+        "difficulty": sub_diff,
         "weight": weight,
         "topic": str(raw_q.get("topic", "مفاهیم هسته")),
         "question": str(raw_q.get("question", "")),
@@ -379,14 +557,15 @@ def _normalize_question_object(
 
 
 # ==============================================================================
-# موتور بارگذاری تنبل (Lazy Loader) از فایل‌های JSON پوشه data/questions
+# موتور بارگذاری تنبل (Lazy Loader) از فایل‌های JSON پوشه resources/questions
 # ==============================================================================
+
 def load_category_bank(
     category: str,
     force_reload: bool = False,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
-    فایل JSON مربوط به یک زبان یا مهارت را از پوشه `data/questions/<category>.json`
+    فایل JSON مربوط به یک زبان یا مهارت را از پوشه `resources/questions/<category>.json`
     بارگذاری و در کش ذخیره می‌کند. خروجی دیکشنری ۵ کلیدی (`novice` تا `expert`) است.
     """
     norm_cat = normalize_category(category)
@@ -402,7 +581,7 @@ def load_category_bank(
 
     if not json_path.exists():
         logger.warning(
-            "Question file not found at %s. Ensure %s.json is placed in data/questions/.",
+            "Question file not found at %s. Ensure %s.json is placed in resources/questions/.",
             json_path,
             norm_cat,
         )
@@ -415,7 +594,6 @@ def load_category_bank(
         logger.error("Failed to read/parse question file %s: %s", json_path, exc)
         return tiered_bank
 
-    # پشتیبانی از ساختار استاندارد {"levels": {"novice": [...]}} یا مستقیم {"novice": [...]}
     levels_container = (
         parsed_data.get("levels", parsed_data)
         if isinstance(parsed_data, dict)
@@ -451,8 +629,6 @@ def get_questions_for_tier(
     سوالات یک دسته در یک سطح خاص را به صورت کاملاً ایزوله استخراج می‌کند:
       - برای هر زبان برنامه‌نویسی: دقیقاً QUESTIONS_PER_LANGUAGE (۱۰ سوال)
       - برای هر مهارت توسعه: دقیقاً QUESTIONS_PER_SKILL (۵ سوال)
-    گزینه‌های چهارگزینه‌ای بُر زده می‌شوند، ایندکس `correct_option` همگام‌سازی می‌شود
-    و سوالات از آسان (1.0) به سخت (2.0) مرتب می‌گردند.
     """
     norm_cat = normalize_category(category)
     norm_lvl = normalize_level(level)
@@ -486,6 +662,7 @@ def get_questions_for_tier(
 # ==============================================================================
 # تابع اصلی ساخت آزمون استاندارد ۵ سطحی با اعمال محدودیت ظرفیت (۱ زبان + ۳ مهارت)
 # ==============================================================================
+
 def build_assessment_exam(
     selected_languages: Optional[Union[List[str], Dict[str, str]]] = None,
     selected_skills: Optional[Union[List[str], Dict[str, str]]] = None,
@@ -493,20 +670,10 @@ def build_assessment_exam(
 ) -> List[Dict[str, Any]]:
     """
     بر اساس زبان (۰ یا ۱ مورد)، مهارت‌ها (۰ تا ۳ مورد) و سطح انتخابی کاربر،
-    سوالات آزمون را منحصراً از مخزن همان سطح استخراج می‌کند (بدون هیچ سقف مصنوعی زیر ۲۵):
-      - هر زبان برنامه‌نویسی: دقیقاً ۱۰ سوال (۶ چهارگزینه‌ای، ۲ شکار باگ، ۲ تشریحی | سقف ۱۵.۰ امتیاز خام)
-      - هر مهارت توسعه: دقیقاً ۵ سوال (۳ چهارگزینه‌ای، ۱ شکار باگ، ۱ تشریحی | سقف ۷.۵ امتیاز خام)
-      - مجموع کل آزمون: ۵ تا ۲۵ سوال (سقف سخت MAX_TOTAL_QUESTIONS_PER_EXAM = 25)
-
-    نکته سازگاری:
-      - `selected_languages` و `selected_skills` می‌توانند لیست (`["python"]`) یا دیکشنری نگاشت
-        به سطح (`{"Python": "advanced"}`) باشند.
-      - `claimed_level` نیز می‌تواند یک رشته واحد یا دیکشنری اختصاصی به ازای هر دسته باشد.
-      - در صورت انتخاب بیش از ۱ زبان، بیش از ۳ مهارت یا صفر مورد، `ValueError` پرتاب می‌شود.
+    سوالات آزمون را منحصراً از مخزن همان سطح استخراج می‌کند (۵ تا ۲۵ سوال).
     """
     lang_cats, skill_cats = validate_exam_selection(selected_languages, selected_skills)
 
-    # استخراج نگاشت سطوح در صورت ارسال دیکشنری در پارامترهای انتخابی یا claimed_level
     per_category_levels: Dict[str, str] = {}
     if isinstance(claimed_level, dict):
         for k, v in claimed_level.items():
@@ -542,13 +709,13 @@ def build_assessment_exam(
         )
         exam_questions.extend(cat_questions)
 
-    # تضمین سقف سخت ۲۵ سوال (حداکثر ۱×۱۰ + ۳×۵) بدون هیچ برش مصنوعی زیر ۲۵
     return exam_questions[:MAX_TOTAL_QUESTIONS_PER_EXAM]
 
 
 # ==============================================================================
 # توابع محاسبه امتیاز وزنی و منطق آستانه صعود/نزول سطح (برای API و UI)
 # ==============================================================================
+
 def calculate_max_raw_score(questions: List[Dict[str, Any]]) -> float:
     """مجموع کل ضرایب وزنی یک لیست از سوالات را محاسبه می‌کند (مثلاً 15.0 برای زبان، 7.5 برای مهارت)."""
     total = 0.0
@@ -569,30 +736,30 @@ def get_tier_recommendation(
     (`promote` / `stay` / `demote`)، سطح پیشنهادی بعدی و پیام راهنما را برمی‌گرداند.
     """
     norm_lvl = normalize_level(current_level)
-    current_idx = LEVEL_METADATA[norm_lvl]["index"]
     current_title = LEVEL_METADATA[norm_lvl]["title_fa"]
     score = max(0.0, min(100.0, float(normalized_score)))
 
-    if score > PROMOTE_THRESHOLD and current_idx < len(VALID_LEVELS) - 1:
-        next_lvl = VALID_LEVELS[current_idx + 1]
-        next_title = LEVEL_METADATA[next_lvl]["title_fa"]
+    status = compute_tier_recommendation(score, norm_lvl)
+    adj_lvl = get_adjacent_level(norm_lvl, status)
+
+    if status == "promote" and adj_lvl is not None:
+        next_title = LEVEL_METADATA[adj_lvl]["title_fa"]
         return {
             "status": "promote",
             "current_level": norm_lvl,
-            "recommended_level": next_lvl,
+            "recommended_level": adj_lvl,
             "message_fa": (
                 f"عملکرد درخشان در سطح «{current_title}» (امتیاز {score:.0f} از ۱۰۰)! "
                 f"پیشنهاد می‌شود برای سنجش دقیق‌تر سقف مهارت خود، در آزمون سطح «{next_title}» شرکت کنید."
             ),
         }
 
-    if score < DEMOTE_THRESHOLD and current_idx > 0:
-        prev_lvl = VALID_LEVELS[current_idx - 1]
-        prev_title = LEVEL_METADATA[prev_lvl]["title_fa"]
+    if status == "demote" and adj_lvl is not None:
+        prev_title = LEVEL_METADATA[adj_lvl]["title_fa"]
         return {
             "status": "demote",
             "current_level": norm_lvl,
-            "recommended_level": prev_lvl,
+            "recommended_level": adj_lvl,
             "message_fa": (
                 f"سوالات سطح «{current_title}» بالاتر از مرز فعلی دانش شما در این بخش بود (امتیاز {score:.0f} از ۱۰۰). "
                 f"پیشنهاد می‌شود برای شناسایی دقیق نقاط قوت و شروع اصولی، آزمون سطح «{prev_title}» را انجام دهید."
@@ -614,11 +781,11 @@ def compute_deterministic_score(
     short_answer_ai_scores: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """
-    محاسبه‌گر قطعی پشتیبان (Fallback) و راستی‌آزمایی امتیازات وزنی در سمت پایتون:
-      - سوالات `mcq` و `bug_trap` (یا نام معادل `bug_hunt`) به صورت دقیق با `correct_answer`
-        یا `correct_option` مقایسه شده و در `weight` ضرب می‌شوند.
-      - سوالات `short_answer` در صورت وجود نمره هوش مصنوعی (بین 0.0 تا 1.0 در دیکشنری
-        `short_answer_ai_scores`) در `weight` ضرب می‌شوند و در غیر این صورت بر اساس طول پاسخ تخمین زده می‌شوند.
+    محاسبه‌گر قطعی یکپارچه و راستی‌آزمایی امتیازات وزنی در سمت پایتون (Single Source of Truth):
+      - سوالات `mcq` و `bug_trap` (یا `bug_hunt`) به صورت دقیق با `correct_answer` یا `correct_option`
+        مقایسه شده و در `weight` ضرب می‌شوند.
+      - سوالات `short_answer` در صورت وجود نمره هوش مصنوعی (`short_answer_ai_scores`) در `weight` ضرب
+        و در غیر این صورت با فرمول یکپارچه (`>=40: 0.75`، `>=15: 0.5`، `>0: 0.2`، خالی `0.0`) تخمین زده می‌شوند.
     """
     short_scores = short_answer_ai_scores or {}
     category_buckets: Dict[str, Dict[str, Any]] = {}
@@ -665,12 +832,12 @@ def compute_deterministic_score(
             category_buckets[cat]["objective_max"] += weight
             is_correct = False
             if correct_ans_text and user_ans_text:
-                is_correct = (user_ans_text == correct_ans_text)
+                is_correct = user_ans_text == correct_ans_text
             elif correct_opt_idx is not None and user_ans_raw is not None:
                 try:
-                    is_correct = (int(user_ans_raw) == int(correct_opt_idx))
+                    is_correct = int(user_ans_raw) == int(correct_opt_idx)
                 except (TypeError, ValueError):
-                    is_correct = (str(user_ans_raw).strip() == str(correct_opt_idx).strip())
+                    is_correct = str(user_ans_raw).strip() == str(correct_opt_idx).strip()
             if is_correct:
                 earned = weight
                 category_buckets[cat]["objective_earned"] += weight
@@ -683,6 +850,8 @@ def compute_deterministic_score(
                 earned = weight * 0.75
             elif len(user_ans_text) >= 15:
                 earned = weight * 0.5
+            elif len(user_ans_text) > 0:
+                earned = weight * 0.2
 
         category_buckets[cat]["earned"] += earned
         category_buckets[cat]["max"] += weight
@@ -722,6 +891,7 @@ def compute_deterministic_score(
 # ==============================================================================
 # لایه سازگاری معکوس برای کدهایی که مستقیماً QUESTION_BANK را ایمپورت می‌کنند
 # ==============================================================================
+
 class _LazyQuestionBankMapping(dict):
     """
     واسط دیکشنری تنبل برای سازگاری با کدهایی که عبارت `QUESTION_BANK[category]`
@@ -750,3 +920,47 @@ class _LazyQuestionBankMapping(dict):
 
 
 QUESTION_BANK: Dict[str, Any] = _LazyQuestionBankMapping()
+
+
+__all__ = [
+    "PROJECT_ROOT",
+    "QUESTIONS_DIR",
+    "MAX_LANGUAGES_PER_EXAM",
+    "MAX_SKILLS_PER_EXAM",
+    "QUESTIONS_PER_LANGUAGE",
+    "QUESTIONS_PER_SKILL",
+    "MAX_TOTAL_QUESTIONS_PER_EXAM",
+    "MAX_RAW_SCORE_PER_LANGUAGE",
+    "MAX_RAW_SCORE_PER_SKILL",
+    "MAX_TOTAL_RAW_SCORE_PER_EXAM",
+    "VALID_LEVELS",
+    "LANGUAGE_CATEGORIES",
+    "SKILL_CATEGORIES",
+    "ALL_CATEGORIES",
+    "CATEGORY_DISPLAY_NAMES",
+    "CATEGORY_QUOTAS",
+    "SUB_DIFFICULTY_WEIGHTS",
+    "SUB_DIFFICULTY_ORDER",
+    "LEVEL_METADATA",
+    "FIVE_TIER_FA_LABELS",
+    "PROMOTE_THRESHOLD",
+    "DEMOTE_THRESHOLD",
+    "CATEGORY_ALIASES",
+    "LEVEL_ALIASES",
+    "normalize_category",
+    "canonical_category_key",
+    "normalize_level",
+    "compute_tier_recommendation",
+    "get_adjacent_level",
+    "get_level_metadata",
+    "validate_exam_selection",
+    "get_expected_question_count",
+    "load_category_bank",
+    "clear_question_cache",
+    "get_questions_for_tier",
+    "build_assessment_exam",
+    "calculate_max_raw_score",
+    "get_tier_recommendation",
+    "compute_deterministic_score",
+    "QUESTION_BANK",
+]

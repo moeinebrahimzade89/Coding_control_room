@@ -6,7 +6,7 @@
    (`package_type: "ccr_app_update"`, `version`, `release_date`, `min_supported_version`, `changelog`).
 ۲. بسته‌بندی تمام فایل‌های اجرایی و منابع پروژه با حذف قطعی مسیرهای حساس کاربر و فایل‌های توسعه
    (`data/*.db*`، `data/*.sqlite*`، `data/plugins/`، `backups/`، `.git/`، `__pycache__/`، `*.pyc`،
-   `venv/`، `.venv/`، `.env`، `dist/`، `build/` و فایل‌های کش موقت).
+   `*.zip`، `venv/`، `.venv/`، `.env`، `dist/`، `build/`، `code_parts/` و فایل‌های موقت توسعه/ممیزی).
 ۳. جلوگیری از افزودن لینک‌های نمادین (Symlink) و بررسی سقف تعداد فایل‌ها و حجم غیرفشرده.
 ۴. راستی‌آزمایی خودکار بسته ساخته‌شده با `core.updater.inspect_update_zip` برای اطمینان ۱۰۰٪
    از سازگاری کامل آن با پنل به‌روزرسانی CCR پیش از انتشار.
@@ -99,6 +99,7 @@ EXCLUDED_DIR_NAMES: Tuple[str, ...] = (
     "backups",
     "node_modules",
     ".eggs",
+    "code_parts",
 )
 
 # الگوهای نام فایل‌هایی که در هر عمقی باید حذف شوند
@@ -115,6 +116,7 @@ EXCLUDED_FILE_PATTERNS: Tuple[str, ...] = (
     "*.tmp",
     "*.bak",
     "*.backup",
+    "*.zip",
     ".DS_Store",
     "Thumbs.db",
     "desktop.ini",
@@ -138,6 +140,16 @@ EXCLUDED_RELATIVE_PATHS: Tuple[str, ...] = (
     ".venv/*",
     ".git",
     ".git/*",
+    "code_parts",
+    "code_parts/*",
+    "project_structure.txt",
+    "full_project_code.txt",
+    "export_project_code.py",
+    "split_export.py",
+    "ccr_master_audit_and_fix_blueprint.md",
+    "step_*_technical_spec.md",
+    "update_restart_diagnosis.md",
+    "assessment_constraints_spec.md",
     "chat_history.json",
     "chat_history.json.backup",
     "resources/_chat_view_runtime.html",
@@ -218,7 +230,7 @@ def should_exclude_path(
         if seg_low in excluded_dir_set or seg_low.endswith(".egg-info"):
             return True
 
-    # ۲. بررسی الگوهای نام فایل‌های ممنوعه (مانند *.pyc و *.db)
+    # ۲. بررسی الگوهای نام فایل‌های ممنوعه (مانند *.pyc، *.db و *.zip)
     if not is_dir:
         for pat in EXCLUDED_FILE_PATTERNS:
             if fnmatch.fnmatchcase(leaf_low, pat.lower()):

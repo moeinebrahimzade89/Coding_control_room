@@ -3,10 +3,11 @@
 (مسیر: ui/assessment/quiz_view.py)
 
 مسئولیت‌ها:
-۱. پیاده‌سازی کارت رادیویی بزرگ برای گزینه‌های چهارگزینه‌ای (`RadioOptionCard`).
+۱. پیاده‌سازی کارت رادیویی بزرگ برای گزینه‌های چهارگزینه‌ای (`RadioOptionCard`) با کش توکن‌های تم.
 ۲. پیاده‌سازی صفحه ویزارد مرحله‌ای آزمون (`AssessmentQuizView`) شامل کارت مرکزی شناور،
-   نوار پیشرفت زنده، نوار ناوبری عددی تا ۲۵ دکمه در گرید متوازن، نمایش کد Monospace،
-   گزینه‌های رادیویی، کادر پاسخ تشریحی و دکمه‌های ناوبری قبلی/بعدی/پایان/انصراف.
+   نوار پیشرفت زنده، نوار ناوبری عددی تا ۲۵ دکمه در گرید متوازن (با کش وضعیت دکمه‌ها جهت حذف
+   بازنویسی‌های تکراری QSS هنگام تایپ پاسخ تشریحی)، نمایش کد Monospace، گزینه‌های رادیویی،
+   کادر پاسخ تشریحی و دکمه‌های ناوبری قبلی/بعدی/پایان/انصراف.
 ۳. ارتباط کاملاً مستقل از طریق سیگنال‌ها بدون وابستگی مستقیم به سایر صفحات یا دیتابیس.
 """
 
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.assessment import styles as assessment_styles
 from ui.assessment.engine import (
     SUB_DIFFICULTY_META,
     TIER_SHORT_LABELS,
@@ -54,11 +56,13 @@ class RadioOptionCard(QFrame):
         option_index: int,
         option_text: str,
         parent: Optional[QWidget] = None,
+        tokens: Optional[Dict[str, Any]] = None,
     ) -> None:
         super().__init__(parent)
         self.option_index = option_index
         self.option_text = option_text
         self.is_checked = False
+        self._theme_tokens: Optional[Dict[str, Any]] = tokens
 
         self.setObjectName("radioOptionCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -80,11 +84,14 @@ class RadioOptionCard(QFrame):
         layout.addWidget(self.radio_circle)
         layout.addWidget(self.text_label, stretch=1)
 
-        self.apply_theme()
+        self._refresh_styles()
 
     def set_checked(self, checked: bool) -> None:
-        self.is_checked = bool(checked)
-        self.apply_theme()
+        new_state = bool(checked)
+        if self.is_checked == new_state:
+            return
+        self.is_checked = new_state
+        self._refresh_styles()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -93,12 +100,22 @@ class RadioOptionCard(QFrame):
             return
         super().mousePressEvent(event)
 
-    def apply_theme(self) -> None:
-        styles = build_radio_option_styles(self.is_checked)
+    def _refresh_styles(self) -> None:
+        """اعمال استایل گزینه با تکیه بر توکن‌های کش‌شده بدون کوئری تکراری."""
+        if self._theme_tokens is None:
+            self._theme_tokens = assessment_styles.get_assessment_theme_tokens()
+        styles = build_radio_option_styles(self.is_checked, tokens=self._theme_tokens)
         self.setStyleSheet(styles["card"])
         self.radio_circle.setText("●" if self.is_checked else "")
         self.radio_circle.setStyleSheet(styles["circle"])
         self.text_label.setStyleSheet(styles["label"])
+
+    def apply_theme(self, tokens: Optional[Dict[str, Any]] = None) -> None:
+        """به‌روزرسانی توکن‌های تم گزینه و اعمال استایل‌های جدید."""
+        self._theme_tokens = (
+            tokens if tokens is not None else assessment_styles.get_assessment_theme_tokens()
+        )
+        self._refresh_styles()
 
 
 class AssessmentQuizView(QWidget):
@@ -116,6 +133,8 @@ class AssessmentQuizView(QWidget):
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
         self.question_nav_buttons: List[QPushButton] = []
+        self._nav_btn_states: List[Optional[tuple]] = []
+        self._theme_tokens: Optional[Dict[str, Any]] = None
         self._total_questions: int = 0
         self._current_index: int = 0
         self._answered_checker: Optional[Callable[[int], bool]] = None
@@ -293,6 +312,7 @@ class AssessmentQuizView(QWidget):
             if item and item.widget():
                 item.widget().deleteLater()
         self.question_nav_buttons.clear()
+        self._nav_btn_states.clear()
 
         self._answered_checker = answered_checker
         self._total_questions = len(questions)
@@ -318,15 +338,42 @@ class AssessmentQuizView(QWidget):
             self.question_nav_grid.addWidget(btn, row, col)
             self.question_nav_buttons.append(btn)
 
+        self._nav_btn_states = [None] * self._total_questions
         self.refresh_nav_styles()
 
-    def refresh_nav_styles(self) -> None:
+    def refresh_nav_styles(self, tokens: Optional[Dict[str, Any]] = None) -> None:
+        """به‌روزرسانی هوشمند و تفاضلی استایل دکمه‌های نوار ناوبری بدون بازنویسی تکراری QSS."""
         if not self.question_nav_buttons:
             return
+
+        if tokens is not None:
+            self._theme_tokens = tokens
+        elif self._theme_tokens is None:
+            self._theme_tokens = assessment_styles.get_assessment_theme_tokens()
+        t = self._theme_tokens
+
+        theme_sig = (t.get("theme_mode"), t.get("accent"), t.get("text_rgb"), t.get("muted"))
+        style_curr = build_nav_button_stylesheet(True, False, tokens=t)
+        style_ans = build_nav_button_stylesheet(False, True, tokens=t)
+        style_idle = build_nav_button_stylesheet(False, False, tokens=t)
+
+        if len(self._nav_btn_states) != len(self.question_nav_buttons):
+            self._nav_btn_states = [None] * len(self.question_nav_buttons)
+
         for idx, btn in enumerate(self.question_nav_buttons):
             is_current = idx == self._current_index
             is_answered = bool(self._answered_checker(idx)) if self._answered_checker else False
-            btn.setStyleSheet(build_nav_button_stylesheet(is_current, is_answered))
+            new_state = (is_current, is_answered, theme_sig)
+            if self._nav_btn_states[idx] == new_state:
+                continue
+
+            if is_current:
+                btn.setStyleSheet(style_curr)
+            elif is_answered:
+                btn.setStyleSheet(style_ans)
+            else:
+                btn.setStyleSheet(style_idle)
+            self._nav_btn_states[idx] = new_state
 
     def render_question(
         self,
@@ -382,10 +429,14 @@ class AssessmentQuizView(QWidget):
                 item.widget().deleteLater()
 
         if question["type"] in ("mcq", "bug_trap", "bug_hunt") and question.get("options"):
+            if self._theme_tokens is None:
+                self._theme_tokens = assessment_styles.get_assessment_theme_tokens()
+            t = self._theme_tokens
+
             self.short_answer_box.hide()
             self.options_container.show()
             for opt_i, opt_text in enumerate(question["options"]):
-                opt_card = RadioOptionCard(opt_i, opt_text, self.options_container)
+                opt_card = RadioOptionCard(opt_i, opt_text, self.options_container, tokens=t)
                 opt_card.set_checked(saved_answer == opt_i)
                 opt_card.clicked_option.connect(self._on_option_clicked)
                 self.options_layout.addWidget(opt_card)
@@ -401,7 +452,8 @@ class AssessmentQuizView(QWidget):
 
     def _on_option_clicked(self, option_idx: int) -> None:
         for i in range(self.options_layout.count()):
-            w = self.options_layout.itemAt(i).widget()
+            item = self.options_layout.itemAt(i)
+            w = item.widget() if item is not None else None
             if isinstance(w, RadioOptionCard):
                 w.set_checked(w.option_index == option_idx)
         self.option_selected.emit(option_idx)
@@ -424,12 +476,16 @@ class AssessmentQuizView(QWidget):
         super().resizeEvent(event)
         self.update_progress_bar()
 
-    def apply_theme(self) -> None:
-        self.refresh_nav_styles()
+    def apply_theme(self, tokens: Optional[Dict[str, Any]] = None) -> None:
+        """به‌روزرسانی یک‌باره توکن‌های تم و انتشار آن به نوار ناوبری و کارت‌های گزینه‌ها."""
+        t = tokens if tokens is not None else assessment_styles.get_assessment_theme_tokens()
+        self._theme_tokens = t
+        self.refresh_nav_styles(t)
         for i in range(self.options_layout.count()):
-            w = self.options_layout.itemAt(i).widget()
+            item = self.options_layout.itemAt(i)
+            w = item.widget() if item is not None else None
             if isinstance(w, RadioOptionCard):
-                w.apply_theme()
+                w.apply_theme(t)
 
 
 __all__ = [

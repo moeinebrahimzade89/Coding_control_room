@@ -1,20 +1,38 @@
 """
 لایه‌ی نمایش (Presentation Layer) - معماری لایه‌بندی شده (مسیر: ui/widgets.py)
 
-شامل رنگ‌بندی تم پویا، توکن‌های RGB، شیشه‌ای (Glassmorphism) و تحلیلی (نمودارها و ماتریس‌ها)
-برای کامپوننت‌های تعاملی، ویجت‌های سفارشی سایدبار (آیتم چت + نماینده‌ی رنگ)،
-ویجت چیپ شیشه‌ای فایل‌های پیوست (AttachmentChipWidget)،
-توابع کمکی برای تولید آیکون‌های پویا و راست‌چین‌سازی متن، 
-و شیت استایل (QSS) کل برنامه.
+شامل رنگ‌بندی تم پویا، منبع واحد حقیقت پالت تم (`get_theme_palette`)، توکن‌های RGB،
+شیشه‌ای (Glassmorphism) و تحلیلی (نمودارها و ماتریس‌ها) برای کامپوننت‌های تعاملی،
+ویجت چیپ شیشه‌ای فایل‌های پیوست (`AttachmentChipWidget`)، نماینده‌ی رنگ سایدبار (`ChatItemDelegate`)،
+توابع کمکی کش‌شده برای تولید آیکون‌های رنگی و تم (`create_color_icon`، `get_theme_icon`)،
+راست‌چین‌سازی متن (`force_rtl`) و شیت استایل (QSS) کل برنامه.
 هیچ منطق کسب‌وکاری (business logic) اینجا نیست — فقط ظاهر.
 """
 
+from __future__ import annotations
+
 import os
-from PySide6.QtCore import Qt, Signal, QByteArray
-from PySide6.QtGui import QTextOption, QPainter, QColor, QPainterPath, QPixmap, QImage, QIcon
+from typing import Any, Dict, Optional, Tuple
+
+from PySide6.QtCore import QByteArray, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QIcon,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QTextOption,
+)
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QMenu, QFrame,
-    QStyledItemDelegate, QSizePolicy
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QStyledItemDelegate,
+    QVBoxLayout,
 )
 
 from data import storage
@@ -26,7 +44,11 @@ from utils.file_processor import shorten_filename
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 
-RIGHT = Qt.AlignRight | Qt.AlignAbsolute
+RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
+
+# کش درون‌حافظه‌ای آیکون‌های رنگی و آیکون‌های SVG تم برای حذف رسم‌های تکراری
+_COLOR_ICON_CACHE: Dict[str, QIcon] = {}
+_THEME_ICON_CACHE: Dict[Tuple[str, str], QIcon] = {}
 
 
 def hex_to_rgb_str(hex_color: str, fallback: str = "229, 56, 59") -> str:
@@ -41,7 +63,7 @@ def hex_to_rgb_str(hex_color: str, fallback: str = "229, 56, 59") -> str:
 # ۱. پالت‌های رنگی پویا (تم‌ها و رنگ‌های مکمل همراه با توکن‌های شیشه‌ای و تحلیلی)
 # ===================================================================
 
-THEMES = {
+THEMES: Dict[str, Dict[str, str]] = {
     "dark": {
         "bg": "#17171c",
         "panel": "#212128",
@@ -65,15 +87,15 @@ THEMES = {
         "radar_alt_border": "rgba(154, 154, 165, 0.72)",
         "status_success": "#10b981",
         "status_warning": "#f59e0b",
-        "status_danger": "#ef4444"
+        "status_danger": "#ef4444",
     },
     "light": {
-        "bg": "#f3f4f6",       
-        "panel": "#ffffff",    
-        "border": "#e5e7eb",   
-        "text": "#1f2937",     
-        "muted": "#6b7280",    
-        "hover": "#e5e7eb",    
+        "bg": "#f3f4f6",
+        "panel": "#ffffff",
+        "border": "#e5e7eb",
+        "text": "#1f2937",
+        "muted": "#6b7280",
+        "hover": "#e5e7eb",
         "input_bg": "transparent",
         # توکن‌های مکمل برای کامپوننت‌های تعاملی و سطوح شیشه‌ای در تم روشن
         "panel_rgb": "255, 255, 255",
@@ -90,12 +112,12 @@ THEMES = {
         "radar_alt_border": "rgba(107, 114, 128, 0.68)",
         "status_success": "#059669",
         "status_warning": "#d97706",
-        "status_danger": "#dc2626"
-    }
+        "status_danger": "#dc2626",
+    },
 }
 
 # رنگ‌های مکمل (همراه با مقادیر تفکیک‌شده RGB، هاله‌های نوری و پوشش نیمه‌شفاف نمودار رادار)
-ACCENTS = {
+ACCENTS: Dict[str, Dict[str, str]] = {
     "red":    {"base": "#e5383b", "hover": "#ff4d4f", "pressed": "#b3252a", "rgb": "229, 56, 59",  "glow": "rgba(229, 56, 59, 0.16)",  "soft": "rgba(229, 56, 59, 0.12)",  "radar_fill": "rgba(229, 56, 59, 0.24)"},
     "blue":   {"base": "#3b82f6", "hover": "#60a5fa", "pressed": "#2563eb", "rgb": "59, 130, 246", "glow": "rgba(59, 130, 246, 0.16)", "soft": "rgba(59, 130, 246, 0.12)", "radar_fill": "rgba(59, 130, 246, 0.24)"},
     "green":  {"base": "#10b981", "hover": "#34d399", "pressed": "#059669", "rgb": "16, 185, 129", "glow": "rgba(16, 185, 129, 0.16)", "soft": "rgba(16, 185, 129, 0.12)", "radar_fill": "rgba(16, 185, 129, 0.24)"},
@@ -105,11 +127,11 @@ ACCENTS = {
     "pink":   {"base": "#ec4899", "hover": "#f472b6", "pressed": "#db2777", "rgb": "236, 72, 153", "glow": "rgba(236, 72, 153, 0.16)", "soft": "rgba(236, 72, 153, 0.12)", "radar_fill": "rgba(236, 72, 153, 0.24)"},
     "black":  {"base": "#3f3f46", "hover": "#52525b", "pressed": "#27272a", "rgb": "63, 63, 70",   "glow": "rgba(63, 63, 70, 0.16)",   "soft": "rgba(63, 63, 70, 0.12)",   "radar_fill": "rgba(63, 63, 70, 0.24)"},
     "brown":  {"base": "#92400e", "hover": "#b45309", "pressed": "#78350f", "rgb": "146, 64, 14",  "glow": "rgba(146, 64, 14, 0.16)",  "soft": "rgba(146, 64, 14, 0.12)",  "radar_fill": "rgba(146, 64, 14, 0.24)"},
-    "navy":   {"base": "#1e3a8a", "hover": "#2563eb", "pressed": "#1e40af", "rgb": "30, 58, 138",  "glow": "rgba(30, 58, 138, 0.16)",  "soft": "rgba(30, 58, 138, 0.12)",  "radar_fill": "rgba(30, 58, 138, 0.24)"}
+    "navy":   {"base": "#1e3a8a", "hover": "#2563eb", "pressed": "#1e40af", "rgb": "30, 58, 138",  "glow": "rgba(30, 58, 138, 0.16)",  "soft": "rgba(30, 58, 138, 0.12)",  "radar_fill": "rgba(30, 58, 138, 0.24)"},
 }
 
 # ---------- دسته‌بندی‌های رنگی موضوعات پروژه‌ها ----------
-PROJECT_COLORS = {
+PROJECT_COLORS: Dict[str, str] = {
     "بازی‌سازی": "#e5383b",
     "طراحی سایت": "#ffc300",
     "اپلیکیشن موبایل": "#fd8c04",
@@ -120,15 +142,15 @@ PROJECT_COLORS = {
     "داده و علم داده": "#a7c957",
     "امنیت سایبری و شبکه": "#386641",
     "سخت‌افزار و IoT": "#8b4513",
-    "نامشخص / عمومی": "#808080"
+    "نامشخص / عمومی": "#808080",
 }
 
 
 # ===================================================================
-# ۲. توابع تولید آیکون و ابزارهای کمکی
+# ۲. منبع واحد حقیقت پالت تم و توابع تولید آیکون (با کش ایمن)
 # ===================================================================
 
-def add_custom_accent(color_name: str, base_hex: str):
+def add_custom_accent(color_name: str, base_hex: str) -> None:
     """
     یک رنگ سفارشی را به پالت رنگ‌های مکمل (ACCENTS) اضافه می‌کند.
     حالت‌های Hover، Pressed و همچنین مقادیر تفکیک‌شده RGB، Glow و Radar Fill به صورت خودکار محاسبه می‌شوند.
@@ -139,7 +161,7 @@ def add_custom_accent(color_name: str, base_hex: str):
         hover_color = color.lighter(115).name()
         pressed_color = color.darker(115).name()
         rgb_str = f"{color.red()}, {color.green()}, {color.blue()}"
-        
+
         ACCENTS[color_name] = {
             "base": base_hex,
             "hover": hover_color,
@@ -147,82 +169,173 @@ def add_custom_accent(color_name: str, base_hex: str):
             "rgb": rgb_str,
             "glow": f"rgba({rgb_str}, 0.16)",
             "soft": f"rgba({rgb_str}, 0.12)",
-            "radar_fill": f"rgba({rgb_str}, 0.24)"
+            "radar_fill": f"rgba({rgb_str}, 0.24)",
         }
 
 
+def get_theme_palette(
+    theme_mode: Optional[str] = None,
+    accent_color: Optional[str] = None,
+) -> Dict[str, str]:
+    """
+    منبع واحد حقیقت (SSOT) برای استخراج تمامی توکن‌های رنگی، RGB، شیشه‌ای و تحلیلی تم فعال.
+    - در صورت `None` بودن `theme_mode` یا `accent_color`، مقدار مؤثر از `storage` خوانده می‌شود.
+    - هر فراخوانی یک دیکشنری کپی جدید برمی‌گرداند تا تغییر آن توسط مصرف‌کنندگان اثری روی سایر بخش‌ها نگذارد.
+    """
+    eff_theme: Optional[str] = None
+    eff_accent: Optional[str] = None
+    if theme_mode is None or accent_color is None or accent_color not in ACCENTS:
+        eff_theme, eff_accent = storage.get_effective_theme_settings()
+
+    resolved_theme = (
+        storage.resolve_theme(theme_mode)
+        if theme_mode is not None
+        else (eff_theme or "dark")
+    )
+    if resolved_theme not in THEMES:
+        resolved_theme = "dark"
+
+    if accent_color is not None and accent_color in ACCENTS:
+        resolved_accent = accent_color
+    elif eff_accent is not None and eff_accent in ACCENTS:
+        resolved_accent = eff_accent
+    else:
+        resolved_accent = "red"
+
+    th = THEMES[resolved_theme]
+    ac = ACCENTS[resolved_accent]
+
+    panel_rgb = th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40")
+    text_rgb = th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241")
+    border_rgb = th.get("border_rgb") or hex_to_rgb_str(th["border"], "51, 51, 61")
+    muted_rgb = th.get("muted_rgb") or hex_to_rgb_str(th["muted"], "154, 154, 165")
+    accent_rgb = ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59")
+
+    return {
+        "theme_mode": resolved_theme,
+        "accent_key": resolved_accent,
+        "bg": th["bg"],
+        "panel": th["panel"],
+        "border": th["border"],
+        "text": th["text"],
+        "muted": th["muted"],
+        "hover": th["hover"],
+        "input_bg": th.get("input_bg", "transparent"),
+        "accent": ac["base"],
+        "accent_hover": ac["hover"],
+        "accent_pressed": ac["pressed"],
+        "accent_rgb": accent_rgb,
+        "accent_glow": ac.get("glow", f"rgba({accent_rgb}, 0.16)"),
+        "accent_soft": ac.get("soft", f"rgba({accent_rgb}, 0.12)"),
+        "radar_fill": ac.get("radar_fill", f"rgba({accent_rgb}, 0.24)"),
+        "panel_rgb": panel_rgb,
+        "text_rgb": text_rgb,
+        "border_rgb": border_rgb,
+        "muted_rgb": muted_rgb,
+        "glass_bg": th.get("glass_bg", f"rgba({panel_rgb}, 0.72)"),
+        "glass_border": th.get("glass_border", f"rgba({text_rgb}, 0.08)"),
+        "glass_highlight": th.get("glass_highlight", "rgba(255, 255, 255, 0.05)"),
+        "card_shadow": th.get("card_shadow", "0 10px 30px -10px rgba(0, 0, 0, 0.35)"),
+        "chart_grid": th.get("chart_grid", f"rgba({text_rgb}, 0.08)"),
+        "radar_alt_fill": th.get("radar_alt_fill", f"rgba({muted_rgb}, 0.18)"),
+        "radar_alt_border": th.get("radar_alt_border", f"rgba({muted_rgb}, 0.65)"),
+        "status_success": th.get("status_success", "#10b981"),
+        "status_warning": th.get("status_warning", "#f59e0b"),
+        "status_danger": th.get("status_danger", "#ef4444"),
+    }
+
+
+def clear_icon_caches() -> None:
+    """پاک‌سازی کش درون‌حافظه‌ای آیکون‌های رنگی و آیکون‌های SVG تم (مفید برای تست‌ها)."""
+    _COLOR_ICON_CACHE.clear()
+    _THEME_ICON_CACHE.clear()
+
+
 def create_color_icon(color_hex: str) -> QIcon:
-    """یک دایره رنگی کوچک به عنوان آیکون برای منو می‌سازد"""
+    """یک دایره رنگی کوچک به عنوان آیکون برای منو می‌سازد (مجهز به کش درون‌حافظه‌ای)."""
+    norm_hex = str(color_hex or "#808080").strip().lower()
+    has_gui = QGuiApplication.instance() is not None
+    if has_gui and norm_hex in _COLOR_ICON_CACHE:
+        return _COLOR_ICON_CACHE[norm_hex]
+
     pixmap = QPixmap(18, 18)
-    pixmap.fill(Qt.transparent)  # پس‌زمینه شفاف برای گرد شدن لبه‌ها
-    
+    pixmap.fill(Qt.GlobalColor.transparent)
+
     painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)  # فعال‌سازی Anti-Aliasing برای کیفیت بالا
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(color_hex))
-    
-    # رسم دایره در مرکز (مختصات 2 و 2، با عرض و ارتفاع 14)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    color = QColor(norm_hex)
+    painter.setBrush(color if color.isValid() else QColor("#808080"))
     painter.drawEllipse(2, 2, 14, 14)
     painter.end()
-    
-    return QIcon(pixmap)
+
+    icon = QIcon(pixmap)
+    if has_gui:
+        _COLOR_ICON_CACHE[norm_hex] = icon
+    return icon
 
 
 def get_theme_icon(icon_filename: str, theme_mode: str) -> QIcon:
     """
-    آیکون SVG را لود کرده و بر اساس تم (تاریک/روشن) آن را رنگ‌آمیزی می‌کند.
-    در تم تاریک، رنگ آیکون روشن و در تم روشن، رنگ آیکون تیره می‌شود.
+    آیکون SVG را لود کرده و بر اساس تم (تاریک/روشن) رنگ‌آمیزی و کش می‌کند.
+    در صورت نبود فایل یا نامعتبر بودن تصویر، بدون چاپ اخطار QPainter یک `QIcon()` خالی برمی‌گرداند.
     """
+    resolved_mode = storage.resolve_theme(theme_mode)
+    cache_key = (str(icon_filename or ""), resolved_mode)
+    has_gui = QGuiApplication.instance() is not None
+    if has_gui and cache_key in _THEME_ICON_CACHE:
+        return _THEME_ICON_CACHE[cache_key]
+
     icons_dir = os.path.join(PROJECT_ROOT, "resources", "icons")
     path = os.path.join(icons_dir, icon_filename)
-    
-    # تعیین رنگ متناسب با تم
-    icon_color = "#f1f1f1" if theme_mode == "dark" else "#1f2937"
-    
-    # ایجاد یک Pixmap با سایز پایه و کیفیت بالا
+    if not icon_filename or not os.path.isfile(path):
+        return QIcon()
+
     pixmap = QIcon(path).pixmap(24, 24)
-    
-    # رنگ‌آمیزی پیکسل‌های غیرشفافِ آیکون
+    if pixmap.isNull():
+        return QIcon()
+
+    icon_color = "#f1f1f1" if resolved_mode == "dark" else "#1f2937"
     painter = QPainter(pixmap)
-    painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
     painter.fillRect(pixmap.rect(), QColor(icon_color))
     painter.end()
-    
-    return QIcon(pixmap)
+
+    icon = QIcon(pixmap)
+    if has_gui:
+        _THEME_ICON_CACHE[cache_key] = icon
+    return icon
 
 
-def force_rtl(text_widget):
+def force_rtl(text_widget: Any) -> None:
     """جهت و چینش متن یک ویجت متنی را کاملاً راست‌به‌چپ می‌کند."""
     option = text_widget.document().defaultTextOption()
     option.setAlignment(RIGHT)
-    option.setTextDirection(Qt.RightToLeft)
-    option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    option.setTextDirection(Qt.LayoutDirection.RightToLeft)
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
     text_widget.document().setDefaultTextOption(option)
-    text_widget.setLayoutDirection(Qt.RightToLeft)
+    text_widget.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     text_widget.setAlignment(RIGHT)
 
 
 # ===================================================================
-# ۳. ویجت‌های سفارشی رابط کاربری (سایدبار و نوار پیوست فایل‌ها)
+# ۳. ویجت‌های سفارشی رابط کاربری (نوار پیوست فایل‌ها و Delegate سایدبار)
 # ===================================================================
 
 class AttachmentChipWidget(QFrame):
     """
     ویجت چیپ کپسولی شیشه‌ای (Glassmorphic Chip) برای نمایش هر فایل پیوست
     در نوار پیش‌نمایش بالای کادر تایپ (Input Attachment Bar).
-    شامل:
-    - بندانگشتی (Thumbnail) مربعی با گوشه‌های گرد برای تصاویر یا بج رنگی اختصاصی بر اساس پسوند فایل.
-    - نام کوتاه‌شده فایل (با جهت چپ‌به‌راست) و حجم/تعداد صفحات.
-    - دکمه حذف دایره‌ای (×) با انیمیشن و تغییر رنگ در هاور.
     """
+
     remove_requested = Signal(str)
 
-    def __init__(self, attachment, parent=None):
+    def __init__(self, attachment: Any, parent: Optional[Any] = None) -> None:
         super().__init__(parent)
         self.attachment_id = getattr(attachment, "id", "")
         self.setObjectName("attachmentChip")
-        self.setLayoutDirection(Qt.RightToLeft)
-        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(40)
 
         layout = QHBoxLayout(self)
@@ -232,7 +345,7 @@ class AttachmentChipWidget(QFrame):
         # ۱. آیکون نوع فایل یا بندانگشتی (Thumbnail) برای تصاویر
         self.icon_lbl = QLabel()
         self.icon_lbl.setFixedSize(28, 28)
-        self.icon_lbl.setAlignment(Qt.AlignCenter)
+        self.icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         category = getattr(attachment, "category", "code")
         thumb_url = getattr(attachment, "thumbnail_data_url", "") or getattr(attachment, "data_url", "")
@@ -246,10 +359,11 @@ class AttachmentChipWidget(QFrame):
                 self.icon_lbl.setText("🖼️")
         else:
             ext_badge, badge_color = self._get_extension_badge(attachment)
+            badge_rgb = hex_to_rgb_str(badge_color, "154, 154, 165")
             self.icon_lbl.setText(ext_badge)
             self.icon_lbl.setStyleSheet(
-                f"background-color: {badge_color}22; color: {badge_color}; "
-                f"border: 1px solid {badge_color}55; border-radius: 7px; "
+                f"background-color: rgba({badge_rgb}, 0.14); color: {badge_color}; "
+                f"border: 1px solid rgba({badge_rgb}, 0.34); border-radius: 7px; "
                 f"font-family: Consolas, 'Courier New', monospace; font-size: 10px; font-weight: bold;"
             )
 
@@ -264,15 +378,15 @@ class AttachmentChipWidget(QFrame):
 
         self.name_lbl = QLabel(shorten_filename(raw_name, 20))
         self.name_lbl.setObjectName("attachmentChipName")
-        self.name_lbl.setLayoutDirection(Qt.LeftToRight)
-        self.name_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.name_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.name_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.name_lbl.setToolTip(f"{raw_name} ({size_label})")
 
         meta_str = f"{page_count} صفحه • {size_label}" if (category == "pdf" and page_count > 0) else size_label
         self.size_lbl = QLabel(meta_str)
         self.size_lbl.setObjectName("attachmentChipMeta")
-        self.size_lbl.setLayoutDirection(Qt.LeftToRight)
-        self.size_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.size_lbl.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.size_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         text_col.addWidget(self.name_lbl)
         text_col.addWidget(self.size_lbl)
@@ -281,7 +395,7 @@ class AttachmentChipWidget(QFrame):
         self.remove_btn = QPushButton("×")
         self.remove_btn.setObjectName("attachmentChipRemoveBtn")
         self.remove_btn.setFixedSize(20, 20)
-        self.remove_btn.setCursor(Qt.PointingHandCursor)
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_btn.setToolTip("حذف پیوست")
         self.remove_btn.clicked.connect(lambda: self.remove_requested.emit(self.attachment_id))
 
@@ -301,7 +415,12 @@ class AttachmentChipWidget(QFrame):
                 img = QImage.fromData(raw)
                 if not img.isNull():
                     scaled = QPixmap.fromImage(
-                        img.scaled(size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                        img.scaled(
+                            size,
+                            size,
+                            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
                     )
                     # برش مرکزی در صورت مستطیل بودن تصویر
                     x_off = max(0, (scaled.width() - size) // 2)
@@ -309,9 +428,9 @@ class AttachmentChipWidget(QFrame):
                     cropped = scaled.copy(x_off, y_off, size, size)
 
                     rounded = QPixmap(size, size)
-                    rounded.fill(Qt.transparent)
+                    rounded.fill(Qt.GlobalColor.transparent)
                     painter = QPainter(rounded)
-                    painter.setRenderHint(QPainter.Antialiasing)
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
                     path = QPainterPath()
                     path.addRoundedRect(0, 0, size, size, radius, radius)
                     painter.setClipPath(path)
@@ -325,7 +444,7 @@ class AttachmentChipWidget(QFrame):
         return QPixmap()
 
     @staticmethod
-    def _get_extension_badge(attachment) -> tuple:
+    def _get_extension_badge(attachment: Any) -> Tuple[str, str]:
         """تعیین برچسب کوتاه و رنگ اختصاصی بر اساس پسوند فایل برای چیپ پیوست."""
         category = getattr(attachment, "category", "code")
         if category == "pdf":
@@ -355,41 +474,36 @@ class AttachmentChipWidget(QFrame):
         badge_text = ext[:4] if ext else "TXT"
         return badge_text, color_map.get(ext, "#9a9aa5")
 
-    def apply_theme_style(self):
-        """به‌روزرسانی پویا و لحظه‌ای استایل شیشه‌ای چیپ بر اساس تم تاریک/روشن و رنگ مکمل."""
-        theme_mode, accent = storage.get_effective_theme_settings()
-        th = THEMES.get(theme_mode, THEMES["dark"])
-        ac = ACCENTS.get(accent, ACCENTS["red"])
-        panel_rgb = th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40")
-        text_rgb = th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241")
-        accent_rgb = ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59")
+    def apply_theme_style(self, palette: Optional[Dict[str, str]] = None) -> None:
+        """به‌روزرسانی پویا و لحظه‌ای استایل شیشه‌ای چیپ بر اساس پالت واحد تم."""
+        pal = palette if isinstance(palette, dict) else get_theme_palette()
 
         self.setStyleSheet(f"""
             QFrame#attachmentChip {{
-                background-color: rgba({panel_rgb}, 0.88);
-                border: 1px solid rgba({text_rgb}, 0.14);
+                background-color: rgba({pal['panel_rgb']}, 0.88);
+                border: 1px solid rgba({pal['text_rgb']}, 0.14);
                 border-radius: 20px;
             }}
             QFrame#attachmentChip:hover {{
-                background-color: rgba({accent_rgb}, 0.10);
-                border: 1px solid {ac['base']};
+                background-color: rgba({pal['accent_rgb']}, 0.10);
+                border: 1px solid {pal['accent']};
             }}
             QLabel#attachmentChipName {{
-                color: {th['text']};
+                color: {pal['text']};
                 font-size: 12px;
                 font-weight: bold;
                 background: transparent;
                 border: none;
             }}
             QLabel#attachmentChipMeta {{
-                color: {th['muted']};
+                color: {pal['muted']};
                 font-size: 10px;
                 background: transparent;
                 border: none;
             }}
             QPushButton#attachmentChipRemoveBtn {{
-                background-color: rgba({text_rgb}, 0.08);
-                color: {th['muted']};
+                background-color: rgba({pal['text_rgb']}, 0.08);
+                color: {pal['muted']};
                 border: none;
                 border-radius: 10px;
                 font-size: 13px;
@@ -406,30 +520,30 @@ class AttachmentChipWidget(QFrame):
 class ChatItemDelegate(QStyledItemDelegate):
     """یک نوار رنگی ضخیم در لبه‌ی راست هر آیتم سایدبار می‌کشد (رنگ موضوع پروژه)."""
 
-    def paint(self, painter, option, index):
+    def paint(self, painter, option, index) -> None:
         super().paint(painter, option, index)
-        color_hex = index.data(Qt.UserRole + 1)
+        color_hex = index.data(int(Qt.ItemDataRole.UserRole) + 1)
         if color_hex:
             painter.save()
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(Qt.NoPen)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(color_hex))
 
             rect = option.rect
-            bar_width = 6  
-            radius = 6     
+            bar_width = 6
+            radius = 6
 
             margin_top = 3
             margin_bottom = 3
             margin_right = 2
 
-            x = rect.right() - bar_width - margin_right + 1
+            x = float(rect.right() - bar_width - margin_right + 1)
             y = float(rect.top() + margin_top)
             w = float(bar_width)
             h = float(rect.height() - margin_top - margin_bottom)
 
             path = QPainterPath()
-            path.moveTo(x, y) 
+            path.moveTo(x, y)
             path.lineTo(x + w - radius, y)
             path.arcTo(x + w - (radius * 2), y, radius * 2, radius * 2, 90, -90)
             path.lineTo(x + w, y + h - radius)
@@ -441,91 +555,23 @@ class ChatItemDelegate(QStyledItemDelegate):
             painter.restore()
 
 
-class ChatItemWidget(QWidget):
-    """ویجت نمایش‌دهنده‌ی هر گفتگو در سایدبار."""
-
-    rename_requested = Signal(str)
-    change_color_requested = Signal(str, str) 
-    delete_requested = Signal(str)
-
-    def __init__(self, chat, parent=None):
-        super().__init__(parent)
-        self.chat_id = chat["id"]
-
-        self.setFixedHeight(75)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 5, 20, 5)
-        layout.setAlignment(Qt.AlignVCenter)
-
-        self.label = QLabel(f'{chat["language"]}\n{chat["title"]}')
-        self.label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.label.setAlignment(Qt.AlignRight | Qt.AlignVCenter | Qt.AlignAbsolute)
-        self.label.setObjectName("chatItemLabel") 
-        self.label.setAttribute(Qt.WA_TransparentForMouseEvents)
-
-        self.btn = QPushButton("⋮")
-        self.btn.setObjectName("chatItemBtn") 
-        self.btn.setFixedSize(24, 24)
-        self.btn.setCursor(Qt.PointingHandCursor)
-        self.btn.hide()
-
-        self.menu = QMenu(self)
-        self.menu.setLayoutDirection(Qt.RightToLeft)
-
-        rename_action = self.menu.addAction("تغییر عنوان")
-        
-        color_menu = self.menu.addMenu("تغییر موضوع و رنگ")
-        color_menu.setLayoutDirection(Qt.RightToLeft)
-        for name, hex_code in PROJECT_COLORS.items():
-            act = color_menu.addAction(create_color_icon(hex_code), name)
-            act.triggered.connect(lambda checked=False, h=hex_code: self.change_color_requested.emit(self.chat_id, h))
-            
-        delete_action = self.menu.addAction("حذف گفتگو")
-
-        rename_action.triggered.connect(lambda: self.rename_requested.emit(self.chat_id))
-        delete_action.triggered.connect(lambda: self.delete_requested.emit(self.chat_id))
-
-        self.btn.clicked.connect(self.show_menu)
-
-        layout.addWidget(self.label, stretch=1)
-        layout.addWidget(self.btn, alignment=Qt.AlignVCenter)
-
-    def update_text(self, language: str, title: str):
-        self.label.setText(f'{language}\n{title}')
-
-    def show_menu(self):
-        pos = self.btn.mapToGlobal(self.btn.rect().bottomLeft())
-        self.menu.exec(pos)
-
-    def enterEvent(self, event):
-        self.btn.show()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self.btn.hide()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event):
-        event.ignore()
-        super().mousePressEvent(event)
-
-
 # ===================================================================
 # ۴. تولیدکننده شیت استایل داینامیک
 # ===================================================================
 
-def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str = "dark", accent_color: str = "red") -> str:
+def build_stylesheet(
+    font_family: str,
+    base_font_size: int = 14,
+    theme_mode: str = "dark",
+    accent_color: str = "red",
+) -> str:
     """شیت استایل (QSS) کامل برنامه را با توجه به تم و رنگ مکمل محاسبه‌شده می‌سازد."""
-    
     th = THEMES.get(theme_mode, THEMES["dark"])
-    
-    # تلاش برای واکشی رنگ از ACCENTS (اگر رنگ سفارشی باشد، به درستی اعمال می‌شود)
     ac = ACCENTS.get(accent_color, ACCENTS["red"])
-    
+
     title_size = base_font_size + 8
     active_chat_size = base_font_size + 1
-    
+
     return f"""
         QWidget {{
             background-color: {th['bg']};
@@ -539,7 +585,7 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
             font-size: {title_size}px;
             font-weight: bold;
         }}
-        
+
         QLabel#sectionTitle {{
             color: {ac['base']};
             font-weight: bold;
@@ -557,7 +603,7 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
             font-weight: bold;
             font-size: {active_chat_size}px;
         }}
-        
+
         QLabel#chatItemLabel {{
             background: transparent;
             border: none;
@@ -591,7 +637,7 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
         }}
         QMenu::icon {{
             /* ایجاد فضای امن از سمت راست برای جدا شدن آیکون از لبه پنجره */
-            padding-right: 14px; 
+            padding-right: 14px;
             padding-left: 10px;
         }}
 
@@ -609,7 +655,7 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
             background-color: {ac['base']};
             color: white;
         }}
-        
+
         QPushButton#chatItemBtn {{
             background: transparent;
             color: {th['muted']};
@@ -664,7 +710,7 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
             background-color: {th['panel']};
             color: {th['text']};
             border: 1px solid {th['border']};
-            border-radius: 4px; 
+            border-radius: 4px;
             selection-background-color: {ac['base']};
             outline: none;
         }}
@@ -738,12 +784,12 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
             border: none;
             outline: none;
             padding: 4px;
-            padding-left: 15px; 
+            padding-left: 15px;
         }}
 
         QListWidget::item {{
             background-color: transparent;
-            border-radius: 6px; 
+            border-radius: 6px;
             padding: 0px;
             margin-top: 3px;
             margin-bottom: 3px;
@@ -775,15 +821,15 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
            ======================================================= */
         QScrollBar:vertical {{
             background-color: transparent;
-            width: 14px; 
+            width: 14px;
             margin: 0px;
         }}
 
         QScrollBar::handle:vertical {{
             background-color: {ac['base']};
-            min-height: 20px; 
+            min-height: 20px;
             border-radius: 3px;
-            margin: 0px 4px 0px 4px; 
+            margin: 0px 4px 0px 4px;
         }}
 
         QScrollBar::handle:vertical:hover {{
@@ -813,3 +859,21 @@ def build_stylesheet(font_family: str, base_font_size: int = 14, theme_mode: str
             margin: 2px;
         }}
     """
+
+
+__all__ = [
+    "THEMES",
+    "ACCENTS",
+    "PROJECT_COLORS",
+    "RIGHT",
+    "hex_to_rgb_str",
+    "add_custom_accent",
+    "get_theme_palette",
+    "create_color_icon",
+    "get_theme_icon",
+    "clear_icon_caches",
+    "force_rtl",
+    "AttachmentChipWidget",
+    "ChatItemDelegate",
+    "build_stylesheet",
+]

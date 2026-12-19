@@ -7,9 +7,8 @@
 قابلیت‌های کلیدی:
 ۱. تولید YAML Frontmatter استاندارد و ایمن (عنوان، زبان، مدل، زمان خروجی و منبع CCR) در ابتدای فایل.
 ۲. تولید سرصفحه خوانای انسانی (H1 + نقل‌قول مشخصات + خط جداکننده) برای نمایشگرهای مختلف (VS Code، Obsidian، GitHub).
-۳. پاک‌سازی هوشمند تگ‌ها و بلوک‌های داخلی رابط کاربری CCR (`gen-ui`، `<architecture-tree>`،
-   `<benchmark-chart>`، `<radar-chart>`، `<tradeoff-matrix>`، `<code-scorecard>`، `<think>`)
-   بدون کوچک‌ترین دست‌کاری در محتوای بلوک‌های کد برنامه‌نویسی (Fenced Code Blocks).
+۳. پاک‌سازی یکپارچه تگ‌ها و بلوک‌های داخلی رابط کاربری CCR (`gen-ui`، ۵ تگ تحلیلی، `<think>`، `[CHECKLIST]`)
+   از طریق پارسر واحد `core.api.stream_parser.parse_all_interactive_blocks` بدون دست‌کاری در بلوک‌های کد واقعی.
 ۴. تبدیل دقیق چک‌لیست مراحل انجام پروژه به قالب استاندارد مارک‌داون (`- [x]` / `- [ ]`) همراه با خلاصه پیشرفت.
 ۵. پشتیبانی از تبدیل اختیاری درخت معماری و منابع پیشنهادی (`docs`) به مارک‌داون خوانا و تمیز.
 ۶. ساخت نام فایل یکتا و کاملاً سازگار با ویندوز (`build_safe_markdown_filename`) بدون بازنویسی فایل‌های قبلی.
@@ -18,7 +17,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import tempfile
@@ -28,9 +26,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from PySide6.QtCore import QObject, Signal
 
+from core.api.stream_parser import parse_all_interactive_blocks, safe_parse_json_block
+
 
 # ===================================================================
-# ۱. ثابت‌ها و الگوهای منظم (Regex) جهت پاک‌سازی و استانداردسازی متن
+# ۱. ثابت‌ها و الگوهای منظم (Regex) جهت استانداردسازی نام فایل و چک‌لیست
 # ===================================================================
 
 EXPORT_SOURCE_NAME: str = "CCR - Code Command Room"
@@ -48,40 +48,12 @@ _WINDOWS_RESERVED_NAMES = frozenset({
     "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 })
 
-# الگوی بلوک‌های کد فنس‌شده (``` یا ~~~) برای استخراج gen-ui و محافظت از بلوک‌های کد واقعی
-_FENCED_BLOCK_RE = re.compile(
-    r"(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)\n(?P<body>.*?)\n?(?P=fence)[ \t]*(?=\n|$)",
-    re.DOTALL,
-)
-
-# الگوی بلوک بسته‌نشده gen-ui در انتهای پیام (در صورت برش احتمالی پاسخ مدل)
-_UNCLOSED_GEN_UI_RE = re.compile(
-    r"(`{3,}|~{3,})[ \t]*(?:gen-ui|gen_ui|generative-ui)\b.*$",
-    re.DOTALL | re.IGNORECASE,
-)
-
-# تگ‌های XML اختصاصی رابط کاربری CCR و بلوک تفکر مدل‌های استدلالی
-_INTERNAL_XML_TAG_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("architecture_tree", re.compile(r"<architecture-tree\b[^>]*>\s*(.*?)\s*</architecture-tree>", re.DOTALL | re.IGNORECASE)),
-    ("benchmark_chart", re.compile(r"<benchmark-chart\b[^>]*>\s*(.*?)\s*</benchmark-chart>", re.DOTALL | re.IGNORECASE)),
-    ("radar_chart", re.compile(r"<radar-chart\b[^>]*>\s*(.*?)\s*</radar-chart>", re.DOTALL | re.IGNORECASE)),
-    ("tradeoff_matrix", re.compile(r"<tradeoff-matrix\b[^>]*>\s*(.*?)\s*</tradeoff-matrix>", re.DOTALL | re.IGNORECASE)),
-    ("code_scorecard", re.compile(r"<code-scorecard\b[^>]*>\s*(.*?)\s*</code-scorecard>", re.DOTALL | re.IGNORECASE)),
-    ("think", re.compile(r"<think\b[^>]*>.*?</think>", re.DOTALL | re.IGNORECASE)),
-    ("checklist_tag", re.compile(r"\[CHECKLIST\](.*?)\[/CHECKLIST\]", re.DOTALL | re.IGNORECASE)),
-)
-
-# تگ‌های بازمانده یا بسته‌نشده تحلیلی در انتهای متن
-_UNCLOSED_INTERNAL_TAG_RE = re.compile(
-    r"<(?:architecture-tree|benchmark-chart|radar-chart|tradeoff-matrix|code-scorecard|think)\b[^>]*>.*$",
-    re.DOTALL | re.IGNORECASE,
-)
-
-_GEN_UI_LANG_TOKENS = frozenset({"gen-ui", "gen_ui", "generative-ui"})
+# نام معادل سازگار با تست‌ها و مصرف‌کنندگان داخلی (متصل به SSOT در core/api/stream_parser.py)
+_safe_parse_json = safe_parse_json_block
 
 
 # ===================================================================
-# ۲. توابع کمکی ساخت نام فایل ایمن، Escape کردن YAML و پارس JSON
+# ۲. توابع کمکی ساخت نام فایل ایمن و Escape کردن YAML
 # ===================================================================
 
 def _escape_yaml_scalar(value: Any) -> str:
@@ -92,39 +64,6 @@ def _escape_yaml_scalar(value: Any) -> str:
     text = str(value if value is not None else "").replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
     escaped = text.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
-
-
-def _safe_parse_json(raw_str: str) -> Dict[str, Any]:
-    """تبدیل ایمن رشته JSON درون بلوک‌های gen-ui یا تگ‌های تحلیلی به دیکشنری بدون پرتاب خطا."""
-    if not raw_str or not str(raw_str).strip():
-        return {}
-
-    cleaned = str(raw_str).strip()
-    cleaned = re.sub(r"^`{3}(?:json)?\s*\n?", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"`{3}\s*$", "", cleaned).strip()
-
-    for candidate in (cleaned, re.sub(r",\s*([\]}])", r"\1", cleaned)):
-        try:
-            parsed = json.loads(candidate, strict=False)
-            if isinstance(parsed, dict):
-                return parsed
-            if isinstance(parsed, list):
-                return {"items": parsed}
-        except Exception:
-            pass
-
-    start_i = cleaned.find("{")
-    end_i = cleaned.rfind("}")
-    if start_i != -1 and end_i != -1 and end_i > start_i:
-        sub = re.sub(r",\s*([\]}])", r"\1", cleaned[start_i : end_i + 1])
-        try:
-            parsed = json.loads(sub, strict=False)
-            if isinstance(parsed, dict):
-                return parsed
-        except Exception:
-            pass
-
-    return {}
 
 
 def _sanitize_filename_stem(title: str, max_length: int = MAX_SAFE_TITLE_LENGTH) -> str:
@@ -234,69 +173,19 @@ def _extract_embedded_ui_and_clean_body(
     raw_content: str,
 ) -> Tuple[str, Dict[str, Any]]:
     """
-    پاک‌سازی متن خام پیام از بلوک‌های `gen-ui` و تگ‌های داخلی رابط کاربری CCR،
+    پاک‌سازی متن خام پیام از بلوک‌های `gen-ui` و تگ‌های داخلی رابط کاربری CCR
+    از طریق پارسر واحد `core.api.stream_parser.parse_all_interactive_blocks`،
     در حالی که تمام بلوک‌های کد برنامه‌نویسی واقعی (مانند ```python ... ```)
-    توسط Placeholder محافظت شده و ۱۰۰٪ دست‌نخورده باقی می‌مانند.
+    ۱۰۰٪ دست‌نخورده باقی می‌مانند.
 
     خروجی: `(cleaned_markdown_body, extracted_ui_dict)`
     """
-    text = str(raw_content or "").replace("\r\n", "\n").replace("\r", "\n")
-    extracted_ui: Dict[str, Any] = {}
-    protected_blocks: Dict[str, str] = {}
-    placeholder_counter = 0
-
-    def _handle_fenced_block(match: re.Match[str]) -> str:
-        nonlocal placeholder_counter
-        info_str = (match.group("info") or "").strip().lower()
-        first_token = info_str.split()[0] if info_str else ""
-
-        if first_token in _GEN_UI_LANG_TOKENS:
-            parsed = _safe_parse_json(match.group("body") or "")
-            if isinstance(parsed, dict):
-                for k, v in parsed.items():
-                    if v and k not in extracted_ui:
-                        extracted_ui[k] = v
-            return ""
-
-        # محافظت از بلوک‌های کد واقعی تا تگ‌های شبه‌XML داخل کد کاربر هرگز حذف نشوند
-        token = f"__CCR_CODE_BLOCK_PLACEHOLDER_{placeholder_counter}__"
-        placeholder_counter += 1
-        protected_blocks[token] = match.group(0)
-        return token
-
-    # گام ۱: جداسازی بلوک‌های gen-ui و محافظت از بلوک‌های کد واقعی
-    working = _FENCED_BLOCK_RE.sub(_handle_fenced_block, text)
-    working = _UNCLOSED_GEN_UI_RE.sub("", working)
-
-    # گام ۲: استخراج و حذف تگ‌های داخلی CCR خارج از بلوک‌های کد
-    for key_name, pattern in _INTERNAL_XML_TAG_PATTERNS:
-        if key_name == "think":
-            working = pattern.sub("", working)
-            continue
-
-        if key_name == "checklist_tag":
-            for m in pattern.finditer(working):
-                raw_lines = [ln.strip() for ln in (m.group(1) or "").splitlines() if ln.strip()]
-                if raw_lines and "checklist" not in extracted_ui:
-                    extracted_ui["checklist"] = raw_lines
-            working = pattern.sub("", working)
-            continue
-
-        for m in pattern.finditer(working):
-            parsed = _safe_parse_json(m.group(1) or "")
-            if parsed and key_name not in extracted_ui:
-                extracted_ui[key_name] = parsed
-        working = pattern.sub("", working)
-
-    working = _UNCLOSED_INTERNAL_TAG_RE.sub("", working)
-
-    # گام ۳: بازگرداندن دقیق بلوک‌های کد واقعی بدون تغییر
-    for token, original_block in protected_blocks.items():
-        working = working.replace(token, original_block)
-
-    # یکدست‌سازی خطوط خالی متوالی بیش از ۲ خط
-    cleaned_body = re.sub(r"\n{3,}", "\n\n", working).strip()
-    return cleaned_body, extracted_ui
+    return parse_all_interactive_blocks(
+        raw_content,
+        strip_think=True,
+        extract_checklist_tag=True,
+        protect_code_blocks=True,
+    )
 
 
 def _render_checklist_markdown(items: Sequence[Dict[str, Any]]) -> str:

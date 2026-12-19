@@ -9,36 +9,42 @@
 همچنین تولید متادیتای سبک (بدون ذخیره Base64 سنگین) جهت ثبت بهینه در دیتابیس SQLite.
 """
 
-import os
-import io
-import uuid
-import html
-import base64
-from dataclasses import dataclass, field
-from typing import List, Tuple, Optional, Dict, Any
+from __future__ import annotations
 
-from PySide6.QtCore import Qt, QBuffer, QIODevice
-from PySide6.QtGui import QImage, QPixmap
+import base64
+import html
+import os
+import re
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtGui import QImage
 
 # ایمپورت ایمن کتابخانه‌های استخراج متن PDF (پشتیبانی چندگانه از کتابخانه‌های رایج پایتون)
-_PDF_BACKEND = None
+_PDF_BACKEND: Optional[str] = None
+fitz: Any = None
+pypdf: Any = None
+PyPDF2: Any = None
+
 try:
-    import fitz  # PyMuPDF
+    import fitz  # type: ignore[import-not-found, no-redef]
     _PDF_BACKEND = "pymupdf"
 except ImportError:
     try:
-        import pypdf
+        import pypdf  # type: ignore[import-not-found, no-redef]
         _PDF_BACKEND = "pypdf"
     except ImportError:
         try:
-            import PyPDF2
+            import PyPDF2  # type: ignore[import-not-found, no-redef]
             _PDF_BACKEND = "pypdf2"
         except ImportError:
             _PDF_BACKEND = None
 
 
 # ===================================================================
-# ۱. ثابت‌ها، محدودیت‌ها و نگاشت پسوند فایل‌ها
+# ۱. ثابت‌ها، محدودیت‌ها، الگوی پیش‌کامپایل‌شده و نگاشت پسوند فایل‌ها
 # ===================================================================
 
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # سقف حجم هر فایل: ۱۰ مگابایت
@@ -46,6 +52,12 @@ MAX_ATTACHMENTS_PER_MESSAGE = 5         # حداکثر تعداد فایل هم�
 MAX_TEXT_CHARS_PER_FILE = 60_000        # سقف کاراکتر متنی هر فایل برای جلوگیری از سرریز توکن
 MAX_IMAGE_DIMENSION = 1280              # حداکثر عرض/ارتفاع تصویر پس از فشرده‌سازی هوشمند
 THUMBNAIL_DIMENSION = 64                # ابعاد بندانگشتی (Thumbnail) برای چیپ‌های رابط کاربری
+
+# الگوی پیش‌کامپایل‌شده جهت حذف بلوک‌های <attached_file> از متن نمایشی حباب پیام کاربر
+_ATTACHED_FILE_DISPLAY_RE: re.Pattern[str] = re.compile(
+    r"\s*<attached_file\b[^>]*>.*?</attached_file>\s*",
+    flags=re.DOTALL | re.IGNORECASE,
+)
 
 # نگاشت پسوند فایل‌های کد و متنی به شناسه زبان استاندارد
 CODE_AND_TEXT_EXTENSIONS: Dict[str, str] = {
@@ -122,7 +134,7 @@ BLOCKED_BINARY_EXTENSIONS = {
     ".vbs", ".pif", ".cmd", ".sys", ".drv", ".iso", ".img", ".dmg",
     ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz",
     ".mp3", ".mp4", ".mkv", ".avi", ".mov", ".wav", ".flac",
-    ".pyc", ".pyo", ".pyd", ".class", ".o", ".obj", ".lib", ".a"
+    ".pyc", ".pyo", ".pyd", ".class", ".o", ".obj", ".lib", ".a",
 }
 
 
@@ -140,17 +152,17 @@ class ProcessedAttachment:
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     name: str = ""
     filepath: str = ""
-    extension: str = ""          # مانند '.py' یا '.png'
-    category: str = "code"       # 'code' | 'text' | 'image' | 'pdf'
-    language: str = "text"       # شناسه زبان برنامه‌نویسی یا نوع فایل
+    extension: str = ""           # مانند '.py' یا '.png'
+    category: str = "code"        # 'code' | 'text' | 'image' | 'pdf'
+    language: str = "text"        # شناسه زبان برنامه‌نویسی یا نوع فایل
     size_bytes: int = 0
     size_label: str = "0 KB"
     mime_type: str = "text/plain"
-    extracted_text: str = ""     # محتوای متنی استخراج‌شده برای فایل‌های کد/متن/PDF
-    data_url: str = ""           # رشته Base64 Data URL برای ارسال تصاویر به API
-    thumbnail_data_url: str = "" # بندانگشتی کوچک Base64 برای نمایش در چیپ‌ها و حباب چت
-    page_count: int = 0          # تعداد صفحات (ویژه اسناد PDF)
-    truncated: bool = False      # آیا متن به دلیل طولانی بودن کوتاه شده است؟
+    extracted_text: str = ""      # محتوای متنی استخراج‌شده برای فایل‌های کد/متن/PDF
+    data_url: str = ""            # رشته Base64 Data URL برای ارسال تصاویر به API
+    thumbnail_data_url: str = ""  # بندانگشتی کوچک Base64 برای نمایش در چیپ‌ها و حباب چت
+    page_count: int = 0           # تعداد صفحات (ویژه اسناد PDF)
+    truncated: bool = False       # آیا متن به دلیل طولانی بودن کوتاه شده است؟
 
     def to_db_metadata(self) -> Dict[str, Any]:
         """
@@ -227,7 +239,7 @@ def _is_binary_stream(sample_bytes: bytes) -> bool:
 
 def validate_file_before_processing(
     filepath: str,
-    current_attachments_count: int = 0
+    current_attachments_count: int = 0,
 ) -> Tuple[bool, str]:
     """
     اعتبارسنجی کامل فایل پیش از پردازش:
@@ -346,7 +358,7 @@ def extract_pdf_text_safely(filepath: str, max_chars: int = MAX_TEXT_CHARS_PER_F
     accumulated_chars = 0
     truncated = False
 
-    if _PDF_BACKEND == "pymupdf":
+    if _PDF_BACKEND == "pymupdf" and fitz is not None:
         doc = fitz.open(filepath)
         try:
             total_pages = len(doc)
@@ -363,7 +375,7 @@ def extract_pdf_text_safely(filepath: str, max_chars: int = MAX_TEXT_CHARS_PER_F
             doc.close()
 
     elif _PDF_BACKEND in ("pypdf", "pypdf2"):
-        reader_cls = pypdf.PdfReader if _PDF_BACKEND == "pypdf" else PyPDF2.PdfReader
+        reader_cls = pypdf.PdfReader if (_PDF_BACKEND == "pypdf" and pypdf is not None) else PyPDF2.PdfReader
         reader = reader_cls(filepath)
         total_pages = len(reader.pages)
         for idx, page in enumerate(reader.pages, start=1):
@@ -409,7 +421,7 @@ def _qimage_to_data_url(image: QImage, max_dim: int, quality: int = 85) -> Tuple
             max_dim,
             max_dim,
             Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation
+            Qt.TransformationMode.SmoothTransformation,
         )
 
     # اگر تصویر دارای کانال شفافیت (Alpha) باشد از PNG و در غیر این صورت از JPEG بهینه استفاده می‌کنیم
@@ -441,7 +453,7 @@ def _qimage_to_data_url(image: QImage, max_dim: int, quality: int = 85) -> Tuple
 def process_qimage_attachment(
     qimage: QImage,
     custom_name: str = "clipboard_screenshot.png",
-    current_attachments_count: int = 0
+    current_attachments_count: int = 0,
 ) -> Tuple[Optional[ProcessedAttachment], str]:
     """
     پردازش مستقیم تصویر دریافت‌شده از کلیپ‌بورد (Ctrl+V) بدون نیاز به ذخیره فایل روی دیسک.
@@ -480,7 +492,7 @@ def process_qimage_attachment(
 
 def process_file_attachment(
     filepath: str,
-    current_attachments_count: int = 0
+    current_attachments_count: int = 0,
 ) -> Tuple[Optional[ProcessedAttachment], str]:
     """
     نقطه ورود اصلی برای پردازش یک فایل از مسیر دیسک (انتخاب‌شده از دیالوگ یا Drag & Drop).
@@ -570,7 +582,7 @@ def process_file_attachment(
 
 def build_prompt_with_text_attachments(
     user_text: str,
-    attachments: List[ProcessedAttachment]
+    attachments: List[ProcessedAttachment],
 ) -> str:
     """
     تزریق فایل‌های کد، متنی و متون استخراج‌شده از PDF در قالب تگ‌های ساختاریافته
@@ -587,16 +599,16 @@ def build_prompt_with_text_attachments(
             safe_lang = html.escape(att.language or "text", quote=True)
             attached_blocks.append(
                 f'<attached_file name="{safe_name}" lang="{safe_lang}">\n'
-                f'{att.extracted_text}\n'
-                f'</attached_file>'
+                f"{att.extracted_text}\n"
+                f"</attached_file>"
             )
         elif att.category == "pdf" and att.extracted_text:
             safe_name = html.escape(att.name, quote=True)
             pages_attr = f' pages="{att.page_count}"' if att.page_count > 0 else ""
             attached_blocks.append(
                 f'<attached_file name="{safe_name}" lang="pdf"{pages_attr}>\n'
-                f'{att.extracted_text}\n'
-                f'</attached_file>'
+                f"{att.extracted_text}\n"
+                f"</attached_file>"
             )
 
     if not attached_blocks:
@@ -611,7 +623,7 @@ def build_prompt_with_text_attachments(
 
 def build_multimodal_message_content(
     combined_text: str,
-    image_data_urls: List[str]
+    image_data_urls: List[str],
 ) -> Any:
     """
     ساخت محتوای استاندارد پیام (content) مطابق با اسکیمای OpenAI-Compatible Multimodal API.
@@ -626,20 +638,20 @@ def build_multimodal_message_content(
     if combined_text and combined_text.strip():
         content_array.append({
             "type": "text",
-            "text": combined_text.strip()
+            "text": combined_text.strip(),
         })
     else:
         content_array.append({
             "type": "text",
-            "text": "لطفاً تصویر(های) پیوست‌شده را تحلیل و بررسی کن."
+            "text": "لطفاً تصویر(های) پیوست‌شده را تحلیل و بررسی کن.",
         })
 
     for url in valid_urls:
         content_array.append({
             "type": "image_url",
             "image_url": {
-                "url": url
-            }
+                "url": url,
+            },
         })
 
     return content_array
@@ -648,16 +660,10 @@ def build_multimodal_message_content(
 def strip_attached_file_tags_for_display(text: str) -> str:
     """
     حذف بلوک‌های <attached_file ...>...</attached_file> از متن نمایشی حباب پیام کاربر در WebEngine
-    تا محتوای طولانی فایل‌های کد یا PDF داخل حباب پیام تکرار نشود و فقط کارت‌های شیشه‌ای فایل‌ها در بالای حباب نمایش یابند.
+    تا محتوای طولانی فایل‌های کد یا PDF داخل حباب پیام تکرار نشود و فقط کارت‌های شیشه‌ای فایل‌ها
+    در بالای حباب نمایش یابند.
     """
-    if not text or "<attached_file" not in text:
+    if not text or "<attached_file" not in text.lower():
         return text
 
-    import re
-    cleaned = re.sub(
-        r"\s*<attached_file\b[^>]*>.*?</attached_file>\s*",
-        "\n",
-        text,
-        flags=re.DOTALL | re.IGNORECASE
-    ).strip()
-    return cleaned
+    return _ATTACHED_FILE_DISPLAY_RE.sub("\n", text).strip()

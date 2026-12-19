@@ -783,7 +783,6 @@ class UpdatePanel(QFrame):
             QLabel#updateChangelogItem {{
                 color: {pal['text']};
                 font-size: 11.5px;
-                line-height: 1.5;
                 background: transparent;
                 border: none;
             }}
@@ -813,7 +812,6 @@ class UpdatePanel(QFrame):
             QLabel#updateSafetyText {{
                 color: {pal['text']};
                 font-size: 11px;
-                line-height: 1.5;
                 background: transparent;
                 border: none;
             }}

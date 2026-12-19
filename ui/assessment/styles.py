@@ -3,51 +3,39 @@
 (مسیر: ui/assessment/styles.py)
 
 مسئولیت‌ها:
-۱. استخراج یکپارچه توکن‌های تم و فونت فعال جهت استفاده در ویجت‌های بومی و رندر وب کارنامه.
+۱. استخراج یکپارچه توکن‌های تم و فونت فعال از منبع واحد حقیقت (`ui.widgets.get_theme_palette`)
+   جهت استفاده در ویجت‌های بومی و رندر وب کارنامه.
 ۲. تولید تمام رشته‌های QSS برای پوسته پنل ارزیابی، کارت‌های انتخاب تخصص ۵ سطحی،
-   کارت‌های رادیویی گزینه‌ها، دکمه‌های نوار ناوبری ۲۵ تایی و بج دشواری/ضریب سوالات.
+   کارت‌های رادیویی گزینه‌ها، دکمه‌های نوار ناوبری ۲۵ تایی و بج دشواری/ضریب سوالات
+   با پشتیبانی از پاس‌دهی یک‌باره توکن‌های تم (`tokens`) برای حذف فراخوانی‌های تکراری.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from data import storage
-from ui.widgets import ACCENTS, THEMES, hex_to_rgb_str
+from ui import widgets as ui_widgets
+from ui.widgets import hex_to_rgb_str
 
 
 def get_assessment_theme_tokens() -> Dict[str, Any]:
     """واکشی کامل توکن‌های رنگی، فونت و سایز فعال برای ویجت‌های بومی و داشبورد وب کارنامه."""
+    pal = ui_widgets.get_theme_palette()
     ff, slider_val = storage.get_chat_font()
     size_map = {1: 13, 2: 15, 3: 17, 4: 20, 5: 24}
     fs = size_map.get(slider_val, 15)
 
-    theme_mode, accent = storage.get_effective_theme_settings()
-    th = THEMES.get(theme_mode, THEMES["dark"])
-    ac = ACCENTS.get(accent, ACCENTS["red"])
-
     return {
-        "theme_mode": theme_mode,
+        **pal,
         "font_family": ff,
         "font_size": fs,
-        "bg": th["bg"],
-        "panel": th["panel"],
-        "border": th["border"],
-        "text": th["text"],
-        "muted": th["muted"],
-        "panel_rgb": th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40"),
-        "text_rgb": th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241"),
-        "muted_rgb": th.get("muted_rgb") or hex_to_rgb_str(th["muted"], "154, 154, 165"),
-        "accent": ac["base"],
-        "accent_hover": ac["hover"],
-        "accent_rgb": ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59"),
-        "chart_grid": th.get("chart_grid", "rgba(241, 241, 241, 0.08)"),
     }
 
 
-def build_panel_stylesheet() -> str:
+def build_panel_stylesheet(tokens: Optional[Dict[str, Any]] = None) -> str:
     """تولید استایل‌شیت اصلی `AssessmentPanel` و زیرمجموعه‌های استاندارد آن."""
-    t = get_assessment_theme_tokens()
+    t = tokens if tokens is not None else get_assessment_theme_tokens()
     return f"""
         QFrame#assessmentHeaderFrame,
         QFrame#assessmentFooterBar,
@@ -149,7 +137,6 @@ def build_panel_stylesheet() -> str:
             color: {t['text']};
             font-size: 16px;
             font-weight: bold;
-            line-height: 1.7;
         }}
         QTextEdit#wizardCodeBox {{
             background-color: #141419;
@@ -175,9 +162,13 @@ def build_panel_stylesheet() -> str:
     """
 
 
-def build_skill_card_stylesheet(is_selected: bool, is_language: bool) -> str:
+def build_skill_card_stylesheet(
+    is_selected: bool,
+    is_language: bool,
+    tokens: Optional[Dict[str, Any]] = None,
+) -> str:
     """تولید QSS کارت انتخاب تخصص (زبان یا مهارت) با نشانگر رادیویی/چک‌باکسی."""
-    t = get_assessment_theme_tokens()
+    t = tokens if tokens is not None else get_assessment_theme_tokens()
     if is_selected:
         card_bg = f"rgba({t['accent_rgb']}, 0.12)"
         card_border = f"1.5px solid {t['accent']}"
@@ -231,8 +222,9 @@ def build_skill_card_stylesheet(is_selected: bool, is_language: bool) -> str:
     """
 
 
-def build_skill_icon_stylesheet() -> str:
-    t = get_assessment_theme_tokens()
+def build_skill_icon_stylesheet(tokens: Optional[Dict[str, Any]] = None) -> str:
+    """تولید استایل کادر آیکون روی کارت انتخاب تخصص."""
+    t = tokens if tokens is not None else get_assessment_theme_tokens()
     return (
         f"background-color: rgba({t['text_rgb']}, 0.06); "
         f"border: 1px solid rgba({t['text_rgb']}, 0.10); "
@@ -240,8 +232,12 @@ def build_skill_icon_stylesheet() -> str:
     )
 
 
-def build_tier_chip_stylesheet(is_active: bool) -> str:
-    t = get_assessment_theme_tokens()
+def build_tier_chip_stylesheet(
+    is_active: bool,
+    tokens: Optional[Dict[str, Any]] = None,
+) -> str:
+    """تولید استایل دکمه‌های چیپ ۵ سطح روی کارت انتخاب تخصص."""
+    t = tokens if tokens is not None else get_assessment_theme_tokens()
     if is_active:
         return f"""
             QPushButton {{
@@ -269,9 +265,12 @@ def build_tier_chip_stylesheet(is_active: bool) -> str:
     """
 
 
-def build_radio_option_styles(is_checked: bool) -> Dict[str, str]:
+def build_radio_option_styles(
+    is_checked: bool,
+    tokens: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
     """تولید دیکشنری استایل‌های کارت، دایره رادیویی و برچسب متن یک گزینه چهارگزینه‌ای."""
-    t = get_assessment_theme_tokens()
+    t = tokens if tokens is not None else get_assessment_theme_tokens()
     if is_checked:
         bg = f"rgba({t['accent_rgb']}, 0.14)"
         border = f"2px solid {t['accent']}"
@@ -305,22 +304,13 @@ def build_radio_option_styles(is_checked: bool) -> Dict[str, str]:
     }
 
 
-def build_nav_button_stylesheet(is_current: bool, is_answered: bool) -> str:
+def build_nav_button_stylesheet(
+    is_current: bool,
+    is_answered: bool,
+    tokens: Optional[Dict[str, Any]] = None,
+) -> str:
     """تولید QSS دکمه شماره‌ای در نوار ناوبری ۲۵ سوالی."""
-    t = get_assessment_theme_tokens()
-    if is_current:
-        return f"""
-            QPushButton {{
-                background-color: {t['accent']};
-                color: #ffffff;
-                border: 1.5px solid {t['accent']};
-                border-radius: 7px;
-                font-size: 11.5px;
-                font-weight: bold;
-                padding: 0px;
-            }}
-        """
-    if is_answered:
+    if not is_current and is_answered:
         return """
             QPushButton {
                 background-color: rgba(16, 185, 129, 0.18);
@@ -335,6 +325,21 @@ def build_nav_button_stylesheet(is_current: bool, is_answered: bool) -> str:
                 background-color: rgba(16, 185, 129, 0.30);
             }
         """
+
+    t = tokens if tokens is not None else get_assessment_theme_tokens()
+    if is_current:
+        return f"""
+            QPushButton {{
+                background-color: {t['accent']};
+                color: #ffffff;
+                border: 1.5px solid {t['accent']};
+                border-radius: 7px;
+                font-size: 11.5px;
+                font-weight: bold;
+                padding: 0px;
+            }}
+        """
+
     return f"""
         QPushButton {{
             background-color: rgba({t['text_rgb']}, 0.05);
@@ -352,9 +357,11 @@ def build_nav_button_stylesheet(is_current: bool, is_answered: bool) -> str:
 
 
 def build_weight_badge_stylesheet(sub_color: str) -> str:
+    """تولید QSS بج دشواری و ضریب سوال با فرمت استاندارد rgba() (سازگار با QSS کیوت)."""
+    rgb = hex_to_rgb_str(sub_color, "245, 158, 11")
     return (
-        f"background-color: {sub_color}22; color: {sub_color}; "
-        f"border: 1px solid {sub_color}55; border-radius: 10px; "
+        f"background-color: rgba({rgb}, 0.14); color: {sub_color}; "
+        f"border: 1px solid rgba({rgb}, 0.35); border-radius: 10px; "
         f"padding: 4px 10px; font-size: 11.5px; font-weight: bold;"
     )
 

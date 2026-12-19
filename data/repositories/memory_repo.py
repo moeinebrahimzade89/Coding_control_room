@@ -2,21 +2,28 @@
 لایه مدیریت داده‌ها (Data Layer) - ریپازیتوری حافظه بلندمدت میان‌چتی (مسیر: data/repositories/memory_repo.py)
 
 مسئولیت‌ها:
-۱. ذخیره و بازیابی `user_memory_summary`، `memory_enabled` و `user_memory_updated_at` در جدول `settings`.
+۱. ذخیره و بازیابی `user_memory_summary`، `memory_enabled` و `user_memory_updated_at` در جدول `settings`
+   همراه با ابطال خودکار کش تنظیمات پس از نوشتن/حذف مستقیم SQL.
 ۲. ذخیره و بازیابی وضعیت اختصاصی استفاده از حافظه برای هر چت (`use_memory`) در جدول `chats`.
-۳. ردیابی دقیق پیام‌های همگام‌نشده هر گفتگو از طریق ستون `last_memory_msg_id`
-   جهت مصرف ایمن توسط `MemorySyncWorker` در ترد پس‌زمینه.
+۳. ردیابی بهینه و دقیق پیام‌های همگام‌نشده هر گفتگو از طریق ستون `last_memory_msg_id`
+   با کوئری‌های هدفمند SQLite (و پشتیبان امن JSON در پایتون) جهت مصرف توسط `MemorySyncWorker`.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime
 from typing import Any, Dict, List
 
-from data.repositories.chats_repo import get_chat_by_id, load_chats
+from data.repositories.chats_repo import get_chat_by_id
 from data.repositories.connection import _get_connection
-from data.repositories.settings_repo import get_setting, set_setting
+from data.repositories.messages_repo import _normalize_loaded_messages
+from data.repositories.settings_repo import (
+    get_setting,
+    invalidate_setting_cache,
+    set_setting,
+)
 
 
 # کلیدهای استاندارد حافظه بلندمدت میان‌چتی (Cross-Chat Memory)
@@ -63,7 +70,7 @@ def get_user_memory_updated_at() -> str:
 def save_user_memory(summary_text: str) -> bool:
     """
     ذخیره یا ویرایش دستی متن حافظه بلندمدت میان‌چتی (`user_memory_summary`) در جدول settings SQLite
-    همراه با ثبت برچسب زمانی آخرین به‌روزرسانی.
+    همراه با ثبت برچسب زمانی آخرین به‌روزرسانی و ابطال فوری کش تنظیمات.
     """
     try:
         cleaned = str(summary_text or "").strip()
@@ -77,6 +84,8 @@ def save_user_memory(summary_text: str) -> bool:
                 "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                 (USER_MEMORY_UPDATED_AT_KEY, updated_at),
             )
+        invalidate_setting_cache(USER_MEMORY_SUMMARY_KEY)
+        invalidate_setting_cache(USER_MEMORY_UPDATED_AT_KEY)
         return True
     except sqlite3.Error:
         return False
@@ -89,7 +98,7 @@ def update_user_memory_manual(summary_text: str) -> bool:
 
 def clear_user_memory(reset_sync_pointers: bool = False) -> bool:
     """
-    پاک‌سازی کامل متن حافظه میان‌چتی (`user_memory_summary`) از دیتابیس.
+    پاک‌سازی کامل متن حافظه میان‌چتی (`user_memory_summary`) از دیتابیس و ابطال فوری کش تنظیمات.
     - اگر `reset_sync_pointers=True` باشد، نشانگر `last_memory_msg_id` در تمامی چت‌ها به `0` بازنشانی می‌شود
       تا در صورت درخواست بازسازی مجدد (Bootstrapping)، تمام تاریخچه دوباره پردازش شود.
     - اگر `reset_sync_pointers=False` باشد، صرفاً متن حافظه پاک شده و پیام‌های قدیمی مجدداً به صورت ناخواسته
@@ -103,6 +112,8 @@ def clear_user_memory(reset_sync_pointers: bool = False) -> bool:
             )
             if reset_sync_pointers:
                 conn.execute("UPDATE chats SET last_memory_msg_id = 0")
+        invalidate_setting_cache(USER_MEMORY_SUMMARY_KEY)
+        invalidate_setting_cache(USER_MEMORY_UPDATED_AT_KEY)
         return True
     except sqlite3.Error:
         return False
@@ -208,18 +219,62 @@ def get_unsynced_messages(chat_id: str) -> List[Dict[str, Any]]:
 
 
 def get_unsynced_message_count(chat_id: str) -> int:
-    """محاسبه سریع تعداد پیام‌های همگام‌نشده یک چت (برای بررسی آستانه ۶ پیام در چت فعال)."""
+    """
+    محاسبه سریع و سبک تعداد پیام‌های همگام‌نشده یک چت (برای بررسی آستانه ۶ پیام در چت فعال)
+    با استفاده از توابع JSON1 در SQLite و مسیر پشتیبان ایمن پایتون برای JSON خراب یا نبود JSON1.
+    """
     if not chat_id:
         return 0
-    chat = get_chat_by_id(chat_id)
-    if not chat:
-        return 0
-    total_msgs = len(chat.get("messages", []) or [])
+
+    clean_id = str(chat_id)
     try:
-        last_synced_id = int(chat.get("last_memory_msg_id") or 0)
-    except (ValueError, TypeError):
-        last_synced_id = 0
-    return max(0, total_msgs - max(0, last_synced_id))
+        with _get_connection() as conn:
+            try:
+                row = conn.execute(
+                    """
+                    SELECT
+                        COALESCE(last_memory_msg_id, 0) AS last_id,
+                        CASE
+                            WHEN messages IS NULL OR TRIM(messages) IN ('', '[]') THEN 0
+                            WHEN json_valid(messages) = 1 THEN json_array_length(messages)
+                            ELSE -1
+                        END AS msg_len
+                    FROM chats
+                    WHERE id = ?
+                    """,
+                    (clean_id,),
+                ).fetchone()
+                if row is None:
+                    return 0
+                last_synced_id = int(row["last_id"] or 0)
+                msg_len = int(row["msg_len"])
+                if msg_len >= 0:
+                    return max(0, msg_len - max(0, last_synced_id))
+            except sqlite3.OperationalError:
+                # مسیر پشتیبان در صورت کامپایل شدن SQLite بدون افزونه JSON1
+                pass
+
+            fb_row = conn.execute(
+                "SELECT COALESCE(last_memory_msg_id, 0) AS last_id, messages FROM chats WHERE id = ?",
+                (clean_id,),
+            ).fetchone()
+            if fb_row is None:
+                return 0
+
+            last_synced_id = int(fb_row["last_id"] or 0)
+            raw_messages = fb_row["messages"]
+            if not raw_messages or str(raw_messages).strip() in ("", "[]"):
+                total_msgs = 0
+            else:
+                try:
+                    parsed = json.loads(raw_messages)
+                    total_msgs = len(parsed) if isinstance(parsed, list) else 0
+                except (json.JSONDecodeError, TypeError):
+                    total_msgs = 0
+
+            return max(0, total_msgs - max(0, last_synced_id))
+    except (sqlite3.Error, ValueError, TypeError):
+        return 0
 
 
 def mark_chat_memory_synced(chat_id: str, last_msg_id: int) -> bool:
@@ -243,35 +298,66 @@ def mark_chat_memory_synced(chat_id: str, last_msg_id: int) -> bool:
 
 def get_all_unsynced_chats() -> List[Dict[str, Any]]:
     """
-    استخراج تمام گفتگوهایی که دارای پیام همگام‌نشده هستند، مرتب‌شده از قدیمی‌ترین به جدیدترین
-    (`created_at ASC`) جهت ساخت اولیه تاریخچه (Bootstrapping) یا همگام‌سازی دستی کامل.
-    خروجی لیستی از دیکشنری‌ها با کلیدهای `chat_id`، `title`، `language`، `created_at`،
-    `last_memory_msg_id`، `latest_msg_id` و `messages` (فقط پیام‌های همگام‌نشده) است.
+    استخراج بهینه تمام گفتگوهایی که دارای پیام همگام‌نشده هستند، مرتب‌شده از قدیمی‌ترین به جدیدترین
+    (`created_at ASC`) جهت ساخت اولیه تاریخچه (Bootstrapping) یا همگام‌سازی دستی کامل
+    بدون بارگذاری پیام‌های گفتگوهای ازپیش‌همگام‌شده.
     """
     pending_chats: List[Dict[str, Any]] = []
     try:
-        # مرتب‌سازی صعودی بر اساس زمان ساخت تا صرف‌نظر از وضعیت پین، تجمیع حافظه از قدیمی‌ترین چت پیش برود
-        chats = sorted(load_chats(), key=lambda c: str(c.get("created_at") or ""))
-        for chat in chats:
-            cid = chat.get("id")
+        with _get_connection() as conn:
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT id, title, language, created_at, last_memory_msg_id, messages
+                    FROM chats
+                    WHERE messages IS NOT NULL
+                      AND TRIM(messages) != ''
+                      AND TRIM(messages) != '[]'
+                      AND CASE
+                            WHEN json_valid(messages) = 1
+                            THEN json_array_length(messages) > COALESCE(last_memory_msg_id, 0)
+                            ELSE 1
+                          END
+                    ORDER BY COALESCE(created_at, '') ASC
+                    """
+                ).fetchall()
+            except sqlite3.OperationalError:
+                # مسیر پشتیبان امن در صورت نبود افزونه JSON1 در SQLite
+                rows = conn.execute(
+                    """
+                    SELECT id, title, language, created_at, last_memory_msg_id, messages
+                    FROM chats
+                    WHERE messages IS NOT NULL
+                      AND TRIM(messages) != ''
+                      AND TRIM(messages) != '[]'
+                    ORDER BY COALESCE(created_at, '') ASC
+                    """
+                ).fetchall()
+
+        for row in rows:
+            cid = row["id"]
             if not cid:
                 continue
-            messages = chat.get("messages", [])
-            if not isinstance(messages, list) or not messages:
+
+            messages = _normalize_loaded_messages(row["messages"] or "")
+            if not messages:
                 continue
 
             try:
-                last_synced_id = int(chat.get("last_memory_msg_id") or 0)
+                last_synced_id = int(row["last_memory_msg_id"] or 0)
             except (ValueError, TypeError):
+                last_synced_id = 0
+
+            if last_synced_id < 0:
                 last_synced_id = 0
 
             if len(messages) <= last_synced_id:
                 continue
 
-            chat_title = str(chat.get("title", "بدون عنوان") or "بدون عنوان")
-            chat_language = str(chat.get("language", "Python") or "Python")
+            chat_title = str(row["title"] or "بدون عنوان")
+            chat_language = str(row["language"] or "Python")
             unsynced_slice: List[Dict[str, Any]] = []
-            for idx in range(max(0, last_synced_id), len(messages)):
+            for idx in range(last_synced_id, len(messages)):
                 raw_m = messages[idx]
                 if isinstance(raw_m, dict):
                     m_copy = dict(raw_m)
@@ -286,7 +372,7 @@ def get_all_unsynced_chats() -> List[Dict[str, Any]]:
                     "chat_id": cid,
                     "title": chat_title,
                     "language": chat_language,
-                    "created_at": chat.get("created_at", ""),
+                    "created_at": str(row["created_at"] or ""),
                     "last_memory_msg_id": last_synced_id,
                     "latest_msg_id": len(messages),
                     "messages": unsynced_slice,

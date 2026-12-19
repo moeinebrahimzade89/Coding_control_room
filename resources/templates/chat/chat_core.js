@@ -1,5 +1,5 @@
 /* ========================================================================= */
-/* هسته سمت وب چت: وضعیت سراسری، marked/hljs، بلوک کد، initChat، اسکرول و تم */
+/* هسته سمت وب چت: وضعیت سراسری، hljs، بلوک کد، initChat، اسکرول و تم       */
 /* ========================================================================= */
 
 let allMessages = [];
@@ -9,6 +9,7 @@ let scrollContainer = document.getElementById('scroll-container');
 let chatContent = document.getElementById('chat-content');
 let floatingTooltip = document.getElementById('ccr-floating-tooltip');
 let isLoading = false;
+let _stickyRafPending = false;
 window._ccrChartInstances = {};
 
 // مخزن امن نگهداری متن خام اصلی و وضعیت پیوست پیام‌های کاربر (بدون خواندن از innerText)
@@ -100,6 +101,20 @@ function ccrEscapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function ccrSanitizeHttpUrl(rawUrl) {
+    const trimmed = String(rawUrl ?? '').trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+        return '#';
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.href;
+        }
+    } catch (_) {}
+    return '#';
+}
+
 function ccrFormatCodeLangLabel(rawLang) {
     const firstToken = String(rawLang || '').trim().split(/\s+/)[0] || '';
     const cleaned = firstToken.replace(/^language-|^lang-/i, '').trim();
@@ -126,53 +141,6 @@ function ccrExtractCodeLangFromElement(codeEl) {
         return codeEl.result.language;
     }
     return '';
-}
-
-function buildCcrCodeBlockHtml(codeHtml, rawLang) {
-    const langToken = String(rawLang || '').trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9_+#.-]/g, '');
-    const displayLang = ccrEscapeHtml(ccrFormatCodeLangLabel(langToken));
-    const langClass = langToken ? ` language-${ccrEscapeHtml(langToken.toLowerCase())}` : '';
-    return (
-        `<div class="ccr-code-block" dir="ltr">` +
-            `<div class="ccr-code-header">` +
-                `<button type="button" class="ccr-copy-code-btn" dir="rtl" title="کپی کد" aria-label="کپی کد">` +
-                    `<span class="ccr-copy-icon">${CCR_COPY_ICON_SVG}</span>` +
-                    `<span class="ccr-copy-label">کپی کد</span>` +
-                `</button>` +
-                `<span class="ccr-code-lang">${displayLang}</span>` +
-            `</div>` +
-            `<pre class="ccr-code-pre"><code class="hljs${langClass}">${codeHtml}</code></pre>` +
-        `</div>`
-    );
-}
-
-// پیکربندی دفاعی renderer.code در صورت وجود marked.js (پشتیبانی هم‌زمان از امضای جدید و کلاسیک)
-if (typeof marked !== 'undefined') {
-    try {
-        const ccrRenderer = typeof marked.Renderer === 'function' ? new marked.Renderer() : {};
-        ccrRenderer.code = function(codeOrToken, infostring) {
-            const isTokenObj = (codeOrToken !== null && typeof codeOrToken === 'object');
-            const rawCode = isTokenObj ? String(codeOrToken.text ?? '') : String(codeOrToken ?? '');
-            const rawLang = isTokenObj ? String(codeOrToken.lang ?? '') : String(infostring ?? '');
-            const langToken = rawLang.trim().split(/\s+/)[0] || '';
-            let renderedCode = ccrEscapeHtml(rawCode);
-            if (typeof hljs !== 'undefined') {
-                try {
-                    if (langToken && typeof hljs.getLanguage === 'function' && hljs.getLanguage(langToken)) {
-                        renderedCode = hljs.highlight(rawCode, { language: langToken, ignoreIllegals: true }).value;
-                    }
-                } catch (_) {
-                    renderedCode = ccrEscapeHtml(rawCode);
-                }
-            }
-            return buildCcrCodeBlockHtml(renderedCode, langToken);
-        };
-        if (typeof marked.use === 'function') {
-            marked.use({ renderer: ccrRenderer });
-        } else if (typeof marked.setOptions === 'function') {
-            marked.setOptions({ renderer: ccrRenderer });
-        }
-    } catch (_) {}
 }
 
 function highlightAll() {
@@ -292,10 +260,25 @@ window.registerUserMessageMeta = function(msgId, rawText, hasAttachment) {
 // رندر تاریخچه گفتگو، بارگذاری تنبل پیام‌های قدیمی و هدر Sticky بلوک کد
 // =================================================================
 
+function destroyAllAnalyticalCharts() {
+    if (!window._ccrChartInstances || typeof window._ccrChartInstances !== 'object') {
+        window._ccrChartInstances = {};
+        return;
+    }
+    Object.keys(window._ccrChartInstances).forEach((chartId) => {
+        const instance = window._ccrChartInstances[chartId];
+        if (instance && typeof instance.destroy === 'function') {
+            try { instance.destroy(); } catch (e) {}
+        }
+    });
+    window._ccrChartInstances = {};
+}
+
 function initChat(messagesHtmlArray, userMessagesMeta) {
     if (typeof window.cancelActiveUserEdit === 'function') {
         window.cancelActiveUserEdit();
     }
+    destroyAllAnalyticalCharts();
     if (userMessagesMeta !== undefined) {
         window.setUserMessagesStore(userMessagesMeta);
     }
@@ -348,26 +331,48 @@ function loadOlderMessages() {
 
 function updateStickyCodeHeaders() {
     if (!scrollContainer) return;
+
+    // فاز ۱ (Read-Only): جمع‌آوری تمام اندازه‌ها بدون تغییر DOM برای حذف Layout Thrashing
     const containerTop = scrollContainer.getBoundingClientRect().top;
-    document.querySelectorAll('.ccr-code-block').forEach((block) => {
+    const blocks = document.querySelectorAll('.ccr-code-block');
+    const pendingUpdates = [];
+
+    blocks.forEach((block) => {
         const header = block.querySelector('.ccr-code-header');
         if (!header) return;
         const blockRect = block.getBoundingClientRect();
+        const headerHeight = header.offsetHeight;
         const isStuck = (
             blockRect.top < containerTop + 1 &&
-            blockRect.bottom > containerTop + header.offsetHeight
+            blockRect.bottom > containerTop + headerHeight
         );
-        header.classList.toggle('is-stuck', isStuck);
+        pendingUpdates.push({ header, isStuck });
+    });
+
+    // فاز ۲ (Write-Only): اعمال تغییرات کلاس فقط در صورت تغییر واقعی وضعیت
+    pendingUpdates.forEach(({ header, isStuck }) => {
+        if (header.classList.contains('is-stuck') !== isStuck) {
+            header.classList.toggle('is-stuck', isStuck);
+        }
+    });
+}
+
+function scheduleStickyHeadersUpdate() {
+    if (_stickyRafPending) return;
+    _stickyRafPending = true;
+    requestAnimationFrame(() => {
+        _stickyRafPending = false;
+        updateStickyCodeHeaders();
     });
 }
 
 scrollContainer.addEventListener('scroll', function() {
     if (typeof closeAllRegenMenus === 'function') closeAllRegenMenus();
-    updateStickyCodeHeaders();
+    scheduleStickyHeadersUpdate();
     if (this.scrollTop === 0) {
         loadOlderMessages();
     }
-});
+}, { passive: true });
 
 // =================================================================
 // مدیریت پنجره کوچک اطلاعاتی شناور (Tooltip) برای درخت فایل و میله‌ها
@@ -401,33 +406,44 @@ document.addEventListener('mouseout', function(e) {
 });
 
 // =================================================================
-// افزودن پویا و زنده کارت‌های مستندات (Sub-Agent)
+// افزودن پویا و زنده کارت‌های مستندات (Sub-Agent) — مقاوم در برابر XSS
 // =================================================================
 
 function appendDocsToMessage(idx, docs) {
-    let loadingEl = document.getElementById(`subagent-loading-${idx}`);
+    const safeIdx = Number(idx);
+    if (!Number.isInteger(safeIdx) || safeIdx < 0) return;
+
+    let loadingEl = document.getElementById(`subagent-loading-${safeIdx}`);
     if (loadingEl) loadingEl.remove();
 
-    if (!docs || docs.length === 0) return;
-    let contentDiv = document.querySelector(`.ai-msg-container[data-idx="${idx}"] .ai-msg-content`);
+    if (!Array.isArray(docs) || docs.length === 0) return;
+    let contentDiv = document.querySelector(`.ai-msg-container[data-idx="${safeIdx}"] .ai-msg-content`);
     if (!contentDiv) return;
 
     if (contentDiv.querySelector('.docs-container')) return;
 
-    let docsHtml = `<div class="docs-container" id="docs-container-${idx}">
-        <div class="docs-header">📚 مستندات پیشنهادی برای مطالعه بیشتر:</div>`;
-
+    let cardsHtml = '';
     docs.forEach(doc => {
-        if (doc.error) return;
-        docsHtml += `
-            <a href="${doc.href}" class="doc-card">
-                <div class="doc-title">${doc.title}</div>
-                <div class="doc-body">${doc.body}</div>
-                <div class="doc-link">${doc.href}</div>
+        if (!doc || doc.error) return;
+        const sanitizedUrl = ccrSanitizeHttpUrl(doc.href);
+        const safeHref = ccrEscapeHtml(sanitizedUrl);
+        const safeTitle = ccrEscapeHtml(doc.title || '');
+        const safeBody = ccrEscapeHtml(doc.body || '');
+        const safeLinkText = ccrEscapeHtml(sanitizedUrl);
+
+        cardsHtml += `
+            <a href="${safeHref}" class="doc-card">
+                <div class="doc-title">${safeTitle}</div>
+                <div class="doc-body">${safeBody}</div>
+                <div class="doc-link">${safeLinkText}</div>
             </a>
         `;
     });
-    docsHtml += `</div>`;
+
+    if (!cardsHtml) return;
+
+    let docsHtml = `<div class="docs-container" id="docs-container-${safeIdx}">
+        <div class="docs-header">📚 مستندات پیشنهادی برای مطالعه بیشتر:</div>${cardsHtml}</div>`;
 
     contentDiv.insertAdjacentHTML('beforeend', docsHtml);
 
@@ -462,9 +478,12 @@ window.renderAllAnalyticalCharts = function(forceRebuild = false) {
     let tokens = _getThemeTokensForChart();
     document.querySelectorAll('canvas.ccr-chart-canvas').forEach(canvas => {
         let chartId = canvas.id;
-        if (window._ccrChartInstances[chartId]) {
-            if (!forceRebuild) return;
-            try { window._ccrChartInstances[chartId].destroy(); } catch (e) {}
+        const existingChart = window._ccrChartInstances[chartId];
+        if (existingChart) {
+            if (!forceRebuild && existingChart.canvas === canvas && document.contains(existingChart.canvas)) {
+                return;
+            }
+            try { existingChart.destroy(); } catch (e) {}
             delete window._ccrChartInstances[chartId];
         }
 

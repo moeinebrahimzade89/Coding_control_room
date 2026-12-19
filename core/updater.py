@@ -118,13 +118,6 @@ def get_current_app_version() -> str:
             return ver
     except Exception:
         pass
-    try:
-        import config as root_config  # type: ignore[import-not-found]
-        ver = str(getattr(root_config, "APP_VERSION", "") or "").strip()
-        if ver:
-            return ver
-    except Exception:
-        pass
     return "2.0.0"
 
 
@@ -140,15 +133,6 @@ def get_protected_update_paths() -> Tuple[str, ...]:
             configured = tuple(str(p).strip() for p in cfg_val if str(p).strip())
     except Exception:
         pass
-
-    if not configured:
-        try:
-            import config as root_config  # type: ignore[import-not-found]
-            cfg_val = getattr(root_config, "PROTECTED_UPDATE_PATHS", None)
-            if isinstance(cfg_val, (list, tuple)):
-                configured = tuple(str(p).strip() for p in cfg_val if str(p).strip())
-        except Exception:
-            pass
 
     # ادغام بدون تکرار برای تضمین اینکه حتی در صورت ناقص بودن کانفیگ، مسیرهای حیاتی کاربر همیشه مصون بمانند
     merged: List[str] = []
