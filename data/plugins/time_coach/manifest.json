@@ -1,0 +1,10 @@
+{
+  "id": "time_coach",
+  "name": "مربی زمان CCR",
+  "version": "1.0.0",
+  "author": "CCR Community",
+  "description": "مدیریت زمان استفاده از CCR، تایمرها، گزارش روزانه و هفتگی، الگوی ساعتی و هماهنگی با مربی هوش مصنوعی.",
+  "entry": "plugin.py",
+  "icon": "icon.svg",
+  "capabilities": ["sidebar_panel", "chat_hook", "ai_tool", "settings_widget"]
+}

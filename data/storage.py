@@ -4,16 +4,21 @@
 ذخیره‌سازی تاریخچه گفتگوها، وضعیت تعاملی پیام‌ها (Generative UI State)، متادیتای سبک فایل‌های پیوست (Multimodal Attachments)،
 پروفایل مهارتی ۵ سطحی تجمیعی کاربر حاصل از آزمون هوشمند تعیین سطح (Cumulative Skill Assessment Profile با منطق ادغام نوبت‌های مختلف)،
 ماندگاری کلید کنترل ارسال نتایج آزمون در چت (use_skill_profile_in_chat)،
-زیرساخت حافظه بلندمدت میان‌چتی (Cross-Chat Memory: user_memory_summary, memory_enabled, last_memory_msg_id, use_memory)
+زیرساخت حافظه بلندمدت میان‌چتی (Cross-Chat Memory: user_memory_summary, memory_enabled, last_memory_msg_id, use_memory)،
+وضعیت و تنظیمات ایزوله افزونه‌های پایتونی (plugins_state, plugin_settings, crash_guard_loading_plugin)،
+آماده‌سازی ایمن دیتابیس برای به‌روزرسانی آفلاین (`prepare_for_update` با WAL checkpoint و آزادسازی قفل فایل)
 و تنظیمات برنامه در دیتابیس SQLite برای سرعت و کارایی بالا.
 هر گفتگو (chat) به عنوان یک ردیف ذخیره شده و پیام‌ها به صورت JSON در یک ستون نگهداری می‌شوند.
 جدول settings نیز تنظیمات دلخواه کاربر (مانند فونت‌های مجزا، تم روشن/تاریک، رنگ مکمل، پروفایل مهارتی و حافظه میان‌چتی) را حفظ می‌کند.
 """
 
+import gc
 import sqlite3
 import json
 import os
+import threading
 import uuid
+import weakref
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 
@@ -37,8 +42,23 @@ USER_MEMORY_SUMMARY_KEY = "user_memory_summary"
 MEMORY_ENABLED_SETTING_KEY = "memory_enabled"
 USER_MEMORY_UPDATED_AT_KEY = "user_memory_updated_at"
 
+# کلید محافظ حلقه کرش استارتاپ برای سیستم افزونه‌های پایتونی در جدول settings
+CRASH_GUARD_LOADING_PLUGIN_KEY = "crash_guard_loading_plugin"
+
 # کش داخلی برای نگهداری نگاشت نام نمایشی فونت‌ها به نام فنی آن‌ها در سیستم‌عامل
 _FONT_MAP = {"سیستم (پیش‌فرض)": "Segoe UI"}
+
+# ردیابی سبک و ایمن کانکشن‌های باز SQLite جهت بستن قطعی آن‌ها پیش از بکاپ و آپدیت آفلاین
+_CONN_LOCK = threading.RLock()
+_OPEN_CONNECTIONS: "weakref.WeakSet[_ManagedConnection]" = weakref.WeakSet()
+
+
+class _ManagedConnection(sqlite3.Connection):
+    """
+    زیرکلاس سبک `sqlite3.Connection` با پشتیبانی کامل از weakref در تمام نسخه‌های پایتون
+    جهت ردیابی و بستن بدون نشت حافظه کانکشن‌های فعال هنگام `prepare_for_update()`.
+    """
+    pass
 
 
 def register_fonts(font_map: dict) -> None:
@@ -53,9 +73,14 @@ def resolve_font_family(font_key: str) -> str:
 
 
 def _get_connection():
-    """ایجاد و بازگرداندن اتصال به دیتابیس."""
-    conn = sqlite3.connect(DB_FILE)
+    """ایجاد و بازگرداندن اتصال به دیتابیس با ثبت سبک آن برای آزادسازی ایمن در زمان آپدیت."""
+    conn = sqlite3.connect(DB_FILE, factory=_ManagedConnection)
     conn.row_factory = sqlite3.Row
+    with _CONN_LOCK:
+        try:
+            _OPEN_CONNECTIONS.add(conn)
+        except TypeError:
+            pass
     return conn
 
 
@@ -95,6 +120,27 @@ def init_db():
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT
+            )
+        ''')
+
+        # ۳. ایجاد جدول وضعیت افزونه‌های پایتونی (plugins_state)
+        conn.execute('''
+            CREATE TABLE IF NOT EXISTS plugins_state (
+                plugin_id TEXT PRIMARY KEY,
+                enabled INTEGER DEFAULT 1,
+                status TEXT DEFAULT 'ok',
+                last_error TEXT DEFAULT '',
+                installed_at TEXT
+            )
+        ''')
+
+        # ۴. ایجاد جدول تنظیمات اختصاصی و ایزوله هر افزونه (plugin_settings)
+        conn.execute('''
+            CREATE TABLE IF NOT EXISTS plugin_settings (
+                plugin_id TEXT,
+                key TEXT,
+                value TEXT,
+                PRIMARY KEY (plugin_id, key)
             )
         ''')
 
@@ -1422,3 +1468,234 @@ def update_message_ui_data(chat_id: str, msg_idx: int, ui_data: dict) -> bool:
             return True
     except (sqlite3.Error, json.JSONDecodeError):
         return False
+
+
+# ===================================================================
+# بخش هفتم: مدیریت وضعیت، تنظیمات ایزوله و محافظ استارتاپ افزونه‌ها (Plugins)
+# - جدول plugins_state برای نگهداری وضعیت فعال/غیرفعال/خطا و متن آخرین خطا
+# - جدول plugin_settings برای نگهداری کلید/مقدارهای ایزوله به ازای هر plugin_id
+# - کلید crash_guard_loading_plugin در جدول settings برای دفاع در برابر Crash-Loop
+# ===================================================================
+
+def get_all_plugin_states() -> Dict[str, Dict[str, Any]]:
+    """
+    واکشی وضعیت تمامی افزونه‌های ثبت‌شده از جدول `plugins_state`.
+    خروجی دیکشنری با کلید `plugin_id` شامل فیلدهای `enabled`، `status`، `last_error` و `installed_at` است.
+    """
+    states: Dict[str, Dict[str, Any]] = {}
+    try:
+        with _get_connection() as conn:
+            rows = conn.execute(
+                "SELECT plugin_id, enabled, status, last_error, installed_at FROM plugins_state"
+            ).fetchall()
+            for row in rows:
+                pid = str(row["plugin_id"] or "").strip()
+                if not pid:
+                    continue
+                raw_enabled = row["enabled"]
+                try:
+                    enabled_val = 1 if raw_enabled is None else (1 if int(raw_enabled) else 0)
+                except (ValueError, TypeError):
+                    enabled_val = 1
+                states[pid] = {
+                    "plugin_id": pid,
+                    "enabled": enabled_val,
+                    "status": str(row["status"] or "ok"),
+                    "last_error": str(row["last_error"] or ""),
+                    "installed_at": str(row["installed_at"] or ""),
+                }
+    except sqlite3.Error:
+        pass
+    return states
+
+
+def upsert_plugin_state(
+    plugin_id: str,
+    enabled: bool = True,
+    status: str = "ok",
+    last_error: str = "",
+    installed_at: Optional[str] = None,
+) -> bool:
+    """
+    ثبت یا به‌روزرسانی اتمی وضعیت یک افزونه در جدول `plugins_state`.
+    در صورتی که `installed_at` ارسال نشود، مقدار قبلی (در صورت وجود) حفظ شده و برای رکورد جدید
+    زمان فعلی درج می‌گردد.
+    """
+    clean_pid = str(plugin_id or "").strip()
+    if not clean_pid:
+        return False
+
+    enabled_flag = 1 if enabled else 0
+    clean_status = str(status or "ok").strip().lower() or "ok"
+    clean_error = str(last_error or "")
+
+    try:
+        with _get_connection() as conn:
+            final_installed_at = str(installed_at).strip() if installed_at else ""
+            if not final_installed_at:
+                existing = conn.execute(
+                    "SELECT installed_at FROM plugins_state WHERE plugin_id = ?",
+                    (clean_pid,)
+                ).fetchone()
+                if existing and existing["installed_at"]:
+                    final_installed_at = str(existing["installed_at"])
+                else:
+                    final_installed_at = datetime.now().isoformat(timespec="seconds")
+
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO plugins_state (plugin_id, enabled, status, last_error, installed_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (clean_pid, enabled_flag, clean_status, clean_error, final_installed_at)
+            )
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def delete_plugin_data(plugin_id: str) -> bool:
+    """
+    پاک‌سازی کامل و هم‌زمان داده‌های یک افزونه از هر دو جدول `plugins_state` و `plugin_settings`
+    (و پاک کردن کلید محافظ استارتاپ در صورت اشاره به همین افزونه).
+    """
+    clean_pid = str(plugin_id or "").strip()
+    if not clean_pid:
+        return False
+
+    try:
+        with _get_connection() as conn:
+            conn.execute("DELETE FROM plugins_state WHERE plugin_id = ?", (clean_pid,))
+            conn.execute("DELETE FROM plugin_settings WHERE plugin_id = ?", (clean_pid,))
+            conn.execute(
+                "DELETE FROM settings WHERE key = ? AND value = ?",
+                (CRASH_GUARD_LOADING_PLUGIN_KEY, clean_pid)
+            )
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def get_plugin_setting(plugin_id: str, key: str, default: Any = None) -> Any:
+    """
+    خواندن یک کلید تنظیمات ایزوله برای افزونه مشخص از جدول `plugin_settings`.
+    مقادیر ذخیره‌شده به‌صورت JSON به‌طور خودکار به نوع داده اصلی پایتون (bool, int, dict, list, str)
+    تبدیل می‌شوند و در صورت نبود کلید، مقدار `default` برگردانده می‌شود.
+    """
+    clean_pid = str(plugin_id or "").strip()
+    clean_key = str(key or "").strip()
+    if not clean_pid or not clean_key:
+        return default
+
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT value FROM plugin_settings WHERE plugin_id = ? AND key = ?",
+                (clean_pid, clean_key)
+            ).fetchone()
+            if row is None:
+                return default
+            raw_val = row["value"]
+            if raw_val is None:
+                return default
+            try:
+                return json.loads(raw_val)
+            except (json.JSONDecodeError, TypeError):
+                return raw_val
+    except sqlite3.Error:
+        return default
+
+
+def set_plugin_setting(plugin_id: str, key: str, value: Any) -> bool:
+    """
+    ذخیره یا به‌روزرسانی یک کلید تنظیمات ایزوله برای افزونه مشخص در جدول `plugin_settings`.
+    """
+    clean_pid = str(plugin_id or "").strip()
+    clean_key = str(key or "").strip()
+    if not clean_pid or not clean_key:
+        return False
+
+    try:
+        serialized = json.dumps(value, ensure_ascii=False)
+    except TypeError:
+        serialized = json.dumps(str(value), ensure_ascii=False)
+
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)",
+                (clean_pid, clean_key, serialized)
+            )
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def get_crash_guard_loading_plugin() -> str:
+    """خواندن شناسه افزونه‌ای که در لحظه شروع بارگذاری در کلید `crash_guard_loading_plugin` ثبت شده است."""
+    return get_setting(CRASH_GUARD_LOADING_PLUGIN_KEY, "").strip()
+
+
+def set_crash_guard_loading_plugin(plugin_id: str) -> None:
+    """
+    ثبت یا پاک کردن شناسه افزونه در حال بارگذاری در جدول `settings` تحت کلید
+    `crash_guard_loading_plugin` جهت پیشگیری از حلقه کرش در استارتاپ (Crash-Loop Guard).
+    """
+    set_setting(CRASH_GUARD_LOADING_PLUGIN_KEY, str(plugin_id or "").strip())
+
+
+# ===================================================================
+# بخش هشتم: آماده‌سازی ایمن دیتابیس پیش از به‌روزرسانی آفلاین (Offline Update)
+# - یکپارچه‌سازی تراکنش‌های معلق WAL در فایل اصلی .db
+# - بستن قطعی تمام کانکشن‌های باز SQLite و آزادسازی قفل فایل‌ها در سیستم‌عامل ویندوز
+# ===================================================================
+
+def prepare_for_update() -> None:
+    """
+    آماده‌سازی قطعی پایگاه داده SQLite پیش از پشتیبان‌گیری و خروج برای نصب نسخه جدید:
+    ۱. تمام کانکشن‌های ردیابی‌شده باز را commit و close کرده و از رجیستری آزاد می‌کند.
+    ۲. در صورت وجود فایل دیتابیس، دستور `PRAGMA wal_checkpoint(TRUNCATE);` را داخل
+       `try/except` اجرا می‌کند تا تمامی پیام‌ها و تراکنش‌های معلق از فایل `-wal` به داخل
+       فایل اصلی `chat_history.db` منتقل و فایل‌های جانبی تخلیه شوند.
+    ۳. کانکشن موقت را بلافاصله commit و close کرده و با `gc.collect()` اطمینان می‌دهد
+       هیچ قفل فایلی روی دیتابیس در سیستم‌عامل ویندوز باقی نماند.
+    """
+    with _CONN_LOCK:
+        active_conns = list(_OPEN_CONNECTIONS)
+        _OPEN_CONNECTIONS.clear()
+
+    for conn in active_conns:
+        try:
+            if getattr(conn, "in_transaction", False):
+                conn.commit()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    if os.path.exists(DB_FILE):
+        flush_conn: Optional[sqlite3.Connection] = None
+        try:
+            flush_conn = sqlite3.connect(DB_FILE, timeout=5.0)
+            try:
+                flush_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except sqlite3.Error:
+                pass
+            try:
+                flush_conn.commit()
+            except sqlite3.Error:
+                pass
+        except sqlite3.Error:
+            pass
+        finally:
+            if flush_conn is not None:
+                try:
+                    flush_conn.close()
+                except Exception:
+                    pass
+                flush_conn = None
+
+    # آزادسازی فوری هر رفرنس باقی‌مانده C-level برای رفع قطعی File Lock در ویندوز
+    gc.collect()

@@ -6,8 +6,9 @@
 دستورالعمل‌های پردازش مجدد چندحالته (Multi-Mode Regeneration: REGENERATE_MODIFIERS)،
 موتور ارزیاب ۵ سطحی آزمون تعیین سطح (ASSESSMENT_EVALUATOR_PROMPT با قوانین ظرفیت ۰-۱ زبان و ۰-۳ مهارت،
 سقف ۲۵ سوال، امتیازدهی وزنی و tier_recommendation)،
-پرامپت ساب‌ایجنت حافظه بلندمدت میان‌چتی (MEMORY_CONSOLIDATOR_PROMPT با قالب ۴ بخشی استاندارد و مستقل از آزمون)
-و تزریق شرطی یا پاکسازی کامل بلوک‌های <user_skill_profile> و <user_memory> در System Prompt چت‌ها.
+پرامپت ساب‌ایجنت حافظه بلندمدت میان‌چتی (MEMORY_CONSOLIDATOR_PROMPT با قالب ۴ بخشی استاندارد و مستقل از آزمون)،
+تزریق شرطی یا پاکسازی کامل بلوک‌های <user_skill_profile> و <user_memory> در System Prompt چت‌ها
+و اعمال ایمن هوک‌های `modify_system_prompt` افزونه‌های پایتونی (`chat_hook`) از طریق `plugin_manager`.
 برای اضافه کردن زبان جدید، فقط یک کلید جدید به دیکشنری SYSTEM_PROMPTS اضافه کنید.
 """
 
@@ -969,6 +970,28 @@ def format_skill_profile_block(profile_data: Optional[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def apply_plugin_system_prompt_hooks(
+    system_prompt: str,
+    plugin_manager: Optional[Any] = None
+) -> str:
+    """
+    اعمال ایمن هوک‌های `modify_system_prompt` از افزونه‌های فعالِ دارای قابلیت `chat_hook`
+    روی System Prompt نهایی گفتگو بدون آسیب به ساختار تگ‌های `<user_skill_profile>` و `<user_memory>`.
+    در صورت نبود `plugin_manager` یا بروز هر خطای پیش‌بینی‌نشده، متن اصلی بدون تغییر بازگردانده می‌شود.
+    """
+    base_prompt = str(system_prompt or "")
+    if plugin_manager is None or not hasattr(plugin_manager, "apply_system_prompt_hooks"):
+        return base_prompt
+
+    try:
+        modified = plugin_manager.apply_system_prompt_hooks(base_prompt)
+        if isinstance(modified, str) and modified.strip():
+            return modified
+    except Exception:
+        pass
+    return base_prompt
+
+
 def get_system_prompt_with_profile(
     language: str,
     profile_data: Optional[Dict[str, Any]] = None,
@@ -976,10 +999,11 @@ def get_system_prompt_with_profile(
     skill_profile: Optional[Dict[str, Any]] = None,
     include_skill_profile: bool = True,
     memory_summary: Optional[str] = None,
-    include_memory: bool = True
+    include_memory: bool = True,
+    plugin_manager: Optional[Any] = None
 ) -> str:
     """
-    تابع سازنده پرامپت سیستم برای چت‌های عادی با کنترل مستقل دو لایه شخصی‌سازی:
+    تابع سازنده پرامپت سیستم برای چت‌های عادی با کنترل مستقل لایه‌های شخصی‌سازی و افزونه‌ها:
     ۱. پروفایل آزمون تعیین سطح (`<user_skill_profile>`):
        - فقط هنگام `include_skill_profile=True` و وجود دیکشنری معتبر تزریق می‌شود.
        - در حالت خاموش یا نبود کارنامه، هیچ تگ یا بند آموزشی مرتبط با آزمون باقی نمی‌ماند.
@@ -987,6 +1011,10 @@ def get_system_prompt_with_profile(
        - کاملاً مستقل از پروفایل آزمون است و فقط هنگام `include_memory=True` و غیرخالی بودن `memory_summary` تزریق می‌شود.
        - در حالت خاموش (`include_memory=False`) یا خالی بودن متن حافظه، تگ `<user_memory>` و تمامی
          دستورالعمل‌های مرتبط با آن به طور کامل از پرامپت حذف می‌گردند.
+    ۳. هوک‌های افزونه‌های پایتونی (`chat_hook`):
+       - پس از ترکیب دستورالعمل‌های پایه، `<user_skill_profile>` و `<user_memory>`، در صورت وجود
+         `plugin_manager`، فراخوانی `plugin_manager.apply_system_prompt_hooks(...)` انجام می‌شود
+         تا افزونه‌های فعال دستورالعمل‌های تکمیلی خود را به‌صورت ایزوله و بدون آسیب به تگ‌های قبلی اعمال کنند.
     """
     raw_base_prompt = SYSTEM_PROMPTS.get(language, SYSTEM_PROMPTS["Python"])
     clean_prompt = strip_user_memory_from_prompt(strip_skill_profile_from_prompt(raw_base_prompt))
@@ -1004,6 +1032,10 @@ def get_system_prompt_with_profile(
         if memory_block:
             clean_prompt += memory_block
 
+    # ۳. اعمال ایمن هوک‌های modify_system_prompt افزونه‌های فعال (chat_hook)
+    if plugin_manager is not None:
+        clean_prompt = apply_plugin_system_prompt_hooks(clean_prompt, plugin_manager)
+
     return clean_prompt
 
 
@@ -1012,11 +1044,12 @@ def build_chat_system_prompt(
     skill_profile: Optional[Dict[str, Any]] = None,
     include_skill_profile: bool = True,
     memory_summary: Optional[str] = None,
-    include_memory: bool = True
+    include_memory: bool = True,
+    plugin_manager: Optional[Any] = None
 ) -> str:
     """
     واسط استاندارد و خوانا برای ساخت System Prompt چت‌های عادی با کنترل صریح و مستقل
-    پروفایل مهارتی (`<user_skill_profile>`) و حافظه میان‌چتی (`<user_memory>`).
+    پروفایل مهارتی (`<user_skill_profile>`)، حافظه میان‌چتی (`<user_memory>`) و هوک‌های `plugin_manager`.
     """
     return get_system_prompt_with_profile(
         language=language,
@@ -1024,6 +1057,7 @@ def build_chat_system_prompt(
         include_skill_profile=include_skill_profile,
         memory_summary=memory_summary,
         include_memory=include_memory,
+        plugin_manager=plugin_manager,
     )
 
 

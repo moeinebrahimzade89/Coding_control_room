@@ -1,0 +1,10 @@
+{
+"id": "snippet_vault",
+"name": "بانک پرامپت‌ها و قطعه کدها",
+"version": "1.0.0",
+"author": "CCR Official",
+"description": "ذخیره، جستجو و درج یک‌کلیکه پرامپت‌های مهندسی‌شده و قطعه کدهای پرکاربرد در کادر گفتگو",
+"entry": "plugin.py",
+"icon": "icon.svg",
+"capabilities": ["sidebar_panel"]
+}

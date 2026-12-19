@@ -8,7 +8,8 @@
 ۳. ارتباط مستقیم با API ویندوز با پشتیبانی از High DPI Scaling.
 ۴. پشتیبانی کامل از تغییر رنگ پویا (تم تاریک و روشن) با معماری تمیز و یکپارچه.
 ۵. پشتیبانی از تم‌های هوشمند (تطبیقی و سیستمی) از طریق توابع متمرکز در data.storage.
-۶. محافظت سراسری در برابر استثناها (Global Exception Hook & Faulthandler) برای جلوگیری از بسته شدن ناگهانی برنامه.
+۶. محافظت سراسری در برابر استثناها (Global Exception Hook & Faulthandler) همراه با رهگیری
+   و قرنطینه فوری خطاهای زمان اجرا در افزونه‌های پایتونی برای جلوگیری از کرش هسته برنامه.
 ۷. اتصال سیگنال حذف خودکار چت‌های خالی (chat_discarded) به سایدبار و اجرای جاروبگر نهایی هنگام خروج (cleanup_empty_chats).
 ۸. مدیریت QStackedWidget مرکزی جهت جابه‌جایی روان بین محیط گفتگو (ChatPanel) و صفحه آزمون تعیین سطح (AssessmentPanel).
 ۹. هماهنگی وضعیت دکمه ارسال نتایج آزمون به مدل میان storage، ChatPanel و AssessmentPanel در زمان شروع و پس از پایان آزمون.
@@ -17,13 +18,25 @@
     - همگام‌سازی اولیه تاریخچه قدیمی (Bootstrapping) بدون کندی راه‌اندازی برنامه.
     - هماهنگی دوطرفه با بخش «مدیریت حافظه میان‌چتی» در SettingsDrawer و وضعیت memory_enabled در ChatPanel.
     - هماهنگی چرخه حیات دکمه اختصاصی حافظه هر گفتگو (`use_memory`) در زمان بارگذاری چت، گفتگوی جدید و قفل سراسری.
-۱۱. اتصال ابعاد لحظه‌ای پنجره اصلی به پنل تنظیمات پویا (`open_panel(self.width())` و همگام‌سازی زنده در `resizeEvent` با `sync_width`).
+۱۱. معماری سیستم افزونه‌های پایتونی و میزبان کشویی واحد سمت چپ:
+    - نوار عمودی سمت چپ (Activity Bar) شامل دکمه آزمون تعیین سطح، دکمه مدیریت افزونه‌ها دقیقاً زیر آن،
+      داک اسکرول‌پذیر بدون اسکرول‌بار آیکون افزونه‌های فعال دقیقاً بالای چرخ‌دنده تنظیمات و دکمه تنظیمات.
+    - میزبان کشویی واحد (`QStackedWidget`) برای `SettingsDrawer`، `PluginsPanel` و ویجت‌های `sidebar_panel`
+      افزونه‌های فعال با عرض پویا و همگام‌سازی زنده در `resizeEvent` و حفظ عرض سایدبار گفتگوها.
+    - مدیریت چرخه حیات `PluginManager`، تزریق `PluginContext` امن و بارگذاری افزونه‌های فعال با Crash-Loop Guard.
+۱۲. سیستم به‌روزرسانی آفلاین برنامه با بسته `.zip` و اسکریپت کمکی جداشده:
+    - افزودن دکمه به‌روزرسانی (`update_nav_btn`) زیر آیکون مدیریت افزونه‌ها در Activity Bar و ثبت `UpdatePanel`
+      درون میزبان کشویی واحد سمت چپ با همگام‌سازی زنده تم و عرض پویا.
+    - اجرای توالی ایمن قفل UI، توقف ورکرهای پس‌زمینه، تخلیه افزونه‌ها، فلاش SQLite (`prepare_for_update`)،
+      پشتیبان‌گیری خودکار، Staging، پرتاب اسکریپت کمکی جداشده و نمایش گزارش نتیجه پس از راه‌اندازی مجدد.
 """
 
 import sys
 import os
 import traceback
 import faulthandler
+from pathlib import Path
+from typing import Dict, Optional, Any
 
 # فعال‌سازی ردیاب خطاهای سطح پایین (C++ / Segfault) در صورت وجود خروجی استاندارد
 try:
@@ -38,18 +51,25 @@ except Exception:
 # اکنون که این فایل در ریشه پروژه (کنار ۵ پوشه اصلی) قرار دارد، مسیر جاری همان ریشه پروژه است
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 
-from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QMouseEvent, QCursor, QCloseEvent, QResizeEvent
+from PySide6.QtCore import (
+    Qt, QSize, QTimer, QPropertyAnimation, QParallelAnimationGroup, QEasingCurve,
+    QPointF, QRectF, QEvent
+)
+from PySide6.QtGui import (
+    QFont, QFontDatabase, QMouseEvent, QCursor, QCloseEvent, QResizeEvent,
+    QIcon, QPixmap, QPainter, QColor, QPen, QWheelEvent
+)
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel,
-    QSplitter, QPushButton, QComboBox, QStackedWidget, QSizePolicy
+    QSplitter, QPushButton, QComboBox, QStackedWidget, QSizePolicy,
+    QScrollArea, QSpacerItem, QMessageBox
 )
 
 # کتابخانه‌های لازم برای ارتباط با هسته ویندوز
 try:
     from ctypes.wintypes import MSG
 except ImportError:
-    pass
+    MSG = None
 
 # ایمپورت ماژول‌ها بر اساس معماری لایه‌بندی شده
 from data import storage
@@ -57,6 +77,8 @@ from ui.sidebar_panel import SidebarWidget
 from ui.chat_panel import ChatWidget
 from ui.assessment_panel import AssessmentPanel
 from ui.settings_panel import SettingsDrawer
+from ui.plugins_panel import PluginsPanel, load_plugin_record_icon
+from ui.update_panel import UpdatePanel
 
 # کلاس‌های کاربردی (میانبرها، پیام شناور، نوتیفیکیشن دسکتاپ و صفحات راه‌اندازی)
 from utils.shortcut_manager import ShortcutManager
@@ -69,21 +91,57 @@ from ui.splash_screen import SplashScreen
 from utils.shortcut import create_desktop_shortcut
 
 # ایمپورت پالت‌های تم و سازنده استایل و آیکون پویا
-from ui.widgets import build_stylesheet, THEMES, ACCENTS, get_theme_icon
+from ui.widgets import build_stylesheet, THEMES, ACCENTS, get_theme_icon, hex_to_rgb_str
 
-# ایمپورت تابع راه‌اندازی مجدد کلاینت‌ها و ورکر همگام‌سازی حافظه میان‌چتی از هسته شبکه
+# ایمپورت هسته شبکه، ورکر حافظه و موتور مدیریت افزونه‌های پایتونی
+from core import api_client
 from core.api_client import init_clients, MemorySyncWorker
+from core.plugin_manager import PluginManager, PluginRecord
+from core.updater import (
+    get_app_root,
+    get_current_app_version,
+    inspect_update_zip,
+    create_user_data_backup,
+    stage_update_package,
+    launch_detached_updater,
+    consume_update_result,
+)
+
+
+# رفرنس سراسری به نمونه فعال PluginManager جهت استفاده در sys.excepthook
+_ACTIVE_PLUGIN_MANAGER: Optional[PluginManager] = None
+
+
+def _set_global_plugin_manager(manager: Optional[PluginManager]) -> None:
+    """ثبت یا حذف رفرنس فعال PluginManager برای رهگیری استثناهای مدیریت‌نشده."""
+    global _ACTIVE_PLUGIN_MANAGER
+    _ACTIVE_PLUGIN_MANAGER = manager
 
 
 def _install_global_exception_hook():
     """
-    نصب قلاب سراسری خطا (Global Exception Hook) برای جلوگیری از بسته شدن ناگهانی برنامه (qFatal/abort)
-    در صورت رخ دادن استثنای پیش‌بینی‌نشده داخل اسلات‌های PySide6.
+    نصب قلاب سراسری خطا (Global Exception Hook) با لایه ایزولاسیون افزونه‌ها:
+    ۱. ابتدا بررسی می‌کند آیا استثنای مدیریت‌نشده (به‌ویژه خطای داخل اسلات کلیک PySide6)
+       متعلق به یکی از افزونه‌های پایتونی است یا خیر؛ در صورت تعلق، `PluginManager` آن افزونه
+       را بلافاصله قرنطینه کرده، پنلش را می‌بندد، آیکونش را از داک حذف می‌کند و اعلان خطا نشان می‌دهد.
+    ۲. در غیر این صورت، استثنا را لاگ کرده و مانع بسته شدن ناگهانی برنامه (qFatal/abort) می‌شود.
     """
     def _excepthook(exc_type, exc_value, exc_tb):
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc_value, exc_tb)
             return
+
+        # اولویت اول: بررسی و قرنطینه خودکار خطاهای ناشی از افزونه‌های پایتونی
+        pm = _ACTIVE_PLUGIN_MANAGER
+        if pm is not None:
+            try:
+                if pm.handle_unhandled_exception(exc_type, exc_value, exc_tb):
+                    print("\n[Plugin Exception Isolated - CCR Core Protected]:", file=sys.stderr)
+                    traceback.print_exception(exc_type, exc_value, exc_tb)
+                    return
+            except Exception:
+                traceback.print_exc()
+
         print("\n[Global Exception Caught - UI Protected]:", file=sys.stderr)
         traceback.print_exception(exc_type, exc_value, exc_tb)
 
@@ -125,6 +183,116 @@ def _create_valid_app_font(family: str, pt_size: int) -> QFont:
     font.setPointSize(safe_pt)
     font.setStyleStrategy(QFont.PreferAntialias)
     return font
+
+
+def _get_plugins_manager_icon(theme_mode: str) -> QIcon:
+    """
+    بارگذاری آیکون پازل/ماژول مدیریت افزونه‌ها با هماهنگی کامل با تم تاریک/روشن.
+    در صورت نبود فایل SVG اختصاصی در resources/icons، یک آیکون برداری تمیز پازل رسم می‌شود.
+    """
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icons_dir = os.path.join(PROJECT_ROOT, "resources", "icons")
+    for candidate in ("plugins.svg", "puzzle.svg", "extensions.svg"):
+        svg_path = os.path.join(icons_dir, candidate)
+        if os.path.exists(svg_path):
+            return get_theme_icon(candidate, resolved_mode)
+
+    # رسم برداری مینیمال آیکون پازل/ماژول (هماهنگ با ضخامت خط assessment.svg و Settings.svg)
+    stroke_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(stroke_color)
+    pen.setWidthF(1.9)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    # چهار بلوک ماژولار پازل (سه بلوک تراز + یک بلوک شناور در گوشه بالا-راست به معنای افزودن افزونه)
+    painter.drawRoundedRect(3, 3, 7, 7, 2, 2)
+    painter.drawRoundedRect(3, 14, 7, 7, 2, 2)
+    painter.drawRoundedRect(14, 14, 7, 7, 2, 2)
+    painter.drawRoundedRect(14, 3, 7, 7, 2, 2)
+    # علامت «+» ظریف درون بلوک بالا-راست
+    painter.drawLine(17.5, 5.2, 17.5, 7.8)
+    painter.drawLine(16.2, 6.5, 18.8, 6.5)
+
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _get_update_nav_icon(theme_mode: str) -> QIcon:
+    """
+    بارگذاری آیکون به‌روزرسانی برنامه با هماهنگی کامل با تم تاریک/روشن.
+    در صورت نبود فایل SVG اختصاصی در resources/icons، یک آیکون برداری واضح دو فلش چرخشی رسم می‌شود.
+    """
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icons_dir = os.path.join(PROJECT_ROOT, "resources", "icons")
+    for candidate in ("update.svg", "app_update.svg", "refresh.svg"):
+        svg_path = os.path.join(icons_dir, candidate)
+        if os.path.exists(svg_path):
+            return get_theme_icon(candidate, resolved_mode)
+
+    stroke_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(stroke_color)
+    pen.setWidthF(1.9)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    arc_rect = QRectF(4.5, 4.5, 15.0, 15.0)
+    # کمان بالایی با نوک فلش جهت‌دار (ساعت‌گرد)
+    painter.drawArc(arc_rect, 25 * 16, 135 * 16)
+    painter.drawLine(QPointF(18.8, 8.8), QPointF(19.3, 5.1))
+    painter.drawLine(QPointF(18.8, 8.8), QPointF(15.2, 8.5))
+
+    # کمان پایینی با نوک فلش جهت‌دار (ساعت‌گرد)
+    painter.drawArc(arc_rect, 205 * 16, 135 * 16)
+    painter.drawLine(QPointF(5.2, 15.2), QPointF(4.7, 18.9))
+    painter.drawLine(QPointF(5.2, 15.2), QPointF(8.8, 15.5))
+
+    painter.end()
+    return QIcon(pixmap)
+
+
+# ===================================================================
+# اسکرول‌اریای عمودی باریک با اسکرول‌بارهای مخفی ویژه داک آیکون افزونه‌ها
+# ===================================================================
+class _PluginDockScrollArea(QScrollArea):
+    """
+    کانتینر اسکرول‌پذیر عمودی باریک برای ناحیه داک آیکون افزونه‌های فعال (بالای چرخ‌دنده تنظیمات):
+    - نوارهای اسکرول افقی و عمودی کاملاً مخفی هستند (`ScrollBarAlwaysOff`).
+    - از چرخ ماوس (Mouse Wheel) برای پیمایش نرم در زمان نصب بیش از ۳ افزونه پشتیبانی می‌کند.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("pluginDockScroll")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setStyleSheet("background: transparent; border: none;")
+
+    def wheelEvent(self, event: QWheelEvent):
+        vbar = self.verticalScrollBar()
+        if vbar is not None and vbar.maximum() > 0:
+            delta_y = event.angleDelta().y()
+            if delta_y != 0:
+                step = -int(delta_y / 3)
+                vbar.setValue(vbar.value() + step)
+                event.accept()
+                return
+        super().wheelEvent(event)
 
 
 # ===================================================================
@@ -221,6 +389,14 @@ class CustomTitleBar(QFrame):
 # پنجره اصلی برنامه
 # ===================================================================
 class MainWindow(QWidget):
+    # ثابت‌های عرض پویا برای میزبان کشویی واحد سمت چپ (هم‌الگو با SettingsDrawer)
+    ACTIVITY_BAR_WIDTH = 50
+    DRAWER_MIN_WIDTH = 300
+    DRAWER_MAX_WIDTH = 390
+    DRAWER_WIDTH_RATIO = 0.21
+    DRAWER_MAX_WINDOW_RATIO = 0.30
+    DRAWER_CONTENT_MARGIN = 22
+
     def __init__(self, available_fonts: dict):
         super().__init__()
         self.available_fonts = available_fonts
@@ -236,15 +412,57 @@ class MainWindow(QWidget):
         self._sidebar_user_collapsed = False
         self._syncing_splitter = False
 
+        # وضعیت میزبان کشویی واحد سمت چپ (SettingsDrawer + PluginsPanel + ویجت‌های افزونه‌ها)
+        self._active_drawer_key: Optional[str] = None
+        self._drawer_is_open: bool = False
+        self._drawer_is_closing: bool = False
+        self._drawer_anim_group: Optional[QParallelAnimationGroup] = None
+        self._drawer_anim_min: Optional[QPropertyAnimation] = None
+        self._drawer_anim_max: Optional[QPropertyAnimation] = None
+
+        # نگاشت صفحات و دکمه‌های داک افزونه‌های فعال دارای sidebar_panel
+        self._plugin_drawer_pages: Dict[str, QWidget] = {}
+        self._plugin_hosted_widgets: Dict[str, QWidget] = {}
+        self._plugin_dock_buttons: Dict[str, QPushButton] = {}
+
         # ورکر صف‌بندی‌شده پس‌زمینه برای همگام‌سازی حافظه بلندمدت میان‌چتی
-        self._memory_sync_worker: MemorySyncWorker = None
+        self._memory_sync_worker: Optional[MemorySyncWorker] = None
         self._memory_manual_sync_pending: bool = False
+
+        # وضعیت‌های کنترل فرآیند به‌روزرسانی آفلاین برنامه
+        self._app_root: Path = get_app_root()
+        self._is_updating: bool = False
+        self._update_launching_exit: bool = False
+        self._last_applied_effective_theme: Optional[str] = None
+
+        # ساخت موتور مرکزی مدیریت افزونه‌های پایتونی با کال‌بک‌های امن PluginContext
+        self.plugin_manager = PluginManager(
+            get_theme_tokens_cb=self._get_plugin_theme_tokens,
+            insert_chat_input_cb=self._insert_text_into_chat_input,
+            notify_cb=self._on_plugin_notify,
+            parent=self,
+        )
+        _set_global_plugin_manager(self.plugin_manager)
+        if hasattr(api_client, "set_active_plugin_manager"):
+            api_client.set_active_plugin_manager(self.plugin_manager)
 
         self._build_ui()
         self._init_memory_sync_worker()
         self._connect_signals()
         self._sync_skill_profile_state()
         self._sync_memory_state()
+
+        # ===================================================================
+        # راه‌اندازی پیام شناور و سیستم نوتیفیکیشن (پیش از لود افزونه‌ها جهت نمایش اعلان خطا)
+        # ===================================================================
+        self.toast = ToastNotification(self)
+        self.notification_manager = NotificationManager(self)
+
+        # اتصال رفرنس PluginManager به ChatPanel جهت عبور به لایه API و هوک‌های گفتگو
+        if hasattr(self.chat_panel, "set_plugin_manager"):
+            self.chat_panel.set_plugin_manager(self.plugin_manager)
+        else:
+            self.chat_panel.plugin_manager = self.plugin_manager
 
         self._update_global_font()
 
@@ -254,280 +472,1049 @@ class MainWindow(QWidget):
         self.theme_timer.start(60000)
 
         # ===================================================================
-        # راه‌اندازی پیام شناور و سیستم نوتیفیکیشن
-        # ===================================================================
-        self.toast = ToastNotification(self)
-        self.notification_manager = NotificationManager(self)
-
-        # ===================================================================
         # اتصال کلاس مدیریت میانبرها به برنامه
         # ===================================================================
         self.shortcut_manager = ShortcutManager(self)
 
+        # بارگذاری افزونه‌های فعال در استارتاپ (همراه با Crash-Loop Guard) و ساخت دکمه‌های داک سبز
+        self.plugin_manager.load_all_enabled_plugins()
+
         # اجرای غیرمسدودکننده Bootstrapping اولیه حافظه روی تاریخچه گفتگوهای قدیمی پس از لود کامل UI
         QTimer.singleShot(2500, self._maybe_bootstrap_memory)
 
+        # بررسی و نمایش نتیجه به‌روزرسانی آفلاین پس از راه‌اندازی مجدد برنامه (Startup Hook)
+        QTimer.singleShot(400, self._check_post_update_result)
+
     # ===================================================================
-    # هماهنگی وضعیت پروفایل آزمون تعیین سطح و حافظه بلندمدت میان‌چتی
+    # مدیریت ورکر حافظه بلندمدت میان‌چتی، پروفایل آزمون، تم پویا و رویدادهای پنجره
     # ===================================================================
 
-    def _sync_skill_profile_state(self):
-        """
-        بررسی وجود کارنامه آزمون تعیین سطح از طریق storage.get_skill_profile() و
-        خواندن کلید use_skill_profile_in_chat برای اعمال وضعیت اولیه روی دکمه کنترل در ChatPanel.
-        """
-        try:
-            has_profile = bool(storage.get_skill_profile())
-            if hasattr(storage, "get_use_skill_profile_in_chat"):
-                use_in_chat = storage.get_use_skill_profile_in_chat(require_profile=True)
-            else:
-                raw_pref = storage.get_setting("use_skill_profile_in_chat", "").strip()
-                use_in_chat = has_profile and (raw_pref != "0")
+    def _init_memory_sync_worker(self) -> None:
+        """ایجاد و اتصال ورکر صف‌بندی‌شده پس‌زمینه برای همگام‌سازی حافظه بلندمدت میان‌چتی."""
+        if self._memory_sync_worker is not None:
+            try:
+                if self._memory_sync_worker.isRunning():
+                    return
+            except RuntimeError:
+                self._memory_sync_worker = None
 
-            if hasattr(self, "chat_panel") and hasattr(self.chat_panel, "refresh_skill_profile_state"):
-                self.chat_panel.refresh_skill_profile_state(
-                    has_profile=has_profile,
-                    enabled=use_in_chat
-                )
-        except Exception:
-            traceback.print_exc()
-
-    def _sync_memory_state(self):
-        """
-        همگام‌سازی وضعیت اولیه حافظه بلندمدت میان‌چتی (`memory_enabled` و متن حافظه)
-        میان دیتابیس SQLite، دکمه اختصاصی حافظه در `ChatPanel` و پنل تنظیمات (`SettingsDrawer`).
-        """
-        try:
-            mem_enabled = storage.get_memory_enabled() if hasattr(storage, "get_memory_enabled") else True
-            if hasattr(self, "chat_panel"):
-                if hasattr(self.chat_panel, "set_global_memory_available"):
-                    self.chat_panel.set_global_memory_available(mem_enabled)
-                elif hasattr(self.chat_panel, "set_memory_enabled"):
-                    self.chat_panel.set_memory_enabled(mem_enabled)
-
-                # در صورت باز بودن یک گفتگوی ثبت‌شده، وضعیت اختصاصی همان گفتگو را اعمال کن
-                current_chat = getattr(self.chat_panel, "current_chat", None)
-                if isinstance(current_chat, dict) and current_chat.get("id"):
-                    chat_mem = (
-                        storage.get_chat_memory_enabled(str(current_chat["id"]))
-                        if hasattr(storage, "get_chat_memory_enabled")
-                        else bool(current_chat.get("use_memory", 1))
-                    )
-                    if hasattr(self.chat_panel, "set_chat_memory_enabled"):
-                        self.chat_panel.set_chat_memory_enabled(chat_mem)
-
-            if hasattr(self, "settings_drawer") and hasattr(self.settings_drawer, "refresh_memory_display"):
-                self.settings_drawer.refresh_memory_display(force=True)
-        except Exception:
-            traceback.print_exc()
-
-    def _init_memory_sync_worker(self):
-        """راه‌اندازی نمونه یکتای MemorySyncWorker با صف داخلی ایمن برای کل چرخه عمر پنجره."""
         self._memory_sync_worker = MemorySyncWorker(parent=self)
         self._memory_sync_worker.sync_started.connect(self._on_memory_sync_started)
         self._memory_sync_worker.memory_updated.connect(self._on_memory_updated)
         self._memory_sync_worker.sync_finished.connect(self._on_memory_sync_finished)
 
-    def _maybe_bootstrap_memory(self):
+    def _on_memory_sync_started(self) -> None:
+        if hasattr(self, "settings_drawer") and hasattr(self.settings_drawer, "set_memory_syncing"):
+            self.settings_drawer.set_memory_syncing(True)
+
+    def _on_memory_updated(self, updated_summary: str) -> None:
+        if hasattr(self, "settings_drawer") and hasattr(self.settings_drawer, "refresh_memory_display"):
+            self.settings_drawer.refresh_memory_display(summary_text=updated_summary, force=False)
+
+    def _on_memory_sync_finished(self, success: bool, summary_or_error: str, status_message: str) -> None:
+        if hasattr(self, "settings_drawer") and hasattr(self.settings_drawer, "set_memory_syncing"):
+            self.settings_drawer.set_memory_syncing(False)
+            if success:
+                self.settings_drawer.refresh_memory_display(force=False)
+
+        if self._memory_manual_sync_pending:
+            self._memory_manual_sync_pending = False
+            if hasattr(self, "toast") and self.toast is not None:
+                if success:
+                    self.toast.show_message(f"✅ {status_message or 'حافظه میان‌چتی به‌روزرسانی شد.'}")
+                else:
+                    self.toast.show_message(f"⚠️ {status_message or 'خطا در همگام‌سازی حافظه میان‌چتی.'}")
+
+    def _maybe_bootstrap_memory(self) -> None:
         """
-        ساخت اولیه تاریخچه (Bootstrapping) در پس‌زمینه:
-        اگر حافظه میان‌چتی فعال باشد، هنوز متن حافظه‌ای ساخته نشده باشد و گفتگوهای قدیمی
-        همگام‌نشده در دیتابیس وجود داشته باشند، آن‌ها از قدیمی‌ترین به جدیدترین به صف ساب‌ایجنت سپرده می‌شوند.
+        ساخت اولیه تاریخچه حافظه (Bootstrapping) بدون کندی استارتاپ:
+        اگر حافظه فعال اما خالی باشد و گفتگوهای قدیمی همگام‌نشده وجود داشته باشند،
+        به‌صورت خودکار در پس‌زمینه پردازش می‌شوند.
         """
+        if self._is_updating:
+            return
         try:
             if not (hasattr(storage, "get_memory_enabled") and storage.get_memory_enabled()):
                 return
-            current_mem = storage.get_user_memory() if hasattr(storage, "get_user_memory") else ""
-            if current_mem:
+            if hasattr(storage, "get_user_memory") and storage.get_user_memory():
                 return
-            pending = storage.get_all_unsynced_chats() if hasattr(storage, "get_all_unsynced_chats") else []
-            if pending and self._memory_sync_worker is not None:
+            if hasattr(storage, "get_all_unsynced_chats") and not storage.get_all_unsynced_chats():
+                return
+
+            if self._memory_sync_worker is None:
+                self._init_memory_sync_worker()
+            if self._memory_sync_worker is not None:
                 self._memory_sync_worker.enqueue_task(sync_all=True, force=False)
         except Exception:
             traceback.print_exc()
 
-    def _on_memory_sync_requested(self, chat_id: str):
-        """
-        دریافت تریگرهای خودکار همگام‌سازی حافظه از ChatPanel (تعویض چت، ایجاد گفتگوی جدید
-        یا رسیدن پیام‌های همگام‌نشده چت فعال به آستانه ۶ پیام) و ارسال به صف پس‌زمینه.
-        """
-        if not chat_id or self._memory_sync_worker is None:
+    def _on_memory_sync_requested(self, chat_id: str) -> None:
+        """اتصال تریگرهای تعویض چت، گفتگوی جدید و حد نصاب ۶ پیام به صف ایمن ورکر حافظه."""
+        if self._is_updating or not chat_id:
             return
         try:
             if hasattr(storage, "get_memory_enabled") and not storage.get_memory_enabled():
                 return
-            self._memory_sync_worker.enqueue_task(chat_id=chat_id, sync_all=False, force=False)
+            if self._memory_sync_worker is None:
+                self._init_memory_sync_worker()
+            if self._memory_sync_worker is not None:
+                self._memory_sync_worker.enqueue_task(chat_id=chat_id, sync_all=False, force=False)
         except Exception:
             traceback.print_exc()
 
-    def _on_memory_manual_sync_requested(self):
-        """اجرای همگام‌سازی دستی کامل تمام گفتگوهای همگام‌نشده به درخواست کاربر از پنل تنظیمات."""
-        if self._memory_sync_worker is None:
-            self._init_memory_sync_worker()
-        self._memory_manual_sync_pending = True
-        if hasattr(self, "settings_drawer"):
-            self.settings_drawer.set_memory_syncing(True, "⏳ در حال تحلیل گفتگوها و به‌روزرسانی حافظه...")
-        self._memory_sync_worker.enqueue_task(sync_all=True, force=True)
-
-    def _on_memory_enabled_changed(self, enabled: bool):
-        """اعمال لحظه‌ای تغییر سوییچ سراسری حافظه میان‌چتی روی دکمه درون ChatPanel و نمایش پیام کوتاه."""
+    def _on_memory_enabled_changed(self, enabled: bool) -> None:
+        """هماهنگی سوییچ سراسری حافظه میان‌چتی در SettingsDrawer با دکمه اختصاصی درون ChatPanel."""
         is_enabled = bool(enabled)
-        if hasattr(self, "chat_panel"):
-            if hasattr(self.chat_panel, "set_global_memory_available"):
-                self.chat_panel.set_global_memory_available(is_enabled)
-            elif hasattr(self.chat_panel, "set_memory_enabled"):
-                self.chat_panel.set_memory_enabled(is_enabled)
-        if hasattr(self, "toast") and self.toast:
+        if hasattr(self, "chat_panel") and hasattr(self.chat_panel, "set_global_memory_available"):
+            self.chat_panel.set_global_memory_available(is_enabled)
+
+        if is_enabled:
+            QTimer.singleShot(500, self._maybe_bootstrap_memory)
+
+        if hasattr(self, "toast") and self.toast is not None:
             if is_enabled:
-                self.toast.show_message("حافظه بلندمدت میان‌چتی فعال شد")
+                self.toast.show_message("حافظه بلندمدت میان‌چتی در برنامه فعال شد")
             else:
-                self.toast.show_message("حافظه بلندمدت میان‌چتی خاموش شد (دکمه حافظه درون چت قفل شد)")
+                self.toast.show_message("حافظه بلندمدت میان‌چتی در کل برنامه غیرفعال شد")
 
-    def _on_memory_manual_saved(self, summary_text: str):
-        """بازخورد کوتاه پس از ذخیره ویرایش دستی متن حافظه توسط کاربر در پنل تنظیمات."""
-        if hasattr(self, "toast") and self.toast:
-            self.toast.show_message("تغییرات دستی حافظه میان‌چتی با موفقیت ذخیره شد")
-
-    def _on_memory_cleared(self):
-        """بازخورد کوتاه پس از پاک‌سازی کامل حافظه میان‌چتی."""
-        if hasattr(self, "toast") and self.toast:
-            self.toast.show_message("حافظه میان‌چتی به‌طور کامل پاک‌سازی شد")
-
-    def _on_memory_sync_started(self):
-        """به‌روزرسانی غیرمزاحم وضعیت بخش حافظه در پنل تنظیمات هنگام شروع پردازش ساب‌ایجنت."""
-        if hasattr(self, "settings_drawer"):
-            self.settings_drawer.set_memory_syncing(True)
-
-    def _on_memory_updated(self, summary_text: str):
-        """به‌روزرسانی آنی کادر QTextEdit حافظه در SettingsDrawer به محض آماده شدن خروجی جدید ساب‌ایجنت."""
-        if hasattr(self, "settings_drawer"):
-            self.settings_drawer.refresh_memory_display(summary_text=summary_text, force=False)
-
-    def _on_memory_sync_finished(self, success: bool, summary_or_err: str, status_msg: str):
-        """اتمام چرخه یک وظیفه همگام‌سازی در MemorySyncWorker و نمایش بازخورد مناسب در حالت دستی."""
-        was_manual = self._memory_manual_sync_pending
-        self._memory_manual_sync_pending = False
-
-        if hasattr(self, "settings_drawer"):
-            if success:
-                self.settings_drawer.refresh_memory_display(force=False)
-                self.settings_drawer.set_memory_syncing(False)
-            else:
-                self.settings_drawer.set_memory_syncing(
-                    False,
-                    status_msg or "خطا در به‌روزرسانی حافظه (پیام‌ها برای تلاش بعدی حفظ شدند)"
-                )
-
-        if was_manual and hasattr(self, "toast") and self.toast:
-            if success:
-                self.toast.show_message(status_msg or "حافظه میان‌چتی با موفقیت به‌روزرسانی شد")
-            else:
-                self.toast.show_message(status_msg or "خطا در ارتباط با ساب‌ایجنت حافظه؛ پیام‌ها حفظ شدند")
-
-    def _check_dynamic_theme(self):
-        """فراخوانی مجدد آپدیت استایل در صورتی که تم روی سیستم یا تطبیقی باشد"""
-        raw_mode, _ = storage.get_theme_settings()
-        if raw_mode in ("system", "adaptive"):
-            self._update_global_font()
-
-    def nativeEvent(self, eventType, message):
-        if sys.platform == "win32" and eventType == b"windows_generic_MSG":
-            try:
-                msg = MSG.from_address(int(message))
-
-                if msg.message == 0x0083 and msg.wParam:
-                    return True, 0
-
-                # بخش مدیریت تغییر سایز و کلیک در پنجره‌های Frameless
-                if msg.message == 0x0084:
-                    # رفع باگ High DPI در مقیاس‌های ۱۵۰٪ ویندوز
-                    pos = self.mapFromGlobal(QCursor.pos())
-
-                    w, h = self.width(), self.height()
-                    border = 8
-
-                    if pos.x() < border and pos.y() < border: return True, 13
-                    if pos.x() > w - border and pos.y() < border: return True, 14
-                    if pos.x() < border and pos.y() > h - border: return True, 16
-                    if pos.x() > w - border and pos.y() > h - border: return True, 17
-                    if pos.x() < border: return True, 10
-                    if pos.x() > w - border: return True, 11
-                    if pos.y() < border: return True, 12
-                    if pos.y() > h - border: return True, 15
-
-                    if hasattr(self, 'title_bar') and pos.y() < self.title_bar.height():
-                        child = self.childAt(pos)
-                        if isinstance(child, QPushButton):
-                            return False, 0
-                        return True, 2
-            except Exception:
-                pass
-
-        return super().nativeEvent(eventType, message)
-
-    def resizeEvent(self, event: QResizeEvent):
-        """
-        همگام‌سازی زنده عرض پنل تنظیمات با ابعاد لحظه‌ای پنجره اصلی هنگام تغییر اندازه دستی،
-        Maximize یا Restore و حفظ عرض سایدبار گفتگوهای قبلی تا از صفحه خارج نشود.
-        """
-        super().resizeEvent(event)
+    def _on_memory_manual_sync_requested(self) -> None:
+        """همگام‌سازی دستی کل گفتگوهای همگام‌نشده از طریق پنل تنظیمات."""
+        if self._is_updating:
+            return
         try:
-            if hasattr(self, "settings_panel") and self.settings_panel is not None:
-                if hasattr(self.settings_panel, "is_expanded") and self.settings_panel.is_expanded():
-                    self.settings_panel.sync_width(self.width())
-            self._preserve_sidebar_width()
+            self._memory_manual_sync_pending = True
+            if self._memory_sync_worker is None:
+                self._init_memory_sync_worker()
+            if self._memory_sync_worker is not None:
+                self._memory_sync_worker.enqueue_task(sync_all=True, force=True)
+        except Exception:
+            self._memory_manual_sync_pending = False
+            traceback.print_exc()
+
+    def _on_memory_manual_saved(self, _edited_text: str) -> None:
+        if hasattr(self, "toast") and self.toast is not None:
+            self.toast.show_message("✅ ویرایش دستی حافظه میان‌چتی ذخیره شد")
+
+    def _on_memory_cleared(self) -> None:
+        if hasattr(self, "toast") and self.toast is not None:
+            self.toast.show_message("🗑️ حافظه میان‌چتی به‌طور کامل پاک‌سازی شد")
+
+    def _sync_skill_profile_state(self) -> None:
+        """همگام‌سازی وضعیت اولیه دکمه ارسال نتایج آزمون در ChatPanel با دیتابیس SQLite."""
+        try:
+            has_profile = storage.has_skill_profile() if hasattr(storage, "has_skill_profile") else bool(storage.get_skill_profile())
+            enabled = (
+                storage.get_use_skill_profile_in_chat(require_profile=True)
+                if hasattr(storage, "get_use_skill_profile_in_chat")
+                else has_profile
+            )
+            if hasattr(self, "chat_panel") and hasattr(self.chat_panel, "refresh_skill_profile_state"):
+                self.chat_panel.refresh_skill_profile_state(has_profile, enabled)
+        except Exception:
+            traceback.print_exc()
+
+    def _sync_memory_state(self) -> None:
+        """همگام‌سازی وضعیت اولیه تنظیم سراسری حافظه میان‌چتی در ChatPanel و SettingsDrawer."""
+        try:
+            global_enabled = storage.get_memory_enabled() if hasattr(storage, "get_memory_enabled") else True
+            if hasattr(self, "chat_panel") and hasattr(self.chat_panel, "set_global_memory_available"):
+                self.chat_panel.set_global_memory_available(global_enabled)
+            if hasattr(self, "settings_drawer") and hasattr(self.settings_drawer, "refresh_memory_display"):
+                self.settings_drawer.refresh_memory_display(force=False)
+        except Exception:
+            traceback.print_exc()
+
+    def _check_dynamic_theme(self) -> None:
+        """بررسی دوره‌ای تغییر تم در حالت‌های هوشمند (adaptive و system) و اعمال خودکار آن."""
+        try:
+            raw_mode, _ = storage.get_theme_settings()
+            if raw_mode not in ("adaptive", "system"):
+                return
+            effective_theme, _ = storage.get_effective_theme_settings()
+            if effective_theme != self._last_applied_effective_theme:
+                self._update_global_font()
+        except Exception:
+            traceback.print_exc()
+
+    def _on_settings_open_requested(self) -> None:
+        """باز کردن پنل تنظیمات درون میزبان کشویی واحد با عرض لحظه‌ای پنجره."""
+        self.open_left_drawer("settings", parent_width=self.width())
+
+    def _preserve_sidebar_width(self) -> None:
+        """محافظت از عرض سایدبار گفتگوهای قبلی در برابر فشرده شدن هنگام باز و بسته شدن کشوی سمت چپ."""
+        if not hasattr(self, "splitter") or self._sidebar_user_collapsed:
+            return
+        try:
+            sizes = self.splitter.sizes()
+            total_w = sum(sizes)
+            if total_w <= 0:
+                return
+            desired_sidebar = max(180, min(int(self._last_sidebar_size), 450, max(180, total_w - 300)))
+            if total_w < 480:
+                desired_sidebar = max(0, total_w // 3)
+            remaining = max(0, total_w - desired_sidebar)
+            self._syncing_splitter = True
+            try:
+                self.splitter.setSizes([desired_sidebar, remaining])
+            finally:
+                self._syncing_splitter = False
         except Exception:
             pass
 
-    def _preserve_sidebar_width(self):
-        """
-        محافظت از عرض سایدبار گفتگوهای قبلی در QSplitter هنگام باز و بسته شدن پنل تنظیمات یا تغییر ابعاد پنجره:
-        - مانع له شدن یا خروج سایدبار به بیرون صفحه می‌شود (فضای مورد نیاز از ناحیه مرکزی چت تأمین می‌گردد).
-        - پس از بسته شدن پنل تنظیمات، عرض سایدبار را دقیقاً به آخرین اندازه انتخابی کاربر (_last_sidebar_size) برمی‌گرداند.
-        """
-        if self._syncing_splitter or self._sidebar_user_collapsed or not hasattr(self, "splitter"):
-            return
-
-        total_w = self.splitter.width()
-        if total_w <= 0:
-            total_w = sum(self.splitter.sizes())
-        if total_w <= 0:
-            return
-
-        desired_sidebar = max(210, int(self._last_sidebar_size or 250))
-        # تضمین فضای کافی برای ناحیه مرکزی گفتگو تا در پنجره‌های بسیار کوچک هم چیدمان نشکند
-        max_safe_sidebar = max(180, total_w - 340)
-        target_sidebar = min(desired_sidebar, max_safe_sidebar)
-        target_central = max(0, total_w - target_sidebar)
-
-        self._syncing_splitter = True
-        try:
-            if not self.sidebar_toggle_btn.isHidden():
-                self.sidebar_toggle_btn.hide()
-                self.splitter.setHandleWidth(6)
-            self.splitter.setSizes([target_sidebar, target_central])
-        finally:
-            self._syncing_splitter = False
-
-    def _on_settings_width_changed(self, _new_width: int):
-        """همگام‌سازی لحظه‌ای عرض سایدبار در هر فریم از انیمیشن باز یا بسته شدن پنل تنظیمات."""
+    def _on_settings_width_changed(self, _width: int) -> None:
+        """حفظ عرض سایدبار در هر فریم انیمیشن باز و بسته شدن کشوی سمت چپ."""
         self._preserve_sidebar_width()
 
-    def _on_settings_drawer_toggled(self, _is_open: bool):
-        """اطمینان قطعی از بازیابی کامل سایدبار به داخل صفحه بلافاصله پس از اتمام انیمیشن باز/بسته شدن."""
-        self._preserve_sidebar_width()
+    def _on_settings_drawer_toggled(self, _is_open: bool) -> None:
+        """بازیابی دقیق توازن اسپلیتر بلافاصله پس از پایان انیمیشن باز یا بسته شدن کشو."""
         QTimer.singleShot(0, self._preserve_sidebar_width)
 
-    def _on_settings_open_requested(self):
-        """باز کردن پنل تنظیمات با پاس دادن عرض لحظه‌ای پنجره اصلی جهت محاسبه عرض پویا."""
+    def resizeEvent(self, event: QResizeEvent):
+        """همگام‌سازی زنده عرض میزبان کشویی سمت چپ و حفظ عرض سایدبار هنگام تغییر ابعاد پنجره."""
+        super().resizeEvent(event)
+        if self.is_left_drawer_open():
+            self._sync_left_drawer_width(self.width())
+        self._preserve_sidebar_width()
+
+    def changeEvent(self, event):
+        """به‌روزرسانی آیکون تمام‌صفحه/بازیابی هدر سفارشی هنگام تغییر حالت پنجره."""
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "title_bar"):
+            actual_theme, _ = storage.get_effective_theme_settings()
+            self.title_bar.update_icons(actual_theme)
+        super().changeEvent(event)
+
+    def nativeEvent(self, eventType, message):
+        """
+        حفظ هویت پنجره بومی ویندوز (پشتیبانی کامل از Snap Assist، جابه‌جایی با هدر سفارشی
+        و تغییر اندازه لبه‌ها با پشتیبانی از High DPI Scaling).
+        """
+        if sys.platform == "win32" and MSG is not None and eventType == b"windows_generic_MSG":
+            try:
+                msg = MSG.from_address(int(message))
+                if msg.message == 0x0083:  # WM_NCCALCSIZE
+                    if msg.wParam:
+                        return True, 0
+                elif msg.message == 0x0084:  # WM_NCHITTEST
+                    local_pos = self.mapFromGlobal(QCursor.pos())
+                    x, y = local_pos.x(), local_pos.y()
+                    w, h = self.width(), self.height()
+                    border = 8
+
+                    if not self.isMaximized():
+                        left = x < border
+                        right = x >= w - border
+                        top = y < border
+                        bottom = y >= h - border
+
+                        if top and left:
+                            return True, 13  # HTTOPLEFT
+                        if top and right:
+                            return True, 14  # HTTOPRIGHT
+                        if bottom and left:
+                            return True, 16  # HTBOTTOMLEFT
+                        if bottom and right:
+                            return True, 17  # HTBOTTOMRIGHT
+                        if left:
+                            return True, 10  # HTLEFT
+                        if right:
+                            return True, 11  # HTRIGHT
+                        if top:
+                            return True, 12  # HTTOP
+                        if bottom:
+                            return True, 15  # HTBOTTOM
+
+                    if hasattr(self, "title_bar") and self.title_bar.geometry().contains(local_pos):
+                        tb_pos = self.title_bar.mapFromParent(local_pos)
+                        child = self.title_bar.childAt(tb_pos)
+                        if not isinstance(child, QPushButton):
+                            return True, 2  # HTCAPTION
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
+    # ===================================================================
+    # کال‌بک‌های امن PluginContext و مدیریت چرخه حیات افزونه‌ها
+    # ===================================================================
+
+    def _get_plugin_theme_tokens(self) -> Dict[str, Any]:
+        """تولید توکن‌های رنگی تم فعال جهت هماهنگی بصری ویجت‌های افزونه‌های پایتونی."""
+        actual_theme, accent_color = storage.get_effective_theme_settings()
+        th = THEMES.get(actual_theme, THEMES["dark"])
+        ac = ACCENTS.get(accent_color, ACCENTS["red"])
+        return {
+            "theme_mode": actual_theme,
+            "bg": th["bg"],
+            "panel": th["panel"],
+            "border": th["border"],
+            "text": th["text"],
+            "muted": th["muted"],
+            "hover": th["hover"],
+            "accent": ac["base"],
+            "accent_hover": ac["hover"],
+            "accent_pressed": ac["pressed"],
+            "panel_rgb": th.get("panel_rgb") or hex_to_rgb_str(th["panel"], "33, 33, 40"),
+            "text_rgb": th.get("text_rgb") or hex_to_rgb_str(th["text"], "241, 241, 241"),
+            "accent_rgb": ac.get("rgb") or hex_to_rgb_str(ac["base"], "229, 56, 59"),
+        }
+
+    def _insert_text_into_chat_input(self, text: str) -> None:
+        """درج ایمن متن یا کد از طرف یک افزونه درون کادر ورودی گفتگوی فعال."""
+        if not text or not hasattr(self, "chat_panel"):
+            return
         try:
-            if hasattr(self, "settings_panel") and self.settings_panel is not None:
-                if hasattr(self.settings_panel, "open_panel"):
-                    self.settings_panel.open_panel(self.width())
-                else:
-                    self.settings_panel.toggle_drawer(self.width())
+            if hasattr(self, "central_stack") and self.central_stack.currentWidget() != self.chat_wrapper:
+                self._show_chat_view()
+            desc_edit = getattr(self.chat_panel, "desc_text", None)
+            if desc_edit is not None:
+                cursor = desc_edit.textCursor()
+                cursor.insertText(str(text))
+                desc_edit.setTextCursor(cursor)
+                desc_edit.setFocus()
+                if hasattr(self.chat_panel, "_adjust_input_height"):
+                    self.chat_panel._adjust_input_height()
         except Exception:
             traceback.print_exc()
+
+    def _on_plugin_notify(self, plugin_id: str, message: str, level: str = "info") -> None:
+        """نمایش اعلان غیرمسدودکننده (Toast) ارسالی از سوی افزونه‌ها یا پنل مدیریت افزونه‌ها."""
+        if not message:
+            return
+        prefix_map = {
+            "success": "✅ ",
+            "warning": "⚠️ ",
+            "error": "❌ ",
+            "info": "ℹ️ ",
+        }
+        prefix = prefix_map.get(str(level or "info").lower(), "")
+        if hasattr(self, "toast") and self.toast is not None:
+            self.toast.show_message(f"{prefix}{message}")
+
+    def _on_plugins_panel_status_message(self, message: str, level: str) -> None:
+        """ارسال پیام‌های بازخورد پنل مدیریت افزونه‌ها به سیستم اعلان شناور."""
+        self._on_plugin_notify("plugins_panel", message, level)
+
+    def _on_plugin_error_occurred(self, plugin_id: str, error_summary: str) -> None:
+        """
+        واکنش فوری رابط کاربری هنگام خطا و قرنطینه یک افزونه:
+        - بستن پنل کشویی آن افزونه در صورت باز بودن.
+        - نمایش اعلان کوتاه خطا بدون مسدود کردن محیط گفتگو.
+        """
+        if self._active_drawer_key == f"plugin:{plugin_id}":
+            self.close_left_drawer()
+
+        rec = self.plugin_manager.get_plugin(plugin_id)
+        plugin_name = rec.name if rec is not None else plugin_id
+        if hasattr(self, "toast") and self.toast is not None:
+            self.toast.show_message(
+                f"⚠️ افزونه «{plugin_name}» دچار خطا شد و برای حفظ پایداری برنامه قرنطینه گردید."
+            )
+
+    def _create_plugin_drawer_page(self, record: PluginRecord) -> QWidget:
+        """
+        ساخت صفحه میزبان استاندارد و واکنش‌گرا برای ویجت `sidebar_panel` یک افزونه درون
+        میزبان کشویی واحد سمت چپ (شامل هدر عنوان افزونه، دکمه بستن و اسکرول بدون اسکرول افقی).
+        """
+        page = QFrame()
+        page.setObjectName("pluginHostPage")
+        page.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        page.setMinimumWidth(0)
+        page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(10, 14, 10, 14)
+        page_layout.setSpacing(10)
+
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(8)
+
+        title_lbl = QLabel(record.name)
+        title_lbl.setObjectName("activeChatLabel")
+        title_lbl.setWordWrap(False)
+        title_lbl.setMinimumWidth(0)
+        title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        btn_close = QPushButton("✖")
+        btn_close.setFixedSize(28, 28)
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.setObjectName("sortBtn")
+        btn_close.setToolTip(f"بستن پنل {record.name}")
+        btn_close.clicked.connect(self.close_left_drawer)
+
+        header_row.addWidget(title_lbl, stretch=1)
+        header_row.addWidget(btn_close)
+        page_layout.addLayout(header_row)
+
+        divider = QFrame()
+        divider.setObjectName("divider")
+        page_layout.addWidget(divider)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("background: transparent;")
+
+        body_container = QWidget()
+        body_container.setMinimumWidth(0)
+        body_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        body_container.setStyleSheet("background: transparent;")
+
+        body_layout = QVBoxLayout(body_container)
+        body_layout.setContentsMargins(4, 2, 2, 6)
+        body_layout.setSpacing(8)
+
+        if record.widget is not None:
+            record.widget.setParent(body_container)
+            record.widget.setMinimumWidth(0)
+            record.widget.show()
+            body_layout.addWidget(record.widget)
+
+        scroll.setWidget(body_container)
+        page_layout.addWidget(scroll, stretch=1)
+        return page
+
+    def _on_plugins_changed(self) -> None:
+        """
+        بازسازی ایمن داک آیکون‌های افزونه‌های فعال (ناحیه سبز بالای چرخ‌دنده) و همگام‌سازی صفحات
+        `QStackedWidget` میزبان کشویی بدون تخریب وضعیت افزونه‌های سالمی که هم‌اکنون در حال اجرا هستند.
+        """
+        sidebar_records = self.plugin_manager.get_sidebar_plugins()
+        active_map: Dict[str, PluginRecord] = {rec.plugin_id: rec for rec in sidebar_records}
+
+        # ۱. اگر کشوی فعلی متعلق به افزونه‌ای است که غیرفعال، حذف یا قرنطینه شده، کشو را ببند
+        if self._active_drawer_key and self._active_drawer_key.startswith("plugin:"):
+            open_pid = self._active_drawer_key.split(":", 1)[1]
+            if open_pid not in active_map:
+                self.close_left_drawer()
+
+        # ۲. حذف صفحات افزونه‌هایی که دیگر فعال نیستند یا ویجتشان بازسازی شده است
+        for pid in list(self._plugin_drawer_pages.keys()):
+            rec = active_map.get(pid)
+            hosted_w = self._plugin_hosted_widgets.get(pid)
+            if rec is None or rec.widget is not hosted_w:
+                old_page = self._plugin_drawer_pages.pop(pid, None)
+                self._plugin_hosted_widgets.pop(pid, None)
+                if old_page is not None:
+                    self.left_drawer_stack.removeWidget(old_page)
+                    old_page.deleteLater()
+
+        # ۳. ایجاد صفحه میزبان برای افزونه‌های sidebar_panel تازه‌فعال‌شده
+        for rec in sidebar_records:
+            pid = rec.plugin_id
+            if pid not in self._plugin_drawer_pages and rec.widget is not None:
+                page = self._create_plugin_drawer_page(rec)
+                self.left_drawer_stack.addWidget(page)
+                self._plugin_drawer_pages[pid] = page
+                self._plugin_hosted_widgets[pid] = rec.widget
+
+        # ۴. بازسازی دکمه‌های داک آیکون سبز در نوار عمودی سمت چپ (بالای چرخ‌دنده تنظیمات)
+        for btn in self._plugin_dock_buttons.values():
+            self.plugin_dock_layout.removeWidget(btn)
+            btn.deleteLater()
+        self._plugin_dock_buttons.clear()
+
+        _, accent_key = storage.get_effective_theme_settings()
+        ac = ACCENTS.get(accent_key, ACCENTS["red"])
+
+        for rec in sidebar_records:
+            pid = rec.plugin_id
+            btn = QPushButton()
+            btn.setObjectName("pluginDockBtn")
+            btn.setProperty("active", "false")
+            btn.setFixedSize(self.ACTIVITY_BAR_WIDTH, 44)
+            btn.setIconSize(QSize(22, 22))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(f"{rec.name} (v{rec.manifest.version})")
+            btn.setIcon(load_plugin_record_icon(rec, ac["base"], size=24))
+            btn.clicked.connect(lambda checked=False, p=pid: self.toggle_left_drawer(f"plugin:{p}"))
+
+            self.plugin_dock_layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignHCenter)
+            self._plugin_dock_buttons[pid] = btn
+
+        self._update_activity_bar_active_states()
+
+    # ===================================================================
+    # مدیریت میزبان کشویی واحد سمت چپ (Unified Left Drawer Host) و عرض پویا
+    # ===================================================================
+
+    def _compute_left_drawer_target_width(self, parent_width: Optional[int] = None) -> int:
+        """
+        محاسبه عرض هدف پویا برای میزبان کشویی سمت چپ (تنظیمات، مدیریت افزونه‌ها و ویجت افزونه‌ها)
+        بر اساس همان فرمول پویای بدون اسکرول افقی:
+        - نسبت پویا به پنجره اصلی: 21% عرض لحظه‌ای
+        - کف ایمن مبتنی بر محتوا: حداقل 300 پیکسل
+        - سقف محافظتی: min(int(parent_width * 0.30), 390)
+        """
+        safe_parent_w = int(parent_width) if (parent_width and parent_width > 0) else max(980, self.width())
+
+        content_hint_w = 0
+        if hasattr(self, "left_drawer_stack") and self.left_drawer_stack is not None:
+            curr_page = self.left_drawer_stack.currentWidget()
+            if curr_page is self.settings_drawer and hasattr(self.settings_drawer, "content_widget"):
+                content_hint_w = self.settings_drawer.content_widget.minimumSizeHint().width()
+            elif curr_page is self.plugins_panel and hasattr(self.plugins_panel, "content_widget"):
+                content_hint_w = self.plugins_panel.content_widget.minimumSizeHint().width()
+            elif curr_page is self.update_panel and hasattr(self.update_panel, "content_widget"):
+                content_hint_w = self.update_panel.content_widget.minimumSizeHint().width()
+            elif curr_page is not None:
+                content_hint_w = curr_page.minimumSizeHint().width()
+
+        content_min_width = max(
+            self.DRAWER_MIN_WIDTH,
+            min(content_hint_w + self.DRAWER_CONTENT_MARGIN, self.DRAWER_MAX_WIDTH),
+        )
+        max_allowed_width = min(int(safe_parent_w * self.DRAWER_MAX_WINDOW_RATIO), self.DRAWER_MAX_WIDTH)
+        max_allowed_width = max(self.DRAWER_MIN_WIDTH, max_allowed_width)
+
+        preferred_width = int(safe_parent_w * self.DRAWER_WIDTH_RATIO)
+        target_width = min(max(content_min_width, preferred_width), max_allowed_width)
+        return max(self.DRAWER_MIN_WIDTH, int(target_width))
+
+    def is_left_drawer_open(self, panel_key: Optional[str] = None) -> bool:
+        """بررسی باز بودن میزبان کشویی سمت چپ (به‌طور کلی یا برای یک کلید پنل مشخص)."""
+        if not (self._drawer_is_open and not self._drawer_is_closing):
+            return False
+        if panel_key is not None:
+            return self._active_drawer_key == panel_key
+        return True
+
+    def _stop_left_drawer_animation(self) -> None:
+        if self._drawer_anim_group is not None:
+            try:
+                if self._drawer_anim_group.state() == QParallelAnimationGroup.State.Running:
+                    self._drawer_anim_group.stop()
+            except RuntimeError:
+                pass
+            self._drawer_anim_group = None
+
+    def _run_left_drawer_animation(self, start_w: int, target_w: int, on_finished=None) -> None:
+        self._stop_left_drawer_animation()
+
+        self._drawer_anim_min = QPropertyAnimation(self.left_drawer_host, b"minimumWidth", self)
+        self._drawer_anim_max = QPropertyAnimation(self.left_drawer_host, b"maximumWidth", self)
+
+        for anim in (self._drawer_anim_min, self._drawer_anim_max):
+            anim.setDuration(240)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.setStartValue(int(start_w))
+            anim.setEndValue(int(target_w))
+
+        self._drawer_anim_max.valueChanged.connect(lambda val: self._on_settings_width_changed(int(val)))
+
+        self._drawer_anim_group = QParallelAnimationGroup(self)
+        self._drawer_anim_group.addAnimation(self._drawer_anim_min)
+        self._drawer_anim_group.addAnimation(self._drawer_anim_max)
+        if on_finished is not None:
+            self._drawer_anim_group.finished.connect(on_finished)
+        self._drawer_anim_group.start()
+
+    def _resolve_drawer_page(self, panel_key: str) -> Optional[QWidget]:
+        """تبدیل کلید پنل (`settings`، `plugins`، `update` یا `plugin:<id>`) به ویجت صفحه متناظر در QStackedWidget."""
+        if panel_key == "settings":
+            return self.settings_drawer
+        if panel_key == "plugins":
+            return self.plugins_panel
+        if panel_key == "update":
+            return self.update_panel
+        if panel_key.startswith("plugin:"):
+            pid = panel_key.split(":", 1)[1]
+            return self._plugin_drawer_pages.get(pid)
+        return None
+
+    def _update_activity_bar_active_states(self) -> None:
+        """به‌روزرسانی نشانگر خطی (Active Indicator) روی دکمه‌های نوار عمودی سمت چپ."""
+        is_open = self.is_left_drawer_open()
+        active_key = self._active_drawer_key if is_open else None
+
+        def _set_btn_active(btn: QPushButton, active: bool):
+            btn.setProperty("active", "true" if active else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+        if hasattr(self, "btn_settings_toggle"):
+            _set_btn_active(self.btn_settings_toggle, active_key == "settings")
+        if hasattr(self, "btn_plugins_manager"):
+            _set_btn_active(self.btn_plugins_manager, active_key == "plugins")
+        if hasattr(self, "update_nav_btn"):
+            _set_btn_active(self.update_nav_btn, active_key == "update")
+        for pid, btn in self._plugin_dock_buttons.items():
+            _set_btn_active(btn, active_key == f"plugin:{pid}")
+
+    def open_left_drawer(self, panel_key: str, parent_width: Optional[int] = None) -> None:
+        """باز کردن میزبان کشویی سمت چپ روی پنل مشخص‌شده یا تعویض فوری صفحه در صورت باز بودن."""
+        if self._is_updating and panel_key != "update":
+            return
+
+        target_page = self._resolve_drawer_page(panel_key)
+        if target_page is None:
+            return
+
+        # به‌روزرسانی محتوای تازه هر پنل پیش از نمایش
+        if panel_key == "settings":
+            self.settings_drawer.refresh_memory_display(force=False)
+        elif panel_key == "plugins":
+            self.plugins_panel.refresh_plugins()
+        elif panel_key == "update":
+            self.update_panel.refresh_current_version_info()
+
+        was_open = self.is_left_drawer_open()
+        self._active_drawer_key = panel_key
+        self._drawer_is_closing = False
+        self._drawer_is_open = True
+
+        self.left_drawer_stack.setCurrentWidget(target_page)
+        self.left_drawer_host.show()
+        self._update_activity_bar_active_states()
+
+        target_w = self._compute_left_drawer_target_width(parent_width or self.width())
+        if was_open and self.left_drawer_host.width() >= self.DRAWER_MIN_WIDTH:
+            # کشو از قبل باز است؛ صرفاً عرض پویا را با صفحه جدید هماهنگ کن
+            self._sync_left_drawer_width(parent_width or self.width())
+            return
+
+        start_w = max(0, self.left_drawer_host.width())
+
+        def _on_open_done():
+            self._on_settings_drawer_toggled(True)
+
+        self._run_left_drawer_animation(start_w, target_w, on_finished=_on_open_done)
+
+    def close_left_drawer(self) -> None:
+        """بستن نرم میزبان کشویی سمت چپ و آزادسازی کامل عرض برای ناحیه گفتگو."""
+        if self._is_updating:
+            return
+        if not self._drawer_is_open and not self._drawer_is_closing and self.left_drawer_host.width() == 0:
+            return
+
+        self._drawer_is_closing = True
+        self._drawer_is_open = False
+        self._active_drawer_key = None
+        self._update_activity_bar_active_states()
+
+        start_w = max(0, self.left_drawer_host.width())
+
+        def _on_close_done():
+            self._drawer_is_closing = False
+            self.left_drawer_host.setMinimumWidth(0)
+            self.left_drawer_host.setMaximumWidth(0)
+            self.left_drawer_host.hide()
+            self._on_settings_drawer_toggled(False)
+
+        self._run_left_drawer_animation(start_w, 0, on_finished=_on_close_done)
+
+    def toggle_left_drawer(self, panel_key: str) -> None:
+        """
+        متد مرکزی کنترل میزبان کشویی سمت چپ:
+        - کلیک روی آیکون فعال، کشو را می‌بندد.
+        - کلیک روی آیکون دیگر، صفحه فعال `QStackedWidget` را تعویض می‌کند (یا کشو را روی آن باز می‌کند).
+        """
+        if self._is_updating:
+            return
+        if self.is_left_drawer_open(panel_key):
+            self.close_left_drawer()
+        else:
+            self.open_left_drawer(panel_key, parent_width=self.width())
+
+    def _sync_left_drawer_width(self, parent_width: int) -> None:
+        """همگام‌سازی فوری و زنده عرض میزبان کشویی هنگام تغییر اندازه پنجره بدون تکرار انیمیشن."""
+        if not self.is_left_drawer_open():
+            return
+        self._stop_left_drawer_animation()
+        target_w = self._compute_left_drawer_target_width(parent_width)
+        self.left_drawer_host.setMinimumWidth(target_w)
+        self.left_drawer_host.setMaximumWidth(target_w)
+        self._preserve_sidebar_width()
+
+    # ===================================================================
+    # هماهنگی توالی ایمن به‌روزرسانی آفلاین برنامه و گزارش نتیجه پس از ری‌استارت
+    # ===================================================================
+
+    def _set_update_ui_lock(self, locked: bool) -> None:
+        """قفل یا آزادسازی موقت دکمه‌های ناوبری و ناحیه گفتگو هنگام آماده‌سازی به‌روزرسانی."""
+        enabled = not bool(locked)
+        for widget_attr in (
+            "btn_assessment",
+            "btn_plugins_manager",
+            "update_nav_btn",
+            "btn_settings_toggle",
+            "sidebar",
+            "chat_panel",
+            "assessment_panel",
+        ):
+            w = getattr(self, widget_attr, None)
+            if w is not None:
+                w.setEnabled(enabled)
+
+        for dock_btn in self._plugin_dock_buttons.values():
+            dock_btn.setEnabled(enabled)
+
+        if hasattr(self, "title_bar") and hasattr(self.title_bar, "btn_close"):
+            self.title_bar.btn_close.setEnabled(enabled)
+
+    def _stop_all_background_workers_for_update(self) -> None:
+        """
+        توقف کنترل‌شده و ایمن تمام تایمرها و تردهای پس‌زمینه فعال (چت، آزمون و همگام‌سازی حافظه)
+        پیش از فلاش دیتابیس SQLite و پشتیبان‌گیری.
+        """
+        if hasattr(self, "theme_timer") and self.theme_timer.isActive():
+            self.theme_timer.stop()
+
+        workers_to_wait = []
+
+        if hasattr(self, "chat_panel"):
+            for job in list(getattr(self.chat_panel, "_bg_jobs", [])):
+                if job is not None:
+                    if hasattr(job, "cancel"):
+                        job.cancel()
+                    workers_to_wait.append(job)
+
+            for orphan in list(getattr(self.chat_panel, "_orphaned_threads", [])):
+                if orphan is not None:
+                    if hasattr(orphan, "cancel"):
+                        orphan.cancel()
+                    workers_to_wait.append(orphan)
+
+            for st in list(getattr(self.chat_panel, "_chat_states", {}).values()):
+                if isinstance(st, dict):
+                    st["is_processing"] = False
+                    w = st.get("worker")
+                    if w is not None:
+                        if hasattr(w, "cancel"):
+                            w.cancel()
+                        workers_to_wait.append(w)
+
+        if hasattr(self, "assessment_panel"):
+            active_w = getattr(self.assessment_panel, "_active_worker", None)
+            if active_w is not None:
+                if hasattr(active_w, "cancel"):
+                    active_w.cancel()
+                workers_to_wait.append(active_w)
+
+        if self._memory_sync_worker is not None:
+            self._memory_sync_worker.cancel()
+            workers_to_wait.append(self._memory_sync_worker)
+
+        seen_ids = set()
+        for w in workers_to_wait:
+            wid = id(w)
+            if wid in seen_ids:
+                continue
+            seen_ids.add(wid)
+            try:
+                if hasattr(w, "isRunning") and w.isRunning():
+                    w.wait(1200)
+            except RuntimeError:
+                pass
+
+    def _on_update_apply_requested(self, zip_path: str, create_backup: bool) -> None:
+        """
+        توالی ایمن و ۸ مرحله‌ای نصب بسته به‌روزرسانی آفلاین:
+        ۱. نمایش حالت انتظار روی UpdatePanel و قفل کنترل‌های ناوبری و گفتگو.
+        ۲. اعتبارسنجی مجدد فایل `.zip` با `inspect_update_zip`.
+        ۳. توقف امن تردهای پس‌زمینه فعال و تخلیه تمیز افزونه‌ها (`unload_all_plugins`).
+        ۴. اجرای `storage.prepare_for_update()` جهت WAL checkpoint و بستن کامل قفل SQLite.
+        ۵. در صورت فعال بودن `create_backup`، ساخت بکاپ تاریخ‌دار از داده‌های کاربر (`40%`).
+        ۶. استخراج و پاک‌سازی حفاظتی در پوشه Staging (`70%`).
+        ۷. پرتاب اسکریپت کمکی جداشده (`95%`) و خروج فوری با `QApplication.instance().quit()`.
+        ۸. در صورت بروز هر خطا پیش از خروج، بازیابی اتصال دیتابیس، افزونه‌ها و آزادسازی UI.
+        """
+        if self._is_updating:
+            return
+
+        app = QApplication.instance()
+        prev_version = get_current_app_version()
+        staging_dir: Optional[Path] = None
+        plugins_unloaded = False
+        db_prepared = False
+
+        self._is_updating = True
+        self._set_update_ui_lock(True)
+        self.update_panel.clear_error()
+        self.update_panel.set_busy(True, "در حال اعتبارسنجی بسته به‌روزرسانی...", 15)
+        if app is not None:
+            app.processEvents()
+
+        try:
+            # ۲. بازرسی مجدد بسته جهت اطمینان از دست‌نخوردگی فایل پیش از خروج
+            info = inspect_update_zip(zip_path, prev_version)
+
+            # ۳. توقف امن تردهای پس‌زمینه و تخلیه تمیز افزونه‌ها
+            self.update_panel.set_busy(True, "در حال توقف سرویس‌های پس‌زمینه و تخلیه افزونه‌ها...", 25)
+            if app is not None:
+                app.processEvents()
+
+            self._stop_all_background_workers_for_update()
+
+            if hasattr(self, "plugin_manager") and self.plugin_manager is not None:
+                self.plugin_manager.unload_all_plugins()
+                plugins_unloaded = True
+
+            # ۴. فلاش کامل SQLite و آزادسازی قطعی قفل فایل دیتابیس
+            self.update_panel.set_busy(True, "در حال ذخیره‌سازی و بستن ایمن پایگاه داده...", 32)
+            if app is not None:
+                app.processEvents()
+
+            if hasattr(storage, "prepare_for_update"):
+                storage.prepare_for_update()
+                db_prepared = True
+
+            # ۵. پشتیبان‌گیری خودکار از داده‌های کاربر (در صورت انتخاب کاربر)
+            if create_backup:
+                self.update_panel.set_busy(True, "در حال پشتیبان‌گیری از تاریخچه، تنظیمات و افزونه‌ها...", 40)
+                if app is not None:
+                    app.processEvents()
+                create_user_data_backup(self._app_root, previous_version=prev_version)
+
+            # ۶. استخراج بسته و پاک‌سازی حفاظتی در فضای موقت (Staging)
+            self.update_panel.set_busy(True, "در حال استخراج امن فایل‌های نسخه جدید...", 70)
+            if app is not None:
+                app.processEvents()
+            staging_dir = stage_update_package(zip_path, info)
+
+            # ۷. پرتاب اسکریپت کمکی جداشده و خروج ایمن برنامه برای جایگزینی و راه‌اندازی مجدد
+            self.update_panel.set_busy(True, "در حال اجرای نصب‌کننده و راه‌اندازی مجدد برنامه...", 95)
+            if app is not None:
+                app.processEvents()
+
+            launch_detached_updater(
+                app_root=self._app_root,
+                staging_dir=staging_dir,
+                target_version=info.version,
+                prev_version=prev_version,
+            )
+
+            self._update_launching_exit = True
+            self.update_panel.set_busy(True, "در حال بستن برنامه برای اعمال به‌روزرسانی...", 100)
+            if app is not None:
+                app.processEvents()
+                app.quit()
+            else:
+                self.close()
+
+        except Exception as exc:
+            traceback.print_exc()
+
+            # پاک‌سازی پوشه Staging ناقص احتمالی
+            if staging_dir is not None and staging_dir.exists():
+                import shutil
+                shutil.rmtree(staging_dir, ignore_errors=True)
+
+            # ۸. بازیابی کامل برنامه در صورت بروز خطا پیش از خروج
+            try:
+                if db_prepared:
+                    storage.init_db()
+                if plugins_unloaded and hasattr(self, "plugin_manager") and self.plugin_manager is not None:
+                    self.plugin_manager.load_all_enabled_plugins()
+                if hasattr(self, "theme_timer") and not self.theme_timer.isActive():
+                    self.theme_timer.start(60000)
+                self._init_memory_sync_worker()
+            except Exception:
+                traceback.print_exc()
+
+            self._is_updating = False
+            self._update_launching_exit = False
+            self._set_update_ui_lock(False)
+            self.update_panel.set_busy(False)
+            self.update_panel.show_error(str(exc))
+
+            QMessageBox.critical(
+                self,
+                "خطا در آماده‌سازی به‌روزرسانی",
+                f"فرآیند به‌روزرسانی پیش از تغییر فایل‌ها متوقف شد و تمام داده‌های شما سالم هستند:\n\n{exc}",
+            )
+
+    def _check_post_update_result(self) -> None:
+        """
+        بررسی و مصرف فایل `update_result.json` در استارتاپ برنامه جدید:
+        - در صورت `"status": "success"` نمایش اعلان موفقیت ارتقا از نسخه قبلی به نسخه جدید.
+        - در صورت `"status": "rolled_back"` نمایش هشدار کامل علت خطا و تایید بازگشت امن به نسخه قبلی.
+        """
+        try:
+            result = consume_update_result(self._app_root)
+            if not result or not isinstance(result, dict):
+                return
+
+            status = str(result.get("status", "") or "").strip().lower()
+            from_ver = str(result.get("from_version", "") or "").strip() or "قبلی"
+            to_ver = str(result.get("to_version", "") or "").strip() or get_current_app_version()
+            err_detail = str(result.get("error", "") or "").strip()
+
+            if hasattr(self, "update_panel") and self.update_panel is not None:
+                self.update_panel.refresh_current_version_info()
+
+            if status == "success":
+                msg = f"✅ برنامه با موفقیت از نسخه {from_ver} به نسخه {to_ver} به‌روزرسانی شد."
+                if hasattr(self, "toast") and self.toast is not None:
+                    self.toast.show_message(msg)
+            elif status == "rolled_back":
+                warn_msg = (
+                    f"به‌روزرسانی از نسخه {from_ver} به نسخه {to_ver} با خطا مواجه شد و برنامه به‌صورت خودکار "
+                    "و ایمن به نسخه قبلی بازگردانده شد (تاریخچه و تنظیمات شما دست‌نخورده باقی مانده‌اند)."
+                )
+                if err_detail:
+                    warn_msg += f"\n\nعلت خطا:\n{err_detail}"
+                if hasattr(self, "toast") and self.toast is not None:
+                    self.toast.show_message("⚠️ به‌روزرسانی ناموفق بود؛ نسخه قبلی به‌صورت امن بازیابی شد.")
+                QMessageBox.warning(self, "بازگشت خودکار به نسخه قبلی (Rollback)", warn_msg)
+        except Exception:
+            traceback.print_exc()
+
+    def _build_activity_bar(self) -> QFrame:
+        """
+        ساخت نوار عمودی سمت چپ (Activity Bar) مطابق چیدمان تصویری CCR:
+        - بالا: دکمه آزمون تعیین سطح (کلاه فارغ‌التحصیلی)
+        - دقیقاً زیر آن: دکمه مدیریت افزونه‌ها (آیکون پازل/ماژول)
+        - دقیقاً زیر مدیریت افزونه‌ها: دکمه به‌روزرسانی برنامه (آیکون فلش چرخشی)
+        - میانه: QSpacerItem جهت جدا نگه داشتن بخش بالا و پایین
+        - پایین-بالا (دایره‌های سبز): داک اسکرول‌پذیر بدون اسکرول‌بار برای آیکون افزونه‌های فعال
+        - پایین‌ترین نقطه: دکمه تنظیمات (چرخ‌دنده)
+        """
+        bar = QFrame()
+        bar.setObjectName("activityBar")
+        bar.setFixedWidth(self.ACTIVITY_BAR_WIDTH)
+        bar.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        bar.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        layout = QVBoxLayout(bar)
+        layout.setContentsMargins(0, 12, 0, 16)
+        layout.setSpacing(6)
+
+        # ۱. دکمه آزمون تعیین سطح (کلاه فارغ‌التحصیلی)
+        self.btn_assessment = QPushButton()
+        self.btn_assessment.setObjectName("assessmentToggleBtn")
+        self.btn_assessment.setProperty("active", "false")
+        self.btn_assessment.setFixedSize(self.ACTIVITY_BAR_WIDTH, 46)
+        self.btn_assessment.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_assessment.setIconSize(QSize(24, 24))
+        self.btn_assessment.setToolTip("آزمون هوشمند تعیین سطح و کارنامه مهارتی")
+        self.btn_assessment.clicked.connect(self._toggle_assessment_view)
+        layout.addWidget(self.btn_assessment, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+
+        # ۲. دکمه مدیریت افزونه‌ها دقیقاً زیر آیکون کلاه فارغ‌التحصیلی (جایگاه دایره آبی)
+        self.btn_plugins_manager = QPushButton()
+        self.btn_plugins_manager.setObjectName("pluginsManagerBtn")
+        self.btn_plugins_manager.setProperty("active", "false")
+        self.btn_plugins_manager.setFixedSize(self.ACTIVITY_BAR_WIDTH, 46)
+        self.btn_plugins_manager.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_plugins_manager.setIconSize(QSize(22, 22))
+        self.btn_plugins_manager.setToolTip("مدیریت و نصب افزونه‌های پایتونی (.zip)")
+        self.btn_plugins_manager.clicked.connect(lambda: self.toggle_left_drawer("plugins"))
+        layout.addWidget(self.btn_plugins_manager, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+
+        # ۳. دکمه به‌روزرسانی آفلاین برنامه دقیقاً زیر آیکون مدیریت افزونه‌ها و بالای QSpacerItem میانی
+        self.update_nav_btn = QPushButton()
+        self.update_nav_btn.setObjectName("updateNavBtn")
+        self.update_nav_btn.setProperty("active", "false")
+        self.update_nav_btn.setFixedSize(self.ACTIVITY_BAR_WIDTH, 46)
+        self.update_nav_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_nav_btn.setIconSize(QSize(22, 22))
+        self.update_nav_btn.setToolTip("به‌روزرسانی برنامه با فایل فشرده (.zip)")
+        self.update_nav_btn.clicked.connect(lambda: self.toggle_left_drawer("update"))
+        layout.addWidget(self.update_nav_btn, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+
+        # ۴. ناحیه داک آیکون افزونه‌های فعال دقیقاً بالای چرخ‌دنده تنظیمات (جایگاه دایره‌های سبز)
+        # حاوی QSpacerItem میانی در بالای داک تا در حالت ۱ تا ۳ افزونه آیکون‌ها پایین و بالای چرخ‌دنده بنشینند
+        # و در حالت ۴+ افزونه به‌صورت روان با چرخ ماوس اسکرول شوند
+        self.plugin_dock_scroll = _PluginDockScrollArea(bar)
+        self.plugin_dock_scroll.setFixedWidth(self.ACTIVITY_BAR_WIDTH)
+        self.plugin_dock_scroll.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+
+        self.plugin_dock_container = QWidget()
+        self.plugin_dock_container.setObjectName("pluginDockContainer")
+        self.plugin_dock_container.setStyleSheet("background: transparent;")
+        self.plugin_dock_layout = QVBoxLayout(self.plugin_dock_container)
+        self.plugin_dock_layout.setContentsMargins(0, 8, 0, 6)
+        self.plugin_dock_layout.setSpacing(6)
+
+        # حفظ QSpacerItem میانی جهت جدا نگه داشتن بخش بالا (آزمون و مدیریت افزونه) از بخش پایین (داک و تنظیمات)
+        self.activity_bar_spacer = QSpacerItem(
+            0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding
+        )
+        self.plugin_dock_layout.addItem(self.activity_bar_spacer)
+
+        self.plugin_dock_scroll.setWidget(self.plugin_dock_container)
+        layout.addWidget(self.plugin_dock_scroll, stretch=1)
+
+        # ۴. دکمه چرخ‌دنده تنظیمات در پایین‌ترین نقطه نوار عمودی سمت چپ
+        self.btn_settings_toggle = QPushButton()
+        self.btn_settings_toggle.setObjectName("settingsToggleBtn")
+        self.btn_settings_toggle.setProperty("active", "false")
+        self.btn_settings_toggle.setFixedSize(self.ACTIVITY_BAR_WIDTH, 48)
+        self.btn_settings_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings_toggle.setIconSize(QSize(24, 24))
+        self.btn_settings_toggle.setToolTip("تنظیمات برنامه (Ctrl+Alt+S)")
+        self.btn_settings_toggle.clicked.connect(lambda: self.toggle_left_drawer("settings"))
+        layout.addWidget(self.btn_settings_toggle, alignment=Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter)
+
+        return bar
+
+    def _build_left_drawer_host(self) -> QFrame:
+        """
+        ساخت میزبان کشویی واحد سمت چپ (`QStackedWidget`) برای تجمیع `settings_panel`،
+        `plugins_panel` و ویجت‌های `sidebar_panel` افزونه‌های فعال با عرض پویا.
+        """
+        host = QFrame()
+        host.setObjectName("leftDrawerHost")
+        host.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        host.setMinimumWidth(0)
+        host.setMaximumWidth(0)
+        host.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        host.hide()
+
+        host_layout = QVBoxLayout(host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        host_layout.setSpacing(0)
+
+        self.left_drawer_stack = QStackedWidget()
+        self.left_drawer_stack.setObjectName("leftDrawerStack")
+        self.left_drawer_stack.setMinimumWidth(0)
+        self.left_drawer_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        # صفحه ۰: پنل تنظیمات (SettingsDrawer در حالت تعبیه‌شده درون میزبان کشویی واحد)
+        self.settings_drawer = SettingsDrawer(self.available_fonts)
+        self.settings_panel = self.settings_drawer  # نام معادل جهت سازگاری کامل با مستندات فنی و ShortcutManager
+        self.settings_drawer.collapsed_widget.hide()
+        self.settings_drawer.expanded_widget.show()
+        self.settings_drawer.setMinimumWidth(0)
+        self.settings_drawer.setMaximumWidth(16777215)
+        self.settings_drawer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        # اتصال دکمه بستن و متدهای کنترلی SettingsDrawer به میزبان کشویی واحد (حفظ سازگاری ۱۰۰٪ با ShortcutManager)
+        try:
+            self.settings_drawer.btn_close.clicked.disconnect()
+        except Exception:
+            pass
+        self.settings_drawer.btn_close.clicked.connect(self.close_left_drawer)
+        self.settings_drawer.toggle_drawer = lambda *args, **kwargs: self.toggle_left_drawer("settings")
+        self.settings_drawer.open_panel = lambda *args, **kwargs: self.open_left_drawer("settings", parent_width=self.width())
+        self.settings_drawer.close_panel = lambda *args, **kwargs: self.close_left_drawer()
+        self.settings_drawer.is_expanded = lambda: self.is_left_drawer_open("settings")
+        self.settings_drawer.sync_width = lambda pw: self._sync_left_drawer_width(pw)
+
+        # صفحه ۱: پنل مدیریت افزونه‌های پایتونی
+        self.plugins_panel = PluginsPanel(self.plugin_manager)
+        self.plugins_panel.close_requested.connect(self.close_left_drawer)
+        self.plugins_panel.open_plugin_panel_requested.connect(
+            lambda pid: self.open_left_drawer(f"plugin:{pid}", parent_width=self.width())
+        )
+        self.plugins_panel.status_message.connect(self._on_plugins_panel_status_message)
+
+        # صفحه ۲: پنل به‌روزرسانی آفلاین برنامه
+        self.update_panel = UpdatePanel(
+            app_root=self._app_root,
+            current_version=get_current_app_version(),
+        )
+        self.update_panel.close_requested.connect(self.close_left_drawer)
+        self.update_panel.update_apply_requested.connect(self._on_update_apply_requested)
+
+        self.left_drawer_stack.addWidget(self.settings_drawer)  # Index 0
+        self.left_drawer_stack.addWidget(self.plugins_panel)    # Index 1
+        self.left_drawer_stack.addWidget(self.update_panel)     # Index 2
+
+        host_layout.addWidget(self.left_drawer_stack)
+        return host
 
     def _build_ui(self):
         self.main_container = QFrame(self)
@@ -592,7 +1579,7 @@ class MainWindow(QWidget):
         self.assessment_panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
 
         # قرار دادن ChatPanel و AssessmentPanel داخل QStackedWidget مرکزی
-        # تنظیم سیاست افقی Ignored و حداقل عرض کنترل‌شده مانع از فشار آوردن QStackedWidget به سایدبار هنگام باز شدن تنظیمات می‌شود
+        # تنظیم سیاست افقی Ignored و حداقل عرض کنترل‌شده مانع از فشار آوردن QStackedWidget به سایدبار هنگام باز شدن کشو می‌شود
         self.central_stack = QStackedWidget()
         self.central_stack.setObjectName("centralWorkspaceStack")
         self.central_stack.setMinimumWidth(300)
@@ -605,7 +1592,6 @@ class MainWindow(QWidget):
         self.splitter.setHandleWidth(6)
 
         # ابتدا ویجت‌ها به اسپلیتر اضافه می‌شوند و سپس ویژگی setCollapsible روی ایندکس‌های معتبر اعمال می‌گردد
-        # (رفع قطعی هشدار QSplitter::setCollapsible: Index 0/1 out of range)
         self.splitter.addWidget(sidebar_wrapper)
         self.splitter.addWidget(self.central_stack)
         self.splitter.setCollapsible(0, True)
@@ -616,12 +1602,14 @@ class MainWindow(QWidget):
 
         content_layout.addWidget(self.splitter, stretch=1)
 
-        # پنل تنظیمات کشویی با عرض پویا (بدون setFixedWidth و با ضریب stretch=0 در چیدمان افقی اصلی)
-        self.settings_drawer = SettingsDrawer(self.available_fonts)
-        self.settings_panel = self.settings_drawer  # نام معادل جهت سازگاری کامل با مستندات فنی
+        # میزبان کشویی واحد سمت چپ (Settings + Plugins Manager + Plugin Sidebar Panels) و Activity Bar سمت چپ
+        self.left_drawer_host = self._build_left_drawer_host()
+        self.activity_bar = self._build_activity_bar()
 
+        # در چیدمان RTL: ترتیب از راست به چپ -> ناحیه گفتگو و سایدبار، سپس کشوی سمت چپ، سپس نوار عمودی Activity Bar
         body_layout.addWidget(content_widget, stretch=1)
-        body_layout.addWidget(self.settings_drawer, stretch=0)
+        body_layout.addWidget(self.left_drawer_host, stretch=0)
+        body_layout.addWidget(self.activity_bar, stretch=0)
 
         container_layout.addWidget(body_widget, stretch=1)
 
@@ -651,13 +1639,13 @@ class MainWindow(QWidget):
         if hasattr(self.chat_panel, "memory_sync_requested"):
             self.chat_panel.memory_sync_requested.connect(self._on_memory_sync_requested)
 
-        # اتصال سیگنال باز کردن پنل تنظیمات به هندلر ارسال عرض لحظه‌ای پنجره اصلی
+        # اتصال سیگنال‌های موتور افزونه‌ها به بازسازی داک سبز و مدیریت خطا
+        self.plugin_manager.plugins_changed.connect(self._on_plugins_changed)
+        self.plugin_manager.plugin_error_occurred.connect(self._on_plugin_error_occurred)
+
+        # اتصال سیگنال باز کردن پنل تنظیمات به هندلر میزبان کشویی واحد
         if hasattr(self.settings_drawer, "open_requested"):
             self.settings_drawer.open_requested.connect(self._on_settings_open_requested)
-        if hasattr(self.settings_drawer, "width_changed"):
-            self.settings_drawer.width_changed.connect(self._on_settings_width_changed)
-        if hasattr(self.settings_drawer, "drawer_toggled"):
-            self.settings_drawer.drawer_toggled.connect(self._on_settings_drawer_toggled)
 
         # اتصال سیگنال‌های ناوبری بین محیط گفتگو و صفحه آزمون تعیین سطح
         self.settings_drawer.assessment_requested.connect(self._toggle_assessment_view)
@@ -694,17 +1682,23 @@ class MainWindow(QWidget):
         else:
             self._show_assessment_view()
 
+    def _set_assessment_btn_active(self, active: bool):
+        if hasattr(self, "btn_assessment"):
+            self.btn_assessment.setProperty("active", "true" if active else "false")
+            self.btn_assessment.style().unpolish(self.btn_assessment)
+            self.btn_assessment.style().polish(self.btn_assessment)
+        if hasattr(self, "settings_drawer"):
+            self.settings_drawer.set_assessment_active(active)
+
     def _show_assessment_view(self):
         """نمایش صفحه آزمون تعیین سطح و فعال‌سازی نشانگر خطی آیکون آن"""
         self.central_stack.setCurrentWidget(self.assessment_panel)
-        if hasattr(self, "settings_drawer"):
-            self.settings_drawer.set_assessment_active(True)
+        self._set_assessment_btn_active(True)
 
     def _show_chat_view(self):
         """بازگشت به محیط اصلی گفتگو و غیرفعال‌سازی نشانگر خطی آیکون آزمون"""
         self.central_stack.setCurrentWidget(self.chat_wrapper)
-        if hasattr(self, "settings_drawer"):
-            self.settings_drawer.set_assessment_active(False)
+        self._set_assessment_btn_active(False)
 
     def _on_sidebar_chat_selected(self, chat_dict: dict):
         """
@@ -876,20 +1870,39 @@ class MainWindow(QWidget):
 
         self._apply_styles(actual_font_name, px_size, custom_font)
 
+    def _update_activity_bar_icons(self, theme_mode: str, accent_hex: str) -> None:
+        """به‌روزرسانی پویا و لحظه‌ای تمام آیکون‌های Activity Bar (آزمون، مدیریت افزونه‌ها، آپدیت، داک سبز و تنظیمات)."""
+        resolved_mode = storage.resolve_theme(theme_mode)
+        if hasattr(self, "btn_assessment"):
+            self.btn_assessment.setIcon(get_theme_icon("assessment.svg", resolved_mode))
+        if hasattr(self, "btn_plugins_manager"):
+            self.btn_plugins_manager.setIcon(_get_plugins_manager_icon(resolved_mode))
+        if hasattr(self, "update_nav_btn"):
+            self.update_nav_btn.setIcon(_get_update_nav_icon(resolved_mode))
+        if hasattr(self, "btn_settings_toggle"):
+            self.btn_settings_toggle.setIcon(get_theme_icon("Settings.svg", resolved_mode))
+
+        for pid, btn in self._plugin_dock_buttons.items():
+            rec = self.plugin_manager.get_plugin(pid)
+            if rec is not None:
+                btn.setIcon(load_plugin_record_icon(rec, accent_hex, size=24))
+
     def _apply_styles(self, font_family: str, px_size: int, base_font: QFont = None):
         # دریافت مستقیم تم نهایی (dark یا light) و رنگ مکمل از تابع متمرکز در storage
         actual_theme, accent_color = storage.get_effective_theme_settings()
+        self._last_applied_effective_theme = actual_theme
+
+        th = THEMES.get(actual_theme, THEMES["dark"])
+        ac = ACCENTS.get(accent_color, ACCENTS["red"])
 
         self.title_bar.update_icons(actual_theme)
         if hasattr(self, 'sidebar'):
             self.sidebar.update_icons(actual_theme)
         if hasattr(self, 'settings_drawer'):
             self.settings_drawer.update_icons(actual_theme)
+        self._update_activity_bar_icons(actual_theme, ac["base"])
 
         base_stylesheet = build_stylesheet(font_family, px_size, actual_theme, accent_color)
-
-        th = THEMES.get(actual_theme, THEMES["dark"])
-        ac = ACCENTS.get(accent_color, ACCENTS["red"])
 
         extra_stylesheet = f"""
             QFrame#mainContainer {{
@@ -928,13 +1941,28 @@ class MainWindow(QWidget):
                 border-top-left-radius: 8px;
             }}
 
-            /* استایل پنل تنظیمات بدون محدودیت min-width یا max-width ثابت جهت رشد پویا */
-            QFrame#settingsPanel {{
+            /* نوار عمودی سمت چپ (Activity Bar) */
+            QFrame#activityBar {{
+                background-color: {th['bg']};
+                border: none;
+                border-right: 1px solid {th['border']};
+                border-bottom-left-radius: 8px;
+            }}
+
+            /* میزبان کشویی واحد سمت چپ بدون محدودیت min-width یا max-width ثابت جهت رشد پویا */
+            QFrame#leftDrawerHost {{
                 background-color: {th['bg']};
                 border: none;
                 border-right: 1px solid {th['border']};
                 border-radius: 0px;
-                border-bottom-left-radius: 8px;
+            }}
+
+            QFrame#settingsPanel,
+            QFrame#pluginsPanel,
+            QFrame#updatePanel,
+            QFrame#pluginHostPage {{
+                background-color: transparent;
+                border: none;
             }}
 
             QFrame#settingsPanel > QWidget {{
@@ -942,18 +1970,28 @@ class MainWindow(QWidget):
             }}
 
             QPushButton#settingsToggleBtn,
-            QPushButton#assessmentToggleBtn {{
+            QPushButton#assessmentToggleBtn,
+            QPushButton#pluginsManagerBtn,
+            QPushButton#updateNavBtn,
+            QPushButton#pluginDockBtn {{
                 background-color: transparent;
                 color: {th['muted']};
-                font-size: 22px;
+                font-size: 20px;
                 border: none;
                 border-radius: 0px;
             }}
             QPushButton#settingsToggleBtn:hover,
-            QPushButton#assessmentToggleBtn:hover {{
+            QPushButton#assessmentToggleBtn:hover,
+            QPushButton#pluginsManagerBtn:hover,
+            QPushButton#updateNavBtn:hover,
+            QPushButton#pluginDockBtn:hover {{
                 background-color: {th['hover']};
             }}
-            QPushButton#assessmentToggleBtn[active="true"] {{
+            QPushButton#settingsToggleBtn[active="true"],
+            QPushButton#assessmentToggleBtn[active="true"],
+            QPushButton#pluginsManagerBtn[active="true"],
+            QPushButton#updateNavBtn[active="true"],
+            QPushButton#pluginDockBtn[active="true"] {{
                 background-color: {th['hover']};
                 border-left: 3px solid {ac['base']};
             }}
@@ -986,28 +2024,51 @@ class MainWindow(QWidget):
         self.setStyleSheet(base_stylesheet + extra_stylesheet)
 
         # اطمینان از اینکه تمامی کمبوباکس‌ها و لیست‌های بازشونده دارای pointSize معتبر هستند
-        # (رفع قطعی هشدار QFont::setPointSize: Point size <= 0 (-1) هنگام باز شدن منوهای QComboBox)
         if base_font is not None:
             for combo in self.findChildren(QComboBox):
                 combo.setFont(base_font)
                 if combo.view():
                     combo.view().setFont(base_font)
 
-        # پس از تغییر اندازه فونت یا تم، در صورت باز بودن پنل تنظیمات عرض پویا را مجدداً هماهنگ کن
-        if hasattr(self, "settings_panel") and self.settings_panel is not None:
-            if hasattr(self.settings_panel, "is_expanded") and self.settings_panel.is_expanded():
-                self.settings_panel.sync_width(self.width())
+        # پس از تغییر اندازه فونت یا تم، در صورت باز بودن کشوی سمت چپ عرض پویا را مجدداً هماهنگ کن
+        if self.is_left_drawer_open():
+            self._sync_left_drawer_width(self.width())
 
         if hasattr(self, 'chat_panel'):
             self.chat_panel.reload_chat_settings()
         if hasattr(self, 'assessment_panel'):
             self.assessment_panel.reload_theme()
+        if hasattr(self, 'plugins_panel'):
+            self.plugins_panel.reload_theme()
+        if hasattr(self, 'update_panel'):
+            self.update_panel.apply_theme()
+
+        # اطلاع‌رسانی تغییر تم و رنگ اصلی به تمام افزونه‌های فعال
+        if hasattr(self, "plugin_manager") and self.plugin_manager is not None:
+            self.plugin_manager.notify_theme_changed(self._get_plugin_theme_tokens())
 
     def closeEvent(self, event: QCloseEvent):
         """
-        توقف ایمن تایمرها، لغو درخواست‌های شبکه فعال (از جمله MemorySyncWorker)
-        و اجرای جاروبگر نهایی گفتگوهای بدون پیام هنگام بستن پنجره اصلی برنامه (لایه سوم محافظتی).
+        توقف ایمن تایمرها، لغو درخواست‌های شبکه فعال (از جمله MemorySyncWorker)،
+        تخلیه مرتب تمام افزونه‌های پایتونی و اجرای جاروبگر نهایی گفتگوهای بدون پیام هنگام خروج.
+        در حالت خروج برای اعمال به‌روزرسانی آفلاین، از باز شدن مجدد SQLite جلوگیری می‌شود.
         """
+        # جلوگیری از بسته شدن تصادفی پنجره هنگام مراحل بکاپ‌گیری و Staging پیش از پرتاب اسکریپت آپدیت
+        if self._is_updating and not self._update_launching_exit:
+            event.ignore()
+            return
+
+        if self._update_launching_exit:
+            try:
+                if _ACTIVE_PLUGIN_MANAGER is self.plugin_manager:
+                    _set_global_plugin_manager(None)
+                if hasattr(api_client, "set_active_plugin_manager"):
+                    api_client.set_active_plugin_manager(None)
+            except Exception:
+                pass
+            super().closeEvent(event)
+            return
+
         try:
             if hasattr(self, "theme_timer") and self.theme_timer.isActive():
                 self.theme_timer.stop()
@@ -1022,11 +2083,16 @@ class MainWindow(QWidget):
             if self._memory_sync_worker is not None:
                 self._memory_sync_worker.cancel()
                 if self._memory_sync_worker.isRunning():
-                    # فرصت کوتاه برای خروج تمیز ترد؛ در صورت در انتظار شبکه بودن، جداسازی ایمن از والد
-                    # تا هنگام خروج برنامه کرش QThread: Destroyed while thread is still running رخ ندهد
                     self._memory_sync_worker.wait(250)
                     if self._memory_sync_worker.isRunning():
                         self._memory_sync_worker.setParent(None)
+            # تخلیه ایمن تمام افزونه‌های فعال پیش از بسته شدن پنجره
+            if hasattr(self, "plugin_manager") and self.plugin_manager is not None:
+                self.plugin_manager.unload_all_plugins()
+                if _ACTIVE_PLUGIN_MANAGER is self.plugin_manager:
+                    _set_global_plugin_manager(None)
+                if hasattr(api_client, "set_active_plugin_manager"):
+                    api_client.set_active_plugin_manager(None)
             # پاکسازی تمام رکوردهای بدون پیام باقی‌مانده در دیتابیس تا در اجرای بعدی سایدبار کاملاً تمیز بارگذاری شود
             storage.cleanup_empty_chats()
         except Exception:

@@ -4,6 +4,8 @@
 ارتباط با سرویس‌های هوش مصنوعی، پشتیبانی از ساختار چندوجهی (Multimodal File & Image Payload)،
 پردازش مجدد چندحالته (Multi-Mode Regeneration: normal, longer, shorter, creative, focused)،
 کنترل شرطی تزریق پروفایل مهارتی ۵ سطحی (include_skill_profile) و حافظه بلندمدت میان‌چتی (include_memory)،
+اعمال ایمن هوک‌های گفتگو (`chat_hook`: modify_system_prompt, on_before_send, on_after_response) و
+تجمیع و اجرای ابزارهای هوش مصنوعی (`ai_tool`) افزونه‌های پایتونی از طریق `plugin_manager`،
 موتور ساب‌ایجنت حافظه بلندمدت میان‌چتی (_sanitize_messages_for_memory, update_user_memory, MemorySyncWorker با صف‌بندی ایمن)،
 موتور ارزیاب آزمون هوشمند تعیین سطح ۵ سطحی (evaluate_skill_assessment و AssessmentWorker)
 همراه با اعتبارسنجی ظرفیت (حداکثر ۱ زبان، حداکثر ۳ مهارت، سقف ۲۵ سوال)، فشرده‌سازی Payload
@@ -36,6 +38,7 @@ from core.prompts import (
     strip_skill_profile_from_prompt,
     format_user_memory_block,
     strip_user_memory_from_prompt,
+    apply_plugin_system_prompt_hooks,
 )
 from data import storage
 
@@ -77,6 +80,21 @@ except ImportError:
 _main_client = None
 _cheap_client = None
 _groq_client = None
+
+# رفرنس فعال PluginManager ثبت‌شده توسط MainWindow برای اعمال خودکار هوک‌ها و ابزارها در چت
+_active_plugin_manager: Optional[Any] = None
+_MAX_PLUGIN_TOOL_ROUNDS: int = 4
+
+
+def set_active_plugin_manager(plugin_manager: Optional[Any]) -> None:
+    """ثبت یا حذف نمونه فعال `PluginManager` جهت استفاده پیش‌فرض در درخواست‌های گفتگو."""
+    global _active_plugin_manager
+    _active_plugin_manager = plugin_manager
+
+
+def get_active_plugin_manager() -> Optional[Any]:
+    """واکشی نمونه فعال `PluginManager` ثبت‌شده در لایه API."""
+    return _active_plugin_manager
 
 
 def init_clients():
@@ -431,22 +449,269 @@ def _prepare_messages_for_api(messages: List[Dict[str, Any]]) -> Tuple[List[Dict
     return api_ready, has_images
 
 
+def _resolve_plugin_manager(plugin_manager: Optional[Any]) -> Optional[Any]:
+    """تعیین نمونه معتبر `PluginManager` (اولویت با آرگومان صریح؛ در صورت None استفاده از نمونه فعال ثبت‌شده)."""
+    if plugin_manager is False:
+        return None
+    if plugin_manager is not None:
+        return plugin_manager
+    return _active_plugin_manager
+
+
+def _apply_plugin_system_prompt_to_messages(
+    messages: List[Dict[str, Any]],
+    plugin_manager: Optional[Any]
+) -> List[Dict[str, Any]]:
+    """
+    اعمال ایمن هوک‌های `modify_system_prompt` افزونه‌های فعال روی اولین پیام سیستمی گفتگو،
+    پس از ترکیب دستورالعمل پایه، `<user_skill_profile>` و `<user_memory>`.
+    """
+    if not messages or plugin_manager is None:
+        return messages
+
+    updated = [dict(m) for m in messages]
+    for msg in updated:
+        if msg.get("role") == "system":
+            curr_content = str(msg.get("content", "") or "")
+            msg["content"] = apply_plugin_system_prompt_hooks(curr_content, plugin_manager)
+            break
+    return updated
+
+
+def _apply_plugin_before_send_to_messages(
+    messages: List[Dict[str, Any]],
+    plugin_manager: Optional[Any]
+) -> List[Dict[str, Any]]:
+    """
+    عبور آخرین پیام کاربر در آرایه درخواست (چه متنی و چه چندوجهی) از `plugin_manager.apply_before_send_hooks`
+    پیش از ارسال نهایی به مدل هوش مصنوعی، با محافظت کامل در برابر خطا.
+    """
+    if not messages or plugin_manager is None or not hasattr(plugin_manager, "apply_before_send_hooks"):
+        return messages
+
+    updated = [dict(m) for m in messages]
+    for idx in range(len(updated) - 1, -1, -1):
+        msg = updated[idx]
+        if msg.get("role") != "user":
+            continue
+
+        content = msg.get("content", "")
+        try:
+            if isinstance(content, list):
+                new_parts = []
+                hook_applied = False
+                for part in content:
+                    if (
+                        not hook_applied
+                        and isinstance(part, dict)
+                        and part.get("type") == "text"
+                    ):
+                        part_copy = dict(part)
+                        orig_text = str(part_copy.get("text", "") or "")
+                        modified_text = plugin_manager.apply_before_send_hooks(orig_text)
+                        part_copy["text"] = modified_text if isinstance(modified_text, str) else orig_text
+                        new_parts.append(part_copy)
+                        hook_applied = True
+                    else:
+                        new_parts.append(dict(part) if isinstance(part, dict) else part)
+                msg["content"] = new_parts
+            else:
+                orig_text = str(content or "")
+                modified_text = plugin_manager.apply_before_send_hooks(orig_text)
+                msg["content"] = modified_text if isinstance(modified_text, str) else orig_text
+        except Exception:
+            traceback.print_exc()
+        break
+
+    return updated
+
+
+def _apply_plugin_after_response(
+    response_text: str,
+    plugin_manager: Optional[Any]
+) -> str:
+    """عبور پاسخ نهایی مدل از `plugin_manager.apply_after_response_hooks` پیش از تحویل به رابط کاربری."""
+    base_text = str(response_text or "")
+    if plugin_manager is None or not hasattr(plugin_manager, "apply_after_response_hooks"):
+        return base_text
+    try:
+        modified = plugin_manager.apply_after_response_hooks(base_text)
+        if isinstance(modified, str):
+            return modified
+    except Exception:
+        traceback.print_exc()
+    return base_text
+
+
+def _collect_plugin_ai_tools(plugin_manager: Optional[Any]) -> List[Dict[str, Any]]:
+    """دریافت ایمن تعاریف ابزارهای `ai_tool` از افزونه‌های فعال برای الحاق به درخواست مدل."""
+    if plugin_manager is None or not hasattr(plugin_manager, "collect_ai_tools"):
+        return []
+    try:
+        tools = plugin_manager.collect_ai_tools()
+        if isinstance(tools, list):
+            return [t for t in tools if isinstance(t, dict)]
+    except Exception:
+        traceback.print_exc()
+    return []
+
+
+def _execute_plugin_ai_tool_safely(
+    plugin_manager: Optional[Any],
+    tool_name: str,
+    raw_arguments: Any
+) -> str:
+    """
+    پارس ایمن آرگومان‌های ابزار و مسیریابی اجرای آن به `plugin_manager.execute_ai_tool`.
+    در صورت هرگونه خطا، به‌جای متوقف کردن گفتگو یک پیام خطای متنی ایمن برای بازگشت به مدل تولید می‌کند.
+    """
+    clean_name = str(tool_name or "").strip()
+    if not clean_name:
+        return "خطا: نام ابزار فراخوانی‌شده توسط مدل نامعتبر است."
+
+    parsed_args: Dict[str, Any] = {}
+    if isinstance(raw_arguments, dict):
+        parsed_args = raw_arguments
+    elif isinstance(raw_arguments, str) and raw_arguments.strip():
+        try:
+            loaded = json.loads(raw_arguments)
+            parsed_args = loaded if isinstance(loaded, dict) else {"value": loaded}
+        except Exception as parse_err:
+            return f"خطا در تفسیر آرگومان‌های JSON ابزار '{clean_name}': {parse_err}"
+
+    if plugin_manager is None or not hasattr(plugin_manager, "execute_ai_tool"):
+        return f"خطا: ابزار '{clean_name}' در دسترس نیست."
+
+    try:
+        if hasattr(plugin_manager, "has_ai_tool") and not plugin_manager.has_ai_tool(clean_name):
+            return f"خطا: ابزار '{clean_name}' در میان افزونه‌های فعال ثبت نشده است."
+        result = plugin_manager.execute_ai_tool(clean_name, parsed_args)
+        return str(result if result is not None else "")
+    except Exception as exc:
+        traceback.print_exc()
+        return f"خطای کنترل‌شده هنگام اجرای ابزار '{clean_name}': {exc}"
+
+
+def _serialize_tool_calls_for_message(tool_calls: Any) -> List[Dict[str, Any]]:
+    """تبدیل اشیای `tool_calls` پاسخ OpenAI/Groq به دیکشنری‌های استاندارد قابل ارسال در دور بعدی مکالمه."""
+    serialized: List[Dict[str, Any]] = []
+    for idx, tc in enumerate(tool_calls or []):
+        tc_id = str(getattr(tc, "id", "") or f"plugin_call_{idx}")
+        tc_type = str(getattr(tc, "type", "function") or "function")
+        func_obj = getattr(tc, "function", None)
+        func_name = str(getattr(func_obj, "name", "") or "")
+        func_args = getattr(func_obj, "arguments", "{}")
+        if not isinstance(func_args, str):
+            try:
+                func_args = json.dumps(func_args, ensure_ascii=False)
+            except Exception:
+                func_args = "{}"
+        serialized.append({
+            "id": tc_id,
+            "type": tc_type,
+            "function": {
+                "name": func_name,
+                "arguments": func_args,
+            },
+        })
+    return serialized
+
+
+def _execute_completion_with_plugin_tools(
+    client: Any,
+    request_kwargs: Dict[str, Any],
+    plugin_manager: Optional[Any],
+    plugin_tools: List[Dict[str, Any]],
+) -> str:
+    """
+    ارسال درخواست تکمیل گفتگو با پشتیبانی کامل و تاب‌آور از فراخوانی ابزارهای `ai_tool` افزونه‌ها:
+    - در صورت نبود ابزار افزونه، درخواست استاندارد بدون پارامتر `tools` ارسال می‌شود.
+    - در صورت عدم پشتیبانی مدل انتخاب‌شده از Function Calling، به‌صورت خودکار بدون ابزار تکرار می‌گردد.
+    - هنگام دریافت `tool_calls` از مدل، ابزارهای افزونه تا سقف `_MAX_PLUGIN_TOOL_ROUNDS` دور
+      به‌صورت ایزوله اجرا شده و خروجی (یا پیام خطای متنی ایمن) برای تکمیل پاسخ به مدل برگردانده می‌شود.
+    """
+    if not plugin_tools:
+        response = client.chat.completions.create(**request_kwargs)
+        return response.choices[0].message.content or ""
+
+    conversation_msgs: List[Dict[str, Any]] = list(request_kwargs.get("messages", []))
+    tool_kwargs = dict(request_kwargs)
+    tool_kwargs["messages"] = conversation_msgs
+    tool_kwargs["tools"] = plugin_tools
+    tool_kwargs["tool_choice"] = "auto"
+
+    try:
+        response = client.chat.completions.create(**tool_kwargs)
+    except Exception as first_err:
+        err_lower = str(first_err).lower()
+        # پشتیبان ایمن: اگر مدل فعلی از Function Calling / tools پشتیبانی نمی‌کند، چت بدون ابزار ادامه یابد
+        if any(tok in err_lower for tok in ("tool", "function", "tool_choice", "not supported", "unsupported")):
+            fallback_kwargs = dict(request_kwargs)
+            fallback_kwargs["messages"] = conversation_msgs
+            response = client.chat.completions.create(**fallback_kwargs)
+            return response.choices[0].message.content or ""
+        raise
+
+    assistant_msg = response.choices[0].message
+    rounds = 0
+
+    while getattr(assistant_msg, "tool_calls", None) and rounds < _MAX_PLUGIN_TOOL_ROUNDS:
+        tool_calls = assistant_msg.tool_calls
+        serialized_calls = _serialize_tool_calls_for_message(tool_calls)
+
+        conversation_msgs.append({
+            "role": "assistant",
+            "content": assistant_msg.content or "",
+            "tool_calls": serialized_calls,
+        })
+
+        for call_dict in serialized_calls:
+            call_id = call_dict["id"]
+            tool_name = call_dict["function"]["name"]
+            raw_args = call_dict["function"]["arguments"]
+
+            tool_output = _execute_plugin_ai_tool_safely(plugin_manager, tool_name, raw_args)
+            conversation_msgs.append({
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": tool_name,
+                "content": tool_output,
+            })
+
+        rounds += 1
+        next_kwargs = dict(request_kwargs)
+        next_kwargs["messages"] = conversation_msgs
+        if rounds < _MAX_PLUGIN_TOOL_ROUNDS:
+            next_kwargs["tools"] = plugin_tools
+            next_kwargs["tool_choice"] = "auto"
+
+        response = client.chat.completions.create(**next_kwargs)
+        assistant_msg = response.choices[0].message
+
+    return assistant_msg.content or ""
+
+
 def get_chat_response(
     messages: list,
     model_id: str,
     regen_mode: str = "normal",
     include_skill_profile: bool = True,
-    include_memory: bool = True
+    include_memory: bool = True,
+    plugin_manager: Optional[Any] = None,
 ) -> Tuple[bool, str]:
     """
     ارسال مکالمه به مدل انتخاب‌شده با مسیریابی هوشمند (سرور اصلی vs Groq)،
     تزریق شرطی و مستقل `<user_skill_profile>` (`include_skill_profile`) و
     حافظه بلندمدت میان‌چتی `<user_memory>` با اولویت قطعی پارامتر `include_memory`
     برای هر دو جریان پیام جدید و بازتولید پاسخ (Regenerate)،
+    اعمال ایمن هوک‌های گفتگو (`modify_system_prompt`، `on_before_send`، `on_after_response`)
+    و تجمیع/اجرای ابزارهای `ai_tool` افزونه‌های فعال از طریق `plugin_manager`،
     پشتیبانی از پیام‌های چندوجهی (تصویر و فایل)
     و اعمال پویای حالت پردازش مجدد ۵ حالته (`regen_mode`).
     """
     try:
+        active_pm = _resolve_plugin_manager(plugin_manager)
+
         # ۱. اعمال شرط صریح تزریق یا پاکسازی پروفایل آزمون تعیین سطح (<user_skill_profile>)
         enriched_msgs = _inject_saved_skill_profile_into_messages(
             messages,
@@ -459,9 +724,17 @@ def get_chat_response(
             include_memory=(include_memory is True)
         )
 
-        # ۳. اعمال حالت پردازش مجدد ۵ حالته و پاکسازی نهایی Payload
+        # ۳. اعمال ایمن هوک‌های modify_system_prompt و on_before_send افزونه‌های فعال (chat_hook)
+        if active_pm is not None:
+            enriched_msgs = _apply_plugin_system_prompt_to_messages(enriched_msgs, active_pm)
+            enriched_msgs = _apply_plugin_before_send_to_messages(enriched_msgs, active_pm)
+
+        # ۴. اعمال حالت پردازش مجدد ۵ حالته و پاکسازی نهایی Payload
         final_msgs, dynamic_temp = _apply_regeneration_mode(enriched_msgs, regen_mode=regen_mode)
         clean_msgs, has_images = _prepare_messages_for_api(final_msgs)
+
+        # ۵. تجمیع ابزارهای ai_tool افزونه‌های فعال (در صورت وجود)
+        plugin_tools = _collect_plugin_ai_tools(active_pm)
 
         # حفظ سقف کامل 4096 توکن در تمامی حالت‌ها (از جمله shorter) برای حفظ سلامت JSONهای Generative UI
         request_kwargs: Dict[str, Any] = {
@@ -483,16 +756,20 @@ def get_chat_response(
                     "مدل انتخاب‌شده (GPT OSS 120 روی Groq) از تحلیل مستقیم تصویر پشتیبانی نمی‌کند.\n"
                     "لطفاً برای ارسال تصویر یا اسکرین‌شات، یکی از مدل‌های چندوجهی مانند GPT، Gemini یا Claude را انتخاب کنید."
                 )
-            response = _groq_client.chat.completions.create(**request_kwargs)
-            content = response.choices[0].message.content or ""
+            content = _execute_completion_with_plugin_tools(
+                _groq_client, request_kwargs, active_pm, plugin_tools
+            )
+            content = _apply_plugin_after_response(content, active_pm)
             return True, content
 
         # مسیریابی به سرور اصلی (GapGPT / OpenAI-Compatible)
         if not _main_client:
             return False, "کلید API سرور اصلی تنظیم نشده است. لطفاً از بخش تنظیمات کلید دسترسی خود را وارد کنید."
 
-        response = _main_client.chat.completions.create(**request_kwargs)
-        content = response.choices[0].message.content or ""
+        content = _execute_completion_with_plugin_tools(
+            _main_client, request_kwargs, active_pm, plugin_tools
+        )
+        content = _apply_plugin_after_response(content, active_pm)
         return True, content
 
     except Exception as e:
@@ -509,8 +786,8 @@ def get_chat_response(
 class ChatWorker(QThread):
     """
     ورکر استاندارد پردازش گفتگوی عادی در پس‌زمینه با پشتیبانی از پارامترهای
-    `regen_mode`، `include_skill_profile: bool = True` و `include_memory: bool = True`
-    (با اولویت قطعی کنترل اختصاصی حافظه هر گفتگو و حفظ کامل سازگاری معکوس).
+    `regen_mode`، `include_skill_profile: bool = True`، `include_memory: bool = True`
+    و `plugin_manager=None` (با اولویت قطعی کنترل اختصاصی حافظه هر گفتگو و حفظ کامل سازگاری معکوس).
     """
     result_ready = Signal(bool, str)  # (success, content_or_error)
 
@@ -521,7 +798,8 @@ class ChatWorker(QThread):
         parent=None,
         regen_mode: str = "normal",
         include_skill_profile: bool = True,
-        include_memory: bool = True
+        include_memory: bool = True,
+        plugin_manager: Optional[Any] = None,
     ):
         super().__init__(parent)
         self.messages = [dict(m) for m in messages] if messages else []
@@ -529,6 +807,7 @@ class ChatWorker(QThread):
         self.regen_mode = str(regen_mode or "normal").strip().lower()
         self.include_skill_profile = bool(include_skill_profile)
         self.include_memory = bool(include_memory)
+        self.plugin_manager = plugin_manager
         self._is_cancelled = False
 
     def cancel(self):
@@ -544,7 +823,8 @@ class ChatWorker(QThread):
                 self.model_id,
                 regen_mode=self.regen_mode,
                 include_skill_profile=self.include_skill_profile,
-                include_memory=self.include_memory
+                include_memory=self.include_memory,
+                plugin_manager=self.plugin_manager,
             )
         except Exception as e:
             traceback.print_exc()

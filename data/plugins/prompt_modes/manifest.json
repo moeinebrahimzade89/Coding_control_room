@@ -1,0 +1,9 @@
+{
+"id": "prompt_modes",
+"name": "حالت مربی تخصصی و اسلش‌کامندها",
+"version": "1.0.0",
+"author": "CCR Official",
+"description": "انتخاب شخصیت مربی هوش مصنوعی برای گفتگوها و تبدیل میان‌برهای اسلش‌کامند (مانند /review و /debug) به پرامپت‌های مهندسی‌شده",
+"entry": "plugin.py",
+"capabilities": ["chat_hook", "settings_widget"]
+}
