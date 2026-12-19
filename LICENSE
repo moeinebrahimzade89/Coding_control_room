@@ -1,9 +1,10 @@
-# PROJECT RESTRICTED SOURCE LICENSE (PRSL)
-## Version 1.0
+PROJECT RESTRICTED SOURCE LICENSE (PRSL)
 
-Copyright (c) [YEAR] [COPYRIGHT HOLDER]
+Version 1.0
 
-Project Name: [PROJECT NAME]
+Copyright (c) 2026 Moein Ebrahimzade
+
+Project Name: CCR
 
 All rights reserved.
 
@@ -13,148 +14,173 @@ By accessing, downloading, installing, executing, modifying, or otherwise using 
 
 If you do not agree with these terms, you are not permitted to use, modify, or distribute the software.
 
----
-
-## 1. Definitions
+1. Definitions
 
 For the purposes of this agreement:
 
-**1.1. Software:** Refers to the original project, including its source code, object code, executable files, scripts, architecture, documentation, interface designs, graphics, assets, and other materials distributed by the Copyright Holder.
+1.1. Software: Refers to the original project, including its source code, object code, executable files, scripts, architecture, documentation, interface designs, graphics, assets, and other materials distributed by the Copyright Holder.
 
-**1.2. Copyright Holder:** Refers to [COPYRIGHT HOLDER], the original owner or authorized rights holder of the Software.
+1.2. Copyright Holder: Refers to Moein Ebrahimzade, the original owner or authorized rights holder of the Software.
 
-**1.3. User:** Any individual or entity accessing, downloading, installing, or using the Software.
+1.3. User: Any individual or entity accessing, downloading, installing, or using the Software.
 
-**1.4. Modification:** Any alteration, adaptation, translation, extension, improvement, or derivative work based on the Software or any substantial portion of it.
+1.4. Modification: Any alteration, adaptation, translation, extension, improvement, or derivative work based on the Software or any substantial portion of it.
 
-**1.5. Commercial Use:** Any use intended to generate revenue, financial benefit, business advantage, or other commercial value, whether directly or indirectly.
+1.5. Commercial Use: Any use intended to generate revenue, financial benefit, business advantage, or other commercial value, whether directly or indirectly.
 
-**1.6. Distribution:** Making the Software or any part of it available to another person or entity, whether publicly or privately, for free or for payment.
+1.6. Distribution: Making the Software or any part of it available to another person or entity, whether publicly or privately, for free or for payment.
 
----
-
-## 2. Grant of Limited Personal License
+2. Grant of Limited Personal License
 
 Subject to full compliance with this agreement, the Copyright Holder grants the User a limited, revocable, non-exclusive, non-transferable, non-sublicensable license to:
 
-1. View and inspect the Software's source code.
-2. Download and install the Software.
-3. Execute and use the Software exclusively for personal, private, and non-commercial purposes.
-4. Modify the Software locally for personal experimentation, testing, learning, and private use.
-5. Create private modifications and derivative versions, provided that they are not distributed, published, shared, or commercially exploited.
-6. Report bugs, suggest improvements, and submit proposed changes to the Copyright Holder.
+View and inspect the Software's source code.
+
+Download and install the Software.
+
+Execute and use the Software exclusively for personal, private, and non-commercial purposes, except as expressly permitted under the Educational Exception below.
+
+Modify the Software locally for personal experimentation, testing, learning, and private use.
+
+Create private modifications and derivative versions, provided that they are not distributed, published, shared, or commercially exploited (except as permitted for official contributions under Section 4).
+
+Report bugs, suggest improvements, and submit proposed changes to the Copyright Holder.
+
+Educational Exception (Universities and Schools): As an express exception to the personal and private use limitation in this Section 2, accredited universities, colleges, schools, educators, students, and non-profit academic researchers are permitted to download, install, execute, and use the Software for classroom instruction, coursework, educational demonstrations, and non-commercial academic research, provided that the Software is not used for any commercial purpose, paid service, or commercial product, and is not redistributed outside the educational institution.
 
 This license does not transfer ownership of the Software or any intellectual property rights to the User.
 
----
-
-## 3. Strict Prohibition of Commercial Use
+3. Strict Prohibition of Commercial Use
 
 Commercial use of the Software is strictly prohibited without prior written authorization from the Copyright Holder.
 
 The prohibition includes, but is not limited to:
 
-1. Selling the Software, modified versions, or any substantial portion of its source code.
-2. Using the Software as part of a commercial product, application, service, or platform.
-3. Incorporating any portion of the Software into another commercial or non-commercial project.
-4. Offering the Software as a paid service, hosted service, SaaS product, or subscription-based service.
-5. Using the Software to provide paid services to customers or third parties.
-6. Using the Software to obtain indirect commercial benefits, including through advertising, monetization, or commercial partnerships.
-7. Using the Software as the foundation, framework, or substantial component of a competing product.
-8. Licensing, sublicensing, or otherwise granting commercial usage rights to third parties.
+Selling the Software, modified versions, or any substantial portion of its source code.
+
+Using the Software as part of a commercial product, application, service, or platform.
+
+Incorporating any portion of the Software into another commercial project.
+
+Offering the Software as a paid service, hosted service, SaaS product, or subscription-based service.
+
+Using the Software to provide paid services to customers or third parties.
+
+Using the Software to obtain indirect commercial benefits, including through advertising, monetization, or commercial partnerships.
+
+Using the Software as the foundation, framework, or substantial component of a competing product.
+
+Licensing, sublicensing, or otherwise granting commercial usage rights to third parties.
 
 No commercial rights are granted by implication, estoppel, or otherwise.
 
 Any commercial use requires a separate written agreement signed by the Copyright Holder.
 
----
-
-## 4. Restrictions on Redistribution and Reuse
+4. Restrictions on Redistribution and Reuse
 
 Unless explicitly authorized in writing by the Copyright Holder, the User shall not:
 
-1. Redistribute, republish, mirror, or publicly host the Software or modified versions of it.
-2. Publish modified versions, forks, or derivative works outside the permissions expressly granted by this license.
-3. Copy, extract, reuse, or incorporate any portion of the source code into another independent project.
-4. Reuse individual modules, classes, functions, algorithms, components, or other substantial portions of the Software in another project.
-5. Distribute modified binaries, installers, packages, or executable versions.
-6. Make the Software or its modifications available through another repository, website, application marketplace, or distribution platform.
-7. Remove or alter copyright notices, ownership statements, or license information.
-8. Claim authorship or ownership of the original Software or any portion of it.
+Redistribute, republish, mirror, or publicly host the Software or modified versions of it.
 
-**Private modifications are permitted only for the User's own personal and non-commercial use.** Such modifications must remain private and must not be shared with other individuals or organizations, except for submitting proposed contributions directly to the Copyright Holder.
+Publish modified versions, forks, or derivative works outside the permissions expressly granted by this license.
 
----
+Copy, extract, reuse, or incorporate any portion of the Software or its source code into another independent project, whether commercial or non-commercial.
 
-## 5. Private Modifications and Improvements
+Reuse individual modules, classes, functions, specific code implementations, components, or other substantial portions of the Software in another independent project.
+
+Distribute modified binaries, installers, packages, or executable versions.
+
+Make the Software or its modifications available through another repository, website, application marketplace, or distribution platform.
+
+Remove or alter copyright notices, ownership statements, or license information.
+
+Claim authorship or ownership of the original Software or any portion of it.
+
+Private modifications are permitted only for the User's own personal, educational (under Section 2), and non-commercial use. Such modifications must remain private and must not be shared with other individuals or organizations, except for submitting proposed contributions directly to the Copyright Holder.
+
+Exception for Official Contributions (Forking): Notwithstanding the restrictions in this Section 4, the User is permitted to create a public fork of the official CCR repository on a code-hosting platform (such as GitHub) solely for the purpose of developing, testing, and submitting proposed changes or Pull Requests directly to the official CCR repository. Any such fork must not be marketed, distributed, packaged, or represented as an independent or competing project, and must not be used for any commercial purpose.
+
+5. Private Modifications and Improvements
 
 The User is permitted to modify the Software on their own computer under the following conditions:
 
-1. Modifications must remain private.
-2. Modified versions must not be distributed, published, or made publicly accessible.
-3. Modifications must not be incorporated into independent software projects.
-4. Modifications must not be used for commercial purposes.
-5. The User must not claim ownership of the original Software.
+Modifications must remain private, except as permitted for official contributions under Section 4.
+
+Modified versions must not be distributed, published, or made publicly accessible, except through a contribution fork permitted under Section 4.
+
+Modifications must not be incorporated into independent software projects.
+
+Modifications must not be used for commercial purposes.
+
+The User must not claim ownership of the original Software.
 
 Users are encouraged to report useful improvements, bug fixes, security issues, performance optimizations, and feature suggestions to the Copyright Holder.
 
 The Copyright Holder is under no obligation to accept, implement, or acknowledge any proposed improvement.
 
----
-
-## 6. Contributions to the Project
+6. Contributions to the Project
 
 Contributions are welcome, subject to the following conditions:
 
-1. Contributors must have the legal right to submit their contributions.
-2. Contributors must not submit third-party code or materials without the necessary permissions.
-3. Contributions must comply with this license and the project's contribution guidelines.
-4. Submission of a contribution does not automatically transfer its copyright ownership to the Copyright Holder.
-5. Before any substantial contribution is accepted, the contributor may be required to sign a separate Contributor License Agreement (CLA).
-6. The CLA will establish the Copyright Holder's rights to use, modify, maintain, publish, distribute, and incorporate accepted contributions into the Software.
-7. No contributor is automatically granted the right to independently distribute, commercialize, or reuse the Software as a whole.
+Contributors must have the legal right to submit their contributions.
+
+Contributors must not submit third-party code or materials without the necessary permissions.
+
+Contributions must comply with this license and the project's contribution guidelines.
+
+Submission of a contribution does not automatically transfer its copyright ownership to the Copyright Holder.
+
+License Grant for Contributions: By submitting any contribution (including code, bug fixes, documentation, assets, or suggestions, regardless of size and whether or not a separate CLA is signed) to the Copyright Holder or the official CCR repository, the contributor automatically grants the Copyright Holder a perpetual, irrevocable, worldwide, non-exclusive, royalty-free, transferable, and sublicensable license to use, reproduce, modify, adapt, publish, distribute, display, perform, incorporate into the Software, and relicense such contribution under this license or any other license, including commercial licenses.
+
+At the Copyright Holder's discretion, the contributor may also be required to sign a separate Contributor License Agreement (CLA) before a contribution is accepted.
+
+Where signed, the CLA will further govern the Copyright Holder's rights to use, modify, maintain, publish, distribute, and incorporate accepted contributions into the Software.
+
+No contributor is automatically granted the right to independently distribute, commercialize, or reuse the Software as a whole.
 
 The Copyright Holder reserves the right to reject any contribution for any reason.
 
----
-
-## 7. Intellectual Property and Ownership
+7. Intellectual Property and Ownership
 
 All rights, title, and interest in the original Software remain with the Copyright Holder or their respective rights holders.
 
 Nothing in this license shall be interpreted as:
 
-- A transfer of copyright ownership.
-- A transfer of patent rights.
-- A grant of trademark rights.
-- Permission to use the project's name, logo, or branding.
-- Permission to claim the Software as another person's original work.
+A transfer of copyright ownership.
+
+A transfer of patent rights.
+
+A grant of trademark rights.
+
+Permission to use the project's name, logo, or branding.
+
+Permission to claim the Software as another person's original work.
 
 All rights not expressly granted in this license are reserved.
 
 Third-party components remain subject to their respective licenses and ownership rights.
 
----
-
-## 8. Termination
+8. Termination
 
 This license automatically terminates if the User violates any of its terms.
 
 Upon termination, the User must:
 
-1. Immediately cease all use of the Software.
-2. Stop distributing or making available any unauthorized copies.
-3. Remove unauthorized public copies and distributions under their control.
-4. Cease any unauthorized commercial exploitation.
-5. Comply with any applicable legal obligations arising from the violation.
+Immediately cease all use of the Software.
+
+Stop distributing or making available any unauthorized copies.
+
+Remove unauthorized public copies and distributions under their control.
+
+Cease any unauthorized commercial exploitation.
+
+Comply with any applicable legal obligations arising from the violation.
 
 Termination does not affect any rights or remedies that accrued before termination.
 
 The Copyright Holder reserves all rights to pursue available legal remedies for violations of this agreement.
 
----
-
-## 9. Disclaimer of Warranty
+9. Disclaimer of Warranty
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 
@@ -162,17 +188,13 @@ THE COPYRIGHT HOLDER DISCLAIMS ALL WARRANTIES, INCLUDING BUT NOT LIMITED TO MERC
 
 THE COPYRIGHT HOLDER SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF OR INABILITY TO USE THE SOFTWARE, TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW.
 
----
-
-## 10. Limitation of Liability
+10. Limitation of Liability
 
 To the maximum extent permitted by applicable law, the Copyright Holder shall not be liable for indirect, incidental, special, consequential, or punitive damages, including loss of data, profits, business opportunities, or business interruption.
 
 Nothing in this agreement excludes liability that cannot legally be excluded under applicable law.
 
----
-
-## 11. No Additional Rights
+11. No Additional Rights
 
 No rights are granted beyond those explicitly stated in this license.
 
@@ -180,9 +202,7 @@ The availability of the source code, public access to the repository, or partici
 
 Any exception, additional permission, or commercial license must be provided in writing by the Copyright Holder.
 
----
-
-## 12. Changes to This License
+12. Changes to This License
 
 The Copyright Holder may publish updated versions of this license for future releases of the Software.
 
@@ -190,30 +210,24 @@ Unless expressly agreed otherwise, the license version applicable to a particula
 
 No change to the terms of an already granted license shall be retroactively imposed without a legally valid basis.
 
----
-
-## 13. Governing Law and Jurisdiction
+13. Governing Law and Jurisdiction
 
 This agreement shall be governed by the laws of [COUNTRY / JURISDICTION], without prejudice to mandatory consumer protection or other applicable laws.
 
 Any disputes shall be resolved by the competent courts of [JURISDICTION], subject to applicable mandatory legal provisions.
 
----
-
-## 14. Contact and Permissions
+14. Contact and Permissions
 
 For commercial licensing, additional permissions, legal inquiries, or other licensing requests, contact:
 
-Copyright Holder: [YOUR NAME / ORGANIZATION]
+Copyright Holder: Moein Ebrahimzade
 
-Email: [YOUR EMAIL]
+Email: [YOUR GITHUB EMAIL]
 
-GitHub: [YOUR GITHUB PROFILE]
+GitHub: https://github.com/moein5003-design
 
 Website: [YOUR WEBSITE]
 
----
-
-**END OF LICENSE**
+END OF LICENSE
 
 All rights reserved.
