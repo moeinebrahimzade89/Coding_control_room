@@ -57,6 +57,12 @@ class SidebarController(QObject):
         chat_panel.color_generated.connect(
             lambda chat_id, color: sidebar.update_chat_metadata(chat_id, color_hex=color)
         )
+        if hasattr(chat_panel, "chat_activity_updated"):
+            chat_panel.chat_activity_updated.connect(
+                lambda chat_id, updated_at: sidebar.update_chat_metadata(
+                    chat_id, updated_at=updated_at
+                )
+            )
 
     def refresh_chats(self, select_chat_id: Optional[str] = None) -> None:
         """بازخوانی فهرست سایدبار از SQLite با حفظ انتخاب بصری روی گفتگوی فعال."""
@@ -119,9 +125,13 @@ class SidebarController(QObject):
             traceback.print_exc()
 
     def on_chat_deleted(self, deleted_chat_id: str) -> None:
-        """تخلیه امن پنل گفتگو در صورت حذف گفتگوی باز فعلی."""
-        curr_chat = getattr(self.window.chat_panel, "current_chat", None)
-        if isinstance(curr_chat, dict) and curr_chat.get("id") == deleted_chat_id:
+        """لغو ایمن ورکرها و پاک‌سازی کش گفتگوی حذف‌شده (فعال یا پس‌زمینه) و تخلیه پنل در صورت باز بودن."""
+        chat_panel = getattr(self.window, "chat_panel", None)
+        if chat_panel is not None and hasattr(chat_panel, "cleanup_deleted_chat"):
+            chat_panel.cleanup_deleted_chat(deleted_chat_id)
+
+        curr_chat = getattr(chat_panel, "current_chat", None) if chat_panel is not None else None
+        if isinstance(curr_chat, dict) and str(curr_chat.get("id", "")) == str(deleted_chat_id):
             self.on_new_chat_requested()
 
     def on_chat_renamed(self, chat_id: str, new_title: str) -> None:

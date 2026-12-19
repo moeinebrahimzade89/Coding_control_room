@@ -133,7 +133,7 @@ def compute_backoff_delay(attempt: int, base_delay: float = 0.75, max_delay: flo
 
 def format_chat_error_message(error: Exception) -> str:
     """تبدیل استثنای دریافتی در گفتگوی اصلی به پیام خطای شفاف فارسی (بدون افشای کلید API)."""
-    safe_err = mask_sensitive_text(str(error))
+    safe_err = mask_sensitive_text(str(error)).strip()
     if is_vision_unsupported_error(safe_err):
         return (
             "مدل هوش مصنوعی انتخاب‌شده از ورودی تصویر پشتیبانی نمی‌کند.\n"
@@ -141,8 +141,15 @@ def format_chat_error_message(error: Exception) -> str:
         )
 
     code = extract_status_code(error)
-    if code in _HTTP_STATUS_MESSAGES_FA and not safe_err.strip():
-        return _HTTP_STATUS_MESSAGES_FA[code]
+    if code in _HTTP_STATUS_MESSAGES_FA:
+        fa_msg = _HTTP_STATUS_MESSAGES_FA[code]
+        if not safe_err:
+            return fa_msg
+        detail = safe_err if len(safe_err) <= 280 else (safe_err[:277].rstrip() + "...")
+        return f"{fa_msg}\n\nجزئیات فنی: {detail}"
+
+    if not safe_err:
+        return "خطای نامشخص در دریافت پاسخ از سرویس هوش مصنوعی رخ داد."
 
     return f"خطا در دریافت پاسخ از سرویس هوش مصنوعی:\n{safe_err}"
 

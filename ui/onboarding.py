@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -32,7 +32,15 @@ from data import storage
 class CustomWarningBox(QDialog):
     """یک دیالوگ خطای سفارشی و مدرن برای جایگزینی QMessageBox پیش‌فرض"""
 
-    def __init__(self, title: str, message: str, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        title: str,
+        message: str,
+        parent: Optional[QWidget] = None,
+        *,
+        theme_mode: str = "dark",
+        accent_hex: str = "#e5383b",
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setMinimumWidth(350)
@@ -42,33 +50,45 @@ class CustomWarningBox(QDialog):
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
+        resolved_mode = storage.resolve_theme(theme_mode)
+        is_dark = resolved_mode == "dark"
+        accent_q = QColor(accent_hex)
+        if not accent_q.isValid():
+            accent_q = QColor("#e5383b")
+        accent_base = accent_q.name()
+        accent_hover = accent_q.darker(115).name()
+
+        bg_color = "#2a2a2a" if is_dark else "#ffffff"
+        text_color = "#ffffff" if is_dark else "#1f2937"
+        title_color = "#ffc300" if is_dark else "#b45309"
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
 
         frame = QFrame(self)
-        frame.setStyleSheet("""
-            QFrame {
-                background-color: #2a2a2a;
-                border: 2px solid #e5383b;
+        frame.setStyleSheet(f"""
+            QFrame {{
+                background-color: {bg_color};
+                border: 2px solid {accent_base};
                 border-radius: 10px;
-            }
-            QLabel {
-                color: #ffffff;
+            }}
+            QLabel {{
+                color: {text_color};
                 font-size: 14px;
                 border: none;
-            }
-            QPushButton {
-                background-color: #e5383b;
+            }}
+            QPushButton {{
+                background-color: {accent_base};
                 color: white;
                 border: none;
                 border-radius: 6px;
                 padding: 8px 25px;
                 font-weight: bold;
                 font-size: 14px;
-            }
-            QPushButton:hover {
-                background-color: #ba1826;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {accent_hover};
+            }}
         """)
 
         # اضافه کردن سایه
@@ -82,7 +102,7 @@ class CustomWarningBox(QDialog):
         frame_layout.setContentsMargins(20, 20, 20, 20)
 
         title_lbl = QLabel(f"⚠️ {title}")
-        title_lbl.setStyleSheet("font-size: 16px; font-weight: bold; color: #ffc300;")
+        title_lbl.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {title_color};")
 
         msg_lbl = QLabel(message)
         msg_lbl.setWordWrap(True)
@@ -106,6 +126,19 @@ class CustomWarningBox(QDialog):
 
 
 class OnboardingWindow(QDialog):
+    _ONBOARDING_COLORS: Tuple[Tuple[str, str, str], ...] = (
+        ("قرمز", "red", "#e5383b"),
+        ("آبی", "blue", "#3b82f6"),
+        ("سبز", "green", "#10b981"),
+        ("نارنجی", "orange", "#f97316"),
+        ("زرد", "yellow", "#eab308"),
+        ("بنفش", "purple", "#a855f7"),
+        ("صورتی", "pink", "#ec4899"),
+        ("مشکی", "black", "#3f3f46"),
+        ("قهوه‌ای", "brown", "#92400e"),
+        ("سرمه‌ای", "navy", "#1e3a8a"),
+    )
+
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("خوش آمدید")
@@ -119,15 +152,59 @@ class OnboardingWindow(QDialog):
         # متغیرهای موقت برای ذخیره انتخاب‌های کاربر
         self.selected_theme: str = "dark"
         self.selected_color: str = "red"
-        self._color_hex_map: Dict[str, str] = {}
+        self._color_hex_map: Dict[str, str] = {
+            key: hex_code for _, key, hex_code in self._ONBOARDING_COLORS
+        }
+        self._tutorial_header_labels: List[QLabel] = []
+        self._tutorial_desc_labels: List[QLabel] = []
 
         self._build_ui()
-        # اعمال تم اولیه (تاریک)
-        self._apply_theme_style("dark")
+        # اعمال یک‌باره تم و رنگ اولیه پس از ساخت تمام اسلایدها
+        self._apply_theme_style()
 
-    def _apply_theme_style(self, mode: str) -> None:
-        """اعمال پویا و لحظه‌ای استایل بر اساس تم انتخابی کاربر"""
-        if mode == "dark":
+    def _get_selected_accent_pair(self) -> Tuple[str, str]:
+        base = self._color_hex_map.get(self.selected_color, "#e5383b")
+        c = QColor(base)
+        if not c.isValid():
+            c = QColor("#e5383b")
+        return c.name(), c.darker(115).name()
+
+    def _refresh_theme_buttons_style(self) -> None:
+        if not hasattr(self, "btn_dark"):
+            return
+        accent_base, _ = self._get_selected_accent_pair()
+        theme_buttons = (
+            ("dark", self.btn_dark, "#2a2a2a", "#ffffff"),
+            ("light", self.btn_light, "#f0f0f0", "#111111"),
+            ("system", self.btn_system, "#2a2a2a", "#ffffff"),
+            ("adaptive", self.btn_adaptive, "#2a2a2a", "#ffffff"),
+        )
+        for btn_mode, btn, bg_hex, fg_hex in theme_buttons:
+            border_css = f"2px solid {accent_base}" if self.selected_theme == btn_mode else "2px solid transparent"
+            btn.setStyleSheet(
+                f"font-size: 16px; background-color: {bg_hex}; color: {fg_hex}; "
+                f"border: {border_css}; border-radius: 10px;"
+            )
+
+    def _refresh_color_buttons_style(self, resolved_mode: Optional[str] = None) -> None:
+        if not hasattr(self, "color_btns"):
+            return
+        eff_mode = resolved_mode or storage.resolve_theme(self.selected_theme)
+        active_border_color = "#ffffff" if eff_mode == "dark" else "#111827"
+        for k, btn in self.color_btns.items():
+            hex_code = self._color_hex_map.get(k, "#e5383b")
+            border_css = f"3px solid {active_border_color}" if k == self.selected_color else "3px solid transparent"
+            btn.setStyleSheet(
+                f"background-color: {hex_code}; color: #ffffff; font-size: 16px; "
+                f"border: {border_css}; border-radius: 6px;"
+            )
+
+    def _apply_theme_style(self, mode: Optional[str] = None) -> None:
+        """اعمال پویا و لحظه‌ای استایل بر اساس تم و رنگ انتخابی کاربر"""
+        resolved_mode = storage.resolve_theme(mode if mode is not None else self.selected_theme)
+        accent_base, accent_hover = self._get_selected_accent_pair()
+
+        if resolved_mode == "dark":
             bg_color = "#1e1e1e"
             panel_color = "#2a2a2a"
             text_color = "#ffffff"
@@ -174,12 +251,12 @@ class OnboardingWindow(QDialog):
                 background-color: {border_color};
             }}
             QPushButton#primaryBtn {{
-                background-color: #e5383b;
+                background-color: {accent_base};
                 color: white;
                 border: none;
             }}
             QPushButton#primaryBtn:hover {{
-                background-color: #ba1826;
+                background-color: {accent_hover};
             }}
             QLineEdit {{
                 background-color: {panel_color};
@@ -190,9 +267,17 @@ class OnboardingWindow(QDialog):
                 font-size: 14px;
             }}
             QLineEdit:focus {{
-                border: 1px solid #e5383b;
+                border: 1px solid {accent_base};
             }}
         """)
+
+        for h_lbl in self._tutorial_header_labels:
+            h_lbl.setStyleSheet(f"font-weight: bold; font-size: 16px; color: {accent_base};")
+        for d_lbl in self._tutorial_desc_labels:
+            d_lbl.setStyleSheet(f"color: {subtext_color}; font-size: 14px;")
+
+        self._refresh_theme_buttons_style()
+        self._refresh_color_buttons_style(resolved_mode)
 
     @staticmethod
     def _center_widget(inner_widget: QWidget) -> QHBoxLayout:
@@ -380,15 +465,58 @@ class OnboardingWindow(QDialog):
         layout.addStretch(1)
         return widget
 
+    def _select_theme(self, mode: str) -> None:
+        self.selected_theme = mode
+        # استفاده از تابع متمرکز در storage برای محاسبه تم واقعی (حذف کد تکراری)
+        preview_mode = storage.resolve_theme(mode)
+        self._apply_theme_style(preview_mode)
+
+    # ==========================================
+    # اسلاید ۲: انتخاب رنگ سیستم
+    # ==========================================
+    def _build_color_slide(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+
+        title = QLabel("قدم دوم: رنگ سیستم")
+        title.setObjectName("titleLabel")
+        subtitle = QLabel("رنگ اصلی دکمه‌ها و المان‌های برنامه را انتخاب کنید.")
+        subtitle.setObjectName("subtitleLabel")
+
+        layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(subtitle, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addStretch(1)
+
+        grid = QGridLayout()
+        grid.setSpacing(10)
+
+        self.color_btns: Dict[str, QPushButton] = {}
+        row, col = 0, 0
+        for name, key, hex_code in self._ONBOARDING_COLORS:
+            btn = QPushButton(name)
+            btn.setFixedSize(110, 55)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._color_hex_map[key] = hex_code
+            btn.clicked.connect(lambda checked=False, k=key, b=btn: self._select_color(k, b))
+            grid.addWidget(btn, row, col)
+            self.color_btns[key] = btn
+
+            col += 1
+            if col > 4:  # تنظیم برای ۵ ستون و ۲ ردیف
+                col = 0
+                row += 1
+
+        grid_widget = QWidget()
+        grid_widget.setLayout(grid)
+
+        layout.addLayout(self._center_widget(grid_widget))
+        layout.addStretch(1)
+        return widget
+
     def _select_color(self, key: str, active_btn: Optional[QPushButton] = None) -> None:
+        _ = active_btn
         self.selected_color = key
-        for k, btn in self.color_btns.items():
-            hex_code = self._color_hex_map.get(k, "#e5383b")
-            border_css = "3px solid #ffffff" if k == key else "3px solid transparent"
-            btn.setStyleSheet(
-                f"background-color: {hex_code}; color: #ffffff; font-size: 16px; "
-                f"border: {border_css}; border-radius: 6px;"
-            )
+        self._apply_theme_style()
 
     # ==========================================
     # اسلاید ۳: کلیدهای API
@@ -459,11 +587,11 @@ class OnboardingWindow(QDialog):
         row = 0
         for header, desc in tutorials:
             h_lbl = QLabel(header)
-            h_lbl.setStyleSheet("font-weight: bold; font-size: 16px; color: #e5383b;")
-
             d_lbl = QLabel(desc)
             d_lbl.setWordWrap(True)
-            d_lbl.setStyleSheet("color: #888888; font-size: 14px;")
+
+            self._tutorial_header_labels.append(h_lbl)
+            self._tutorial_desc_labels.append(d_lbl)
 
             grid.addWidget(
                 h_lbl,
@@ -512,10 +640,13 @@ class OnboardingWindow(QDialog):
         if current == 2:
             main_key = self.api_main.text().strip()
             if not main_key:
+                accent_base, _ = self._get_selected_accent_pair()
                 warning_box = CustomWarningBox(
                     "اخطار اعتبارسنجی",
                     "لطفاً کلید API خود را وارد کنید.\n\nاگر در حال حاضر کلیدی ندارید، می‌توانید به جای «مرحله بعد» دکمه‌ی «رد کردن» را بزنید تا تنظیمات را بعداً انجام دهید.",
                     self,
+                    theme_mode=storage.resolve_theme(self.selected_theme),
+                    accent_hex=accent_base,
                 )
                 warning_box.exec()
                 return

@@ -4,8 +4,8 @@
 مسئولیت‌ها:
 ۱. میزبانی `ChatWebView` (`QWebEngineView`)، `InteractiveWebPage` (`CustomWebPage`)،
    پل ارتباطی `ChatWebBridge` (`WebEngineBridge`) و کانال `QWebChannel`.
-۲. تولید و بارگذاری امن `resources/_chat_view_runtime.html` از `utils/template.py`
-   همراه با استخراج و تزریق خودکار `qwebchannel.js`.
+۲. تولید و بارگذاری امن فایل موقت `%TEMP%/ccr_runtime/_chat_view_runtime.html` از `utils/template.py`
+   با تزریق `<base href>` به پوشه `resources/` و استخراج ایمن `qwebchannel.js` بدون نوشتن در `resources/`.
 ۳. نگهداری صف دستورات جاوااسکریپت پیش از `loadFinished` (`_pending_js_queue`)
    تا هیچ فراخوانی `runJavaScript` (تم، وضعیت تولید، رندر پیام‌ها و...) گم نشود.
 ۴. ایزولاسیون کامل دستورات جاوااسکریپت در IIFE جهت جلوگیری از تداخل اسکوپ و `SyntaxError`.
@@ -14,9 +14,13 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import sys
+import tempfile
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
@@ -63,6 +67,32 @@ def _resolve_resources_dir() -> str:
             if os.path.isdir(bundled):
                 return bundled
     return primary
+
+
+def _resolve_runtime_dir() -> Path:
+    """مسیر امن و قابل نوشتن فایل‌های HTML/JS موقت زمان اجرا درون `%TEMP%/ccr_runtime`."""
+    runtime_dir = Path(tempfile.gettempdir()) / "ccr_runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    return runtime_dir
+
+
+def _inject_base_href(html_content: str, resources_dir: str) -> str:
+    """
+    تزریق ایمن تگ `<base href="file:///.../resources/">` بلافاصله پس از `<head>`
+    تا فایل‌های runtime داخل `%TEMP%` تمام فایل‌های `assets/*` و `icons/*` را از `resources/` بخوانند.
+    """
+    if not html_content or re.search(r"<base\b", html_content, flags=re.IGNORECASE):
+        return html_content
+    base_uri = Path(resources_dir).resolve().as_uri().rstrip("/") + "/"
+    base_tag = f'\n    <base href="{html.escape(base_uri, quote=True)}">'
+    replaced, count = re.subn(
+        r"(<head\b[^>]*>)",
+        lambda m: m.group(1) + base_tag,
+        html_content,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    return replaced if count > 0 else (base_tag + html_content)
 
 
 _PROJECT_ROOT: str = _resolve_project_root()
@@ -154,6 +184,12 @@ class InteractiveWebPage(CustomWebPage):
 
         if _type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked and url.scheme() in ("http", "https"):
             QDesktopServices.openUrl(url)
+            return False
+
+        if (
+            _type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked
+            and url.scheme() == "file"
+        ):
             return False
 
         return super().acceptNavigationRequest(url, _type, isMainFrame)
@@ -353,31 +389,47 @@ class ChatViewController(QWidget):
             settings.setFontSize(QWebEngineSettings.FontSize.DefaultFixedFontSize, 13)
             settings.setFontSize(QWebEngineSettings.FontSize.MinimumFontSize, 10)
             settings.setFontSize(QWebEngineSettings.FontSize.MinimumLogicalFontSize, 10)
+            settings.setAttribute(
+                QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,
+                True,
+            )
         except Exception:
             pass
 
     @staticmethod
     def _prepare_webchannel_scripts(resources_dir: str) -> str:
-        """استخراج `qwebchannel.js` به `resources/assets/` و ساخت اسکریپت اتصال `window.ccrBridge`."""
+        """
+        آماده‌سازی اسکریپت `qwebchannel.js` بدون نوشتن در `resources/`
+        (اولویت با فایل موجود در `resources/assets/`، سپس استخراج در `%TEMP%/ccr_runtime/`
+        و در نهایت پشتیبان `qrc:///`) و ساخت اسکریپت اتصال `window.ccrBridge`.
+        """
         if QWebChannel is None:
             return ""
 
         script_tag = ""
+        bundled_js = Path(resources_dir) / "assets" / "qwebchannel.js"
         try:
-            qfile = QFile(":/qtwebchannel/qwebchannel.js")
-            if qfile.open(QIODevice.OpenModeFlag.ReadOnly):
-                raw_bytes = bytes(qfile.readAll())
-                qfile.close()
-                if raw_bytes:
-                    assets_dir = os.path.join(resources_dir, "assets")
-                    os.makedirs(assets_dir, exist_ok=True)
-                    target_js = os.path.join(assets_dir, "qwebchannel.js")
-                    if not os.path.exists(target_js) or os.path.getsize(target_js) != len(raw_bytes):
-                        with open(target_js, "wb") as fp:
-                            fp.write(raw_bytes)
-                    script_tag = '<script src="assets/qwebchannel.js"></script>'
-        except Exception:
+            if bundled_js.is_file() and bundled_js.stat().st_size > 0:
+                script_tag = '<script src="assets/qwebchannel.js"></script>'
+        except OSError:
             script_tag = ""
+
+        if not script_tag:
+            try:
+                qfile = QFile(":/qtwebchannel/qwebchannel.js")
+                if qfile.open(QIODevice.OpenModeFlag.ReadOnly):
+                    try:
+                        raw_bytes = bytes(qfile.readAll())
+                    finally:
+                        qfile.close()
+                    if raw_bytes:
+                        target_js = _resolve_runtime_dir() / "qwebchannel.js"
+                        if not target_js.is_file() or target_js.stat().st_size != len(raw_bytes):
+                            target_js.write_bytes(raw_bytes)
+                        script_uri = html.escape(target_js.resolve().as_uri(), quote=True)
+                        script_tag = f'<script src="{script_uri}"></script>'
+            except Exception:
+                script_tag = ""
 
         if not script_tag:
             script_tag = '<script src="qrc:///qtwebchannel/qwebchannel.js"></script>'
@@ -409,15 +461,15 @@ class ChatViewController(QWidget):
         return f"    {script_tag}{init_script}"
 
     def _load_base_html_safely(self, final_html: str, resources_dir: str) -> None:
-        """بارگذاری سبک قالب پایه از طریق فایل محلی `resources/_chat_view_runtime.html`."""
-        cache_file = os.path.join(resources_dir, "_chat_view_runtime.html")
+        """بارگذاری قالب پایه از فایل موقت `%TEMP%/ccr_runtime/_chat_view_runtime.html` با `<base href>`."""
+        html_with_base = _inject_base_href(final_html, resources_dir)
         try:
-            os.makedirs(resources_dir, exist_ok=True)
-            with open(cache_file, "w", encoding="utf-8") as f:
-                f.write(final_html)
-            self.web_view.setUrl(QUrl.fromLocalFile(cache_file))
+            runtime_dir = _resolve_runtime_dir()
+            cache_file = runtime_dir / "_chat_view_runtime.html"
+            cache_file.write_text(html_with_base, encoding="utf-8")
+            self.web_view.setUrl(QUrl.fromLocalFile(str(cache_file)))
         except Exception:
-            base_url = QUrl.fromLocalFile(resources_dir + "/")
+            base_url = QUrl.fromLocalFile(str(Path(resources_dir).resolve()) + os.sep)
             self.web_view.setHtml(final_html, base_url)
 
     def _build_ui(self) -> None:

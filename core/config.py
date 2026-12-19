@@ -46,7 +46,7 @@ PROTECTED_UPDATE_PATHS = (
 # ===================================================================
 # تنظیمات API سرور اصلی (OpenAI Compatible - GapGPT)
 # ===================================================================
-BASE_URL = "https://api.gapgpt.app/v1"
+BASE_URL = "https://api.farsirouter.ir/v1"
 API_KEY = os.environ.get("OPENAI_API_KEY", "")
 
 # ===================================================================

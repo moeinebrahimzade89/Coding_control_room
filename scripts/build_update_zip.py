@@ -6,8 +6,8 @@
    (`package_type: "ccr_app_update"`, `version`, `release_date`, `min_supported_version`, `changelog`).
 ۲. بسته‌بندی تمام فایل‌های اجرایی و منابع پروژه (از جمله پایگاه داده محتوایی `resources/questions.db`)
    با حذف قطعی مسیرهای حساس کاربر و ابزارهای توسعه (`data/*.db*`، `data/*.sqlite*`، `data/plugins/`،
-   `tools/`، `backups/`، `.git/`، `__pycache__/`، `*.pyc`، `*.zip`، `venv/`، `.venv/`، `.env`،
-   `dist/`، `build/`، `code_parts/` و فایل‌های موقت توسعه/ممیزی).
+   `tools/`، `scripts/`، `backups/`، `.git/`، `__pycache__/`، `*.pyc`، `*.zip`، `venv/`، `.venv/`،
+   `.env`، `dist/`، `build/`، `code_parts/` و فایل‌های موقت توسعه/ممیزی).
 ۳. جلوگیری از افزودن لینک‌های نمادین (Symlink) و بررسی سقف تعداد فایل‌ها و حجم غیرفشرده.
 ۴. راستی‌آزمایی خودکار بسته ساخته‌شده با `core.updater.inspect_update_zip` برای اطمینان ۱۰۰٪
    از سازگاری کامل آن با پنل به‌روزرسانی CCR پیش از انتشار.
@@ -102,6 +102,7 @@ EXCLUDED_DIR_NAMES: Tuple[str, ...] = (
     ".eggs",
     "code_parts",
     "tools",
+    "scripts",
 )
 
 # الگوهای نام فایل‌هایی که در هر عمقی باید حذف شوند
@@ -150,14 +151,26 @@ EXCLUDED_RELATIVE_PATHS: Tuple[str, ...] = (
     ".git/*",
     "code_parts",
     "code_parts/*",
+    "scripts",
+    "scripts/*",
+    "tools",
+    "tools/*",
     "resources/questions",
     "resources/questions/*",
     "project_structure.txt",
     "full_project_code.txt",
     "export_project_code.py",
+    "export_for_ai.py",
+    "check_health.py",
+    "project_stats.py",
+    "verify_hotfix_4bugs.py",
     "split_export.py",
     "ccr_master_audit_and_fix_blueprint.md",
     "step_*_technical_spec.md",
+    "*_spec.md",
+    "*_blueprint.md",
+    "*_audit_report.md",
+    "fix_*.md",
     "update_restart_diagnosis.md",
     "assessment_constraints_spec.md",
     "chat_history.json",

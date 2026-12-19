@@ -37,7 +37,7 @@ class ExportController(QObject):
     """کنترلر تخصصی مدیریت خروجی‌های PDF و Markdown و پوشه مشترک ذخیره فایل‌ها."""
 
     def __init__(self, window: "MainWindow") -> None:
-        super().__init__(window)
+        super().__init__(window if isinstance(window, QObject) else None)
         self.window = window
         self.markdown_exporter = MarkdownExporter(self)
 
@@ -166,19 +166,24 @@ class ExportController(QObject):
             )
 
     def shutdown(self) -> None:
-        """آزادسازی ایمن اکسپورترهای فعال (از جمله `QWebEnginePage` در حال چاپ PDF) هنگام بستن برنامه."""
+        """آزادسازی ایمن تمام اکسپورترهای فعال PDF و صفحات مخفی QWebEnginePage هنگام بستن برنامه."""
         try:
             chat_panel = getattr(self.window, "chat_panel", None)
-            pdf_exp = getattr(chat_panel, "pdf_exporter", None) if chat_panel is not None else None
+            if chat_panel is None:
+                return
+            if hasattr(chat_panel, "cleanup_pdf_exporters"):
+                chat_panel.cleanup_pdf_exporters()
+                return
+
+            pdf_exp = getattr(chat_panel, "pdf_exporter", None)
             if pdf_exp is not None:
                 try:
+                    if hasattr(pdf_exp, "_release_pdf_page"):
+                        pdf_exp._release_pdf_page()
                     pdf_exp.deleteLater()
                 except RuntimeError:
                     pass
-                try:
-                    delattr(chat_panel, "pdf_exporter")
-                except Exception:
-                    pass
+                chat_panel.pdf_exporter = None
         except Exception:
             pass
 

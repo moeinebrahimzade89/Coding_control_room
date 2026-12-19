@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import uuid
@@ -20,6 +21,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from data.repositories.connection import _get_connection
+
+logger = logging.getLogger(__name__)
 
 
 # الگوی استخراج بلوک‌های <attached_file> جهت حفظ خودکار پیوست‌های متنی/کد/PDF هنگام ویرایش پیام کاربر
@@ -60,8 +63,8 @@ def sanitize_attachment_metadata(att: Any) -> Optional[Dict[str, Any]]:
     if att.get("page_count"):
         try:
             clean_meta["page_count"] = int(att["page_count"])
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as exc:
+            logger.debug("Ignoring invalid attachment page_count value: %s", exc)
 
     if att.get("truncated"):
         clean_meta["truncated"] = bool(att["truncated"])
@@ -190,7 +193,8 @@ def _normalize_loaded_messages(raw_messages_json: str) -> List[Dict[str, Any]]:
                 msg["attachments"] = []
             cleaned_msgs.append(msg)
         return _ensure_message_ids(cleaned_msgs)
-    except (json.JSONDecodeError, TypeError):
+    except (json.JSONDecodeError, TypeError) as exc:
+        logger.warning("Failed to decode stored chat messages JSON: %s", exc)
         return []
 
 
@@ -215,7 +219,8 @@ def get_chat_messages(chat_id: str) -> List[Dict[str, Any]]:
             if row is None:
                 return []
             return _normalize_loaded_messages(row["messages"])
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to load messages for chat '%s': %s", clean_id, exc)
         return []
 
 
@@ -258,7 +263,8 @@ def add_message(chat_id: str, message: Dict[str, Any]) -> int:
                 (json.dumps(clean_messages, ensure_ascii=False), now_iso, clean_id),
             )
             return assigned_id
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to add message to chat '%s': %s", clean_id, exc)
         return 0
 
 
@@ -472,7 +478,13 @@ def update_message_attachments(chat_id: str, msg_idx: int, attachments: list) ->
                 (json.dumps(messages, ensure_ascii=False), chat_id),
             )
             return True
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning(
+            "Failed to update attachments for chat '%s' (msg_idx=%s): %s",
+            chat_id,
+            msg_idx,
+            exc,
+        )
         return False
 
 
@@ -571,7 +583,7 @@ def update_message_ui_state(chat_id: str, msg_idx: int, ui_state: dict) -> bool:
             if not row:
                 return False
 
-            messages = json.loads(row["messages"]) if row["messages"] else []
+            messages = _normalize_loaded_messages(row["messages"] or "")
             if msg_idx < 0 or msg_idx >= len(messages):
                 return False
 
@@ -589,7 +601,13 @@ def update_message_ui_state(chat_id: str, msg_idx: int, ui_state: dict) -> bool:
                 (json.dumps(messages, ensure_ascii=False), chat_id),
             )
             return True
-    except (sqlite3.Error, json.JSONDecodeError):
+    except (sqlite3.Error, json.JSONDecodeError) as exc:
+        logger.warning(
+            "Failed to update message ui_state for chat '%s' (msg_idx=%s): %s",
+            chat_id,
+            msg_idx,
+            exc,
+        )
         return False
 
 
@@ -607,7 +625,7 @@ def update_message_ui_data(chat_id: str, msg_idx: int, ui_data: dict) -> bool:
             if not row:
                 return False
 
-            messages = json.loads(row["messages"]) if row["messages"] else []
+            messages = _normalize_loaded_messages(row["messages"] or "")
             if msg_idx < 0 or msg_idx >= len(messages):
                 return False
 
@@ -624,7 +642,13 @@ def update_message_ui_data(chat_id: str, msg_idx: int, ui_data: dict) -> bool:
                 (json.dumps(messages, ensure_ascii=False), chat_id),
             )
             return True
-    except (sqlite3.Error, json.JSONDecodeError):
+    except (sqlite3.Error, json.JSONDecodeError) as exc:
+        logger.warning(
+            "Failed to update message ui_data for chat '%s' (msg_idx=%s): %s",
+            chat_id,
+            msg_idx,
+            exc,
+        )
         return False
 
 

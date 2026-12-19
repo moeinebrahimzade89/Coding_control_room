@@ -1,7 +1,10 @@
-/* ========================================================================= /
-/ ویرایش درون‌خطی پیام کاربر، پیوست‌ها، نوار اکشن، منوی بازتولید، مستندات   /
-/ و کامپوننت‌های تعاملی و تحلیلی Generative UI                              /
-/ ========================================================================= */
+/* =========================================================================
+
+ویرایش درون‌خطی پیام کاربر، پیوست‌ها، نوار اکشن، منوی بازتولید، مستندات
+
+و کامپوننت‌های تعاملی و تحلیلی Generative UI
+
+========================================================================= */
 
 /* نوار اکشن ثابت در سمت چپ حباب کاربر (بدون پرش چیدمان هنگام هاور) */
 .user-msg-actions {
@@ -365,6 +368,42 @@ color: var(--text-color);
 background-color: rgba(128, 128, 128, 0.1);
 }
 
+.actions a:focus {
+outline: none !important;
+}
+
+.var-btn {
+display: flex;
+align-items: center;
+justify-content: center;
+width: 26px;
+height: 26px;
+border-radius: 6px;
+background-color: transparent;
+border: 1px solid var(--border-color);
+color: var(--text-color);
+font-size: 11px;
+transition: all 0.2s ease;
+text-decoration: none !important;
+padding: 0 !important;
+margin: 0 !important;
+}
+
+.var-btn:hover {
+background-color: var(--accent-color) !important;
+color: #ffffff !important;
+border-color: var(--accent-color) !important;
+}
+
+.var-text {
+font-size: 12px;
+color: var(--muted-color);
+font-weight: 600;
+user-select: none;
+min-width: 35px;
+text-align: center;
+}
+
 .action-icon {
 width: 16px;
 height: 16px;
@@ -388,9 +427,9 @@ background-color: var(--text-color);
 .icon-md     { -webkit-mask-image: url('icons/Markdown.svg'); mask-image: url('icons/Markdown.svg'); }
 .icon-branch { -webkit-mask-image: url('icons/branch.svg'); mask-image: url('icons/branch.svg'); }
 
-/* غیرفعال‌سازی دکمه‌های خروجی PDF، Markdown، بازتولید و ارسال تعاملی در حین تولید پاسخ مدل */
+/* غیرفعال‌سازی دکمه‌های خروجی PDF، Markdown، بازتولید و ارسال تعاملی در حین تولید پاسخ مدل /
 body.is-generating .actions a.md-export-btn,
-body.is-generating .actions a[href*="/markdown/"],
+body.is-generating .actions a[href="/markdown/"],
 body.is-generating .actions a[href*="/pdf/"],
 body.is-generating .regen-split-group,
 body.is-generating .gen-form-submit,
@@ -400,9 +439,11 @@ opacity: 0.42;
 pointer-events: none;
 }
 
-/* ========================================================================= /
-/ --- استایل دکمه ترکیبی و منوی شناور شیشه‌ای بازتولید ۵ حالته (Split Regen) --- /
-/ ========================================================================= */
+/* =========================================================================
+
+استایل دکمه ترکیبی و منوی شناور شیشه‌ای بازتولید ۵ حالته (Split Regen)
+
+========================================================================= */
 
 .regen-split-group {
 position: relative;
@@ -589,9 +630,11 @@ color: var(--muted-color);
 font-weight: 500;
 }
 
-/* ========================================================= /
-/ --- استایل‌های مربوط به کارت‌های مستندات ساب‌ایجنت --- /
-/ ========================================================= */
+/* =========================================================================
+
+استایل‌های مربوط به کارت‌های مستندات ساب‌ایجنت
+
+========================================================================= */
 
 .docs-container {
 margin-top: 20px;
@@ -658,9 +701,11 @@ overflow: hidden;
 text-overflow: ellipsis;
 }
 
-/* ========================================================================= /
-/ --- استایل‌های نسل جدید Generative UI (Glassmorphism & Interactive UI) --- /
-/ ========================================================================= */
+/* =========================================================================
+
+استایل‌های نسل جدید Generative UI (Glassmorphism & Interactive UI)
+
+========================================================================= */
 
 .gen-ui-wrapper {
 margin-top: 22px;
@@ -1181,9 +1226,11 @@ transform: translateY(0) scale(0.96);
 box-shadow: 0 2px 6px rgba(var(--accent-rgb), 0.25);
 }
 
-/* ========================================================================= /
-/ --- استایل‌های ۵ کامپوننت تحلیلی و بصری جدید (Analytical & Visual UI) --- /
-/ ========================================================================= */
+/* =========================================================================
+
+استایل‌های ۵ کامپوننت تحلیلی و بصری جدید (Analytical & Visual UI)
+
+========================================================================= */
 
 /* ۵. درخت بصری و تعاملی معماری پروژه (.tree-card) */
 .tree-card {

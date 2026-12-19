@@ -4,9 +4,10 @@
 مسئولیت‌ها:
 ۱. متمرکزسازی ۱۰۰ درصدی رشته‌های QSS برای نوار بالا (`ChatHeaderBar`)، نوار ورودی (`ChatInputBar`)،
    نوار پیوست‌ها (`ChatAttachmentsBar`)، چیپ‌های پیوست، دکمه‌های حالت و منوی راست‌کلیک.
-۲. تولید متغیرهای CSS پویای تم و فونت (`build_web_dynamic_theme_css`) و استایل‌های تکمیلی نمای وب.
+۲. تولید متغیرهای CSS پویای تم و فونت (`build_web_dynamic_theme_css`) با حفظ سازگاری معکوس `WEB_EXTRA_STYLES_CSS`.
 ۳. ساخت HTML شیمر اسکلتی ساب‌ایجنت مستندات (`build_skeleton_html`).
-۴. بارگذاری یا رسم برداری آیکون‌های دکمه‌های سنجاق، نتایج آزمون و حافظه میان‌چتی بدون وابستگی به کلاس‌های ویجت.
+۴. بارگذاری یا رسم برداری آیکون‌های دکمه‌های نوار ورودی با رزولوشن یکپارچه تم (`storage.resolve_theme`)
+   و مسیر آیکون‌ها (`ui.widgets._resolve_icons_dir` سازگار با PyInstaller).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 
 from data import storage
-from ui.widgets import get_theme_icon, get_theme_palette
+from ui.widgets import _resolve_icons_dir, get_theme_icon, get_theme_palette
 
 
 # ===================================================================
@@ -28,6 +29,21 @@ from ui.widgets import get_theme_icon, get_theme_palette
 def get_chat_theme_tokens() -> Dict[str, str]:
     """استخراج تمام توکن‌های رنگی تم نهایی (dark/light) و رنگ مکمل فعال از منبع واحد حقیقت."""
     return get_theme_palette()
+
+
+def _get_icons_dir(project_root: str) -> str:
+    """
+    یافتن مسیر پوشه `resources/icons` با اولویت منبع واحد `ui.widgets._resolve_icons_dir`
+    (سازگار با `sys.frozen` و `sys._MEIPASS`) و مسیر پشتیبان `project_root`.
+    """
+    resolved_dir = _resolve_icons_dir()
+    if resolved_dir and os.path.isdir(resolved_dir):
+        return resolved_dir
+    if project_root:
+        fallback_dir = os.path.join(project_root, "resources", "icons")
+        if os.path.isdir(fallback_dir):
+            return fallback_dir
+    return resolved_dir or os.path.join(project_root, "resources", "icons")
 
 
 # ===================================================================
@@ -481,50 +497,10 @@ def build_web_dynamic_theme_css(tokens: Optional[Dict[str, str]] = None) -> str:
     """
 
 
-WEB_EXTRA_STYLES_CSS: str = """
-        .actions {
-            display: flex;
-            align-items: center;
-            flex-wrap: wrap;
-        }
-        .actions a {
-            outline: none !important;
-            -webkit-user-drag: none;
-            user-select: none;
-        }
-        .actions a:focus {
-            outline: none !important;
-        }
-        .var-btn {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 26px;
-            height: 26px;
-            border-radius: 6px;
-            background-color: transparent;
-            border: 1px solid var(--border-color);
-            color: var(--text-color);
-            font-size: 11px;
-            transition: all 0.2s ease;
-            text-decoration: none !important;
-            padding: 0 !important;
-            margin: 0 !important;
-        }
-        .var-btn:hover {
-            background-color: var(--accent-color) !important;
-            color: #ffffff !important;
-            border-color: var(--accent-color) !important;
-        }
-        .var-text {
-            font-size: 12px;
-            color: var(--muted-color);
-            font-weight: 600;
-            user-select: none;
-            min-width: 35px;
-            text-align: center;
-        }
-"""
+# تمامی استایل‌های `.actions`، `.var-btn` و `.var-text` به منبع واحد
+# `resources/templates/chat/styles_components.css` منتقل شده‌اند؛
+# این ثابت صرفاً جهت سازگاری معکوس با `ui/chat/view_controller.py` حفظ شده است.
+WEB_EXTRA_STYLES_CSS: str = ""
 
 
 def build_skeleton_html(msg_idx: int) -> str:
@@ -565,13 +541,14 @@ def build_skeleton_html(msg_idx: int) -> str:
 # ===================================================================
 
 def get_attach_button_icon(project_root: str, theme_mode: str) -> QIcon:
-    """بارگذاری آیکون سنجاق (`attach.svg`) یا رسم برداری پشتیبان آن با رنگ متناسب با تم."""
-    icons_dir = os.path.join(project_root, "resources", "icons")
-    svg_path = os.path.join(icons_dir, "attach.svg")
-    if os.path.exists(svg_path):
-        return get_theme_icon("attach.svg", theme_mode)
+    """بارگذاری آیکون سنجاق (`attach.svg`) از طریق `ui.widgets.get_theme_icon` یا رسم برداری پشتیبان آن."""
+    _ = project_root
+    icon = get_theme_icon("attach.svg", theme_mode)
+    if not icon.isNull():
+        return icon
 
-    icon_color = QColor("#f1f1f1" if theme_mode == "dark" else "#1f2937")
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icon_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
     pixmap = QPixmap(24, 24)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -666,11 +643,12 @@ def get_expand_input_icon(project_root: str, theme_mode: str, is_expanded: bool)
 
 def get_skill_profile_icon(project_root: str, theme_mode: str, is_checked: bool, accent_hex: str) -> QIcon:
     """بارگذاری آیکون کلاه فارغ‌التحصیلی (`assessment.svg`) با رنگ‌آمیزی پویا در حالت روشن/خاموش."""
-    icons_dir = os.path.join(project_root, "resources", "icons")
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icons_dir = _get_icons_dir(project_root)
     svg_path = os.path.join(icons_dir, "assessment.svg")
-    target_color = accent_hex if is_checked else ("#f1f1f1" if theme_mode == "dark" else "#1f2937")
+    target_color = accent_hex if is_checked else ("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
 
-    if os.path.exists(svg_path):
+    if os.path.isfile(svg_path):
         pixmap = QIcon(svg_path).pixmap(24, 24)
         if not pixmap.isNull():
             painter = QPainter(pixmap)
@@ -707,19 +685,20 @@ def get_memory_toggle_icon(
     active_hex: str = "#10b981",
 ) -> QIcon:
     """بارگذاری آیکون مغز/حافظه (`memory.svg`/`brain.svg`) یا رسم برداری تمیز آن در حافظه."""
-    icons_dir = os.path.join(project_root, "resources", "icons")
+    resolved_mode = storage.resolve_theme(theme_mode)
+    icons_dir = _get_icons_dir(project_root)
 
     if not is_available:
-        target_color = QColor("#6b7280" if theme_mode == "dark" else "#9ca3af")
+        target_color = QColor("#6b7280" if resolved_mode == "dark" else "#9ca3af")
         target_color.setAlpha(155)
     elif is_checked:
         target_color = QColor(active_hex)
     else:
-        target_color = QColor("#f1f1f1" if theme_mode == "dark" else "#1f2937")
+        target_color = QColor("#f1f1f1" if resolved_mode == "dark" else "#1f2937")
 
     for candidate in ("memory.svg", "brain.svg"):
         svg_path = os.path.join(icons_dir, candidate)
-        if os.path.exists(svg_path):
+        if os.path.isfile(svg_path):
             pixmap = QIcon(svg_path).pixmap(24, 24)
             if not pixmap.isNull():
                 painter = QPainter(pixmap)

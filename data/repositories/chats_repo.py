@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import uuid
 from datetime import datetime
@@ -21,6 +22,8 @@ from data.repositories.messages_repo import (
     _normalize_loaded_messages,
     _sanitize_messages_for_storage,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_chat_row(row: sqlite3.Row) -> dict:
@@ -68,8 +71,8 @@ def load_chats() -> List[dict]:
             ).fetchall()
             for row in rows:
                 chats.append(_normalize_chat_row(row))
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to load chats from SQLite: %s", exc)
     return chats
 
 
@@ -87,8 +90,8 @@ def get_chat_by_id(chat_id: str) -> Optional[dict]:
             row = conn.execute("SELECT * FROM chats WHERE id = ?", (clean_id,)).fetchone()
             if row:
                 return _normalize_chat_row(row)
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to fetch chat '%s' from SQLite: %s", clean_id, exc)
     return None
 
 
@@ -118,8 +121,8 @@ def set_chat_pinned(chat_id: str, pinned: bool) -> bool:
             conn.commit()
             if cursor.rowcount > 0:
                 return target_state
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to set pin state (%s) for chat '%s': %s", target_state, clean_id, exc)
     return False
 
 
@@ -141,7 +144,8 @@ def toggle_chat_pin(chat_id: str) -> bool:
             if row is None:
                 return False
             current_pinned = bool(int(row["is_pinned"] or 0))
-    except (sqlite3.Error, ValueError, TypeError):
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        logger.warning("Failed to read pin state for chat '%s': %s", clean_id, exc)
         return False
 
     return set_chat_pinned(clean_id, not current_pinned)
@@ -198,8 +202,8 @@ def create_chat(
                     created_at,
                 ),
             )
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to insert new chat '%s' into SQLite: %s", chat_id, exc)
 
     return chat_dict
 
@@ -257,8 +261,8 @@ def update_chat(chat: dict, *, touch_updated_at: bool = True) -> None:
 
         if touch_updated_at and now_iso is not None:
             chat["updated_at"] = now_iso
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to update chat '%s' in SQLite: %s", chat.get("id"), exc)
 
 
 def delete_chat(chat_id: str) -> None:
@@ -266,8 +270,8 @@ def delete_chat(chat_id: str) -> None:
     try:
         with _get_connection() as conn:
             conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to delete chat '%s' from SQLite: %s", chat_id, exc)
 
 
 def cleanup_empty_chats(exclude_id: Optional[str] = None) -> List[str]:
@@ -309,8 +313,8 @@ def cleanup_empty_chats(exclude_id: Optional[str] = None) -> List[str]:
                     f"DELETE FROM chats WHERE id IN ({placeholders})",
                     tuple(deleted_ids),
                 )
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to clean up empty chats: %s", exc)
 
     return deleted_ids
 

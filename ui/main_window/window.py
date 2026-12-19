@@ -5,10 +5,16 @@
 ۱. اسکلت و چیدمان پنجره اصلی (`MainWindow`) شامل هدر سفارشی (`CustomTitleBar`)،
    هویت پنجره بومی ویندوز (`nativeEvent` با پشتیبانی کامل از Snap Assist و High DPI)،
    سایدبار تاریخچه، `QStackedWidget` مرکزی (چت و آزمون)، میزبان کشویی واحد سمت چپ و Activity Bar.
-۲. نمونه‌سازی و هماهنگی چهار کنترلر تخصصی (`IntegrationsController`، `ChatController`،
+۲. ایزولاسیون کامل پنل‌ها و سرویس‌های غیراصلی با `core/resilience.py`:
+   - در صورت نبود یا خطای `SettingsDrawer`، `PluginsPanel`، `UpdatePanel` یا `AssessmentPanel`،
+     جایگزینی خودکار با کارت راهنمای فارسی `create_degraded_feature_widget(...)`.
+   - در صورت نبود یا خطای `TourController`، `ToastNotification` یا `NotificationManager`،
+     جایگزینی خودکار با `NullFeature` بدون کرش.
+   - نمایش بنر غیرمسدودکننده حالت امن (`Safe Mode`) / اعلان‌های خودترمیمی استارتاپ با دکمه کپی گزارش سلامت.
+۳. نمونه‌سازی و هماهنگی چهار کنترلر تخصصی (`IntegrationsController`، `ChatController`،
    `SidebarController` و `ExportController`) با حفظ دقیق ترتیب مقداردهی اولیه.
-۳. اعمال یکپارچه تم، فونت و آیکون‌ها در کل برنامه و همگام‌سازی زنده عرض کشو و سایدبار در `resizeEvent`.
-۴. خروج کاملاً ایمن در `closeEvent` با فراخوانی `shutdown()` هر چهار کنترلر و پاک‌سازی چت‌های خالی.
+۴. خروج کاملاً ایمن در `closeEvent` با فراخوانی محافظت‌شده `shutdown()` هر چهار کنترلر،
+   پاک‌سازی چت‌های خالی و ثبت خروج تمیز (`mark_clean_exit`).
 """
 
 from __future__ import annotations
@@ -52,9 +58,22 @@ try:
 except ImportError:
     MSG = None
 
-from core.updater import get_current_app_version
+from core.resilience import (
+    NullFeature,
+    consume_startup_notices,
+    create_degraded_feature_widget,
+    get_degraded_features,
+    get_feature_record,
+    get_health_summary_text,
+    get_safe_mode_reason,
+    is_safe_mode,
+    mark_clean_exit,
+    record_feature_error,
+    record_feature_ok,
+    safe_call,
+    safe_import,
+)
 from data import storage
-from ui.assessment_panel import AssessmentPanel
 from ui.chat_panel import ChatWidget
 from ui.main_window.chat_controller import ChatController
 from ui.main_window.export_controller import ExportController
@@ -67,14 +86,81 @@ from ui.main_window.styles import (
     get_tour_help_icon,
     get_update_nav_icon,
 )
-from ui.plugins_panel import PluginsPanel
-from ui.settings_panel import SettingsDrawer
 from ui.sidebar_panel import SidebarWidget
-from ui.toast import ToastNotification
-from ui.tour_callout import TourController, TourStep
-from ui.update_panel import UpdatePanel
-from ui.widgets import ACCENTS, get_theme_icon
-from utils.notification_manager import NotificationManager
+from ui.widgets import ACCENTS, get_theme_icon, get_theme_palette
+
+# ایمپورت ایمن پنل‌ها و سرویس‌های غیراصلی (حفظ نام‌های سطح ماژول جهت سازگاری معکوس)
+get_current_app_version = safe_import(
+    "app_updater",
+    "core.updater",
+    "get_current_app_version",
+    display_name="سامانه به‌روزرسانی آفلاین",
+    default=None,
+)
+
+AssessmentPanel = safe_import(
+    "assessment_panel",
+    "ui.assessment_panel",
+    "AssessmentPanel",
+    display_name="آزمون تعیین سطح",
+    default=None,
+)
+
+PluginsPanel = safe_import(
+    "plugins_panel",
+    "ui.plugins_panel",
+    "PluginsPanel",
+    display_name="مدیریت افزونه‌ها",
+    default=None,
+)
+
+SettingsDrawer = safe_import(
+    "settings_panel",
+    "ui.settings_panel",
+    "SettingsDrawer",
+    display_name="تنظیمات برنامه",
+    default=None,
+)
+
+UpdatePanel = safe_import(
+    "update_panel",
+    "ui.update_panel",
+    "UpdatePanel",
+    display_name="به‌روزرسانی برنامه",
+    default=None,
+)
+
+ToastNotification = safe_import(
+    "toast_notifications",
+    "ui.toast",
+    "ToastNotification",
+    display_name="اعلان‌های شناور",
+    default=None,
+)
+
+TourController = safe_import(
+    "tour_callout",
+    "ui.tour_callout",
+    "TourController",
+    display_name="راهنمای تعاملی",
+    default=None,
+)
+
+TourStep = safe_import(
+    "tour_callout",
+    "ui.tour_callout",
+    "TourStep",
+    display_name="راهنمای تعاملی",
+    default=None,
+)
+
+NotificationManager = safe_import(
+    "os_notifications",
+    "utils.notification_manager",
+    "NotificationManager",
+    display_name="اعلان‌های سیستم‌عامل",
+    default=None,
+)
 
 
 _PROJECT_ROOT: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -131,7 +217,12 @@ class CustomTitleBar(QFrame):
         right_spacer.setFixedWidth(135)
         right_spacer.setStyleSheet("background: transparent;")
 
-        self.title_label = QLabel("اتاق فرمان برنامه نویسی")
+        title_text = (
+            "اتاق فرمان برنامه نویسی (حالت امن)"
+            if is_safe_mode()
+            else "اتاق فرمان برنامه نویسی"
+        )
+        self.title_label = QLabel(title_text)
         self.title_label.setObjectName("title")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.title_label.setStyleSheet("background: transparent;")
@@ -159,17 +250,20 @@ class CustomTitleBar(QFrame):
         self.btn_minimize.clicked.connect(self.parent_window.showMinimized)
 
     def update_icons(self, theme_mode: str) -> None:
-        resolved_mode = storage.resolve_theme(theme_mode)
-        self.icon_close = get_theme_icon("Close.svg", resolved_mode)
-        self.icon_maximize = get_theme_icon("Fullscreen.svg", resolved_mode)
-        self.icon_restore = get_theme_icon("Exit-Fullscreen.svg", resolved_mode)
-        self.icon_minimize = get_theme_icon("Minimize.svg", resolved_mode)
+        try:
+            resolved_mode = storage.resolve_theme(theme_mode)
+            self.icon_close = get_theme_icon("Close.svg", resolved_mode)
+            self.icon_maximize = get_theme_icon("Fullscreen.svg", resolved_mode)
+            self.icon_restore = get_theme_icon("Exit-Fullscreen.svg", resolved_mode)
+            self.icon_minimize = get_theme_icon("Minimize.svg", resolved_mode)
 
-        self.btn_close.setIcon(self.icon_close)
-        self.btn_minimize.setIcon(self.icon_minimize)
-        self.btn_maximize.setIcon(
-            self.icon_restore if self.parent_window.isMaximized() else self.icon_maximize
-        )
+            self.btn_close.setIcon(self.icon_close)
+            self.btn_minimize.setIcon(self.icon_minimize)
+            self.btn_maximize.setIcon(
+                self.icon_restore if self.parent_window.isMaximized() else self.icon_maximize
+            )
+        except Exception:
+            pass
 
     def toggle_maximize(self) -> None:
         if self.parent_window.isMaximized():
@@ -203,7 +297,7 @@ class CustomTitleBar(QFrame):
 # ===================================================================
 
 class MainWindow(QWidget):
-    """پنجره اصلی نرم‌افزار CCR؛ هماهنگ‌کننده پوسته بصری و چهار کنترلر تخصصی."""
+    """پنجره اصلی نرم‌افزار CCR؛ هماهنگ‌کننده پوسته بصری، لایه تاب‌آوری و چهار کنترلر تخصصی."""
 
     ACTIVITY_BAR_WIDTH = 50
     DRAWER_MIN_WIDTH = 300
@@ -217,7 +311,10 @@ class MainWindow(QWidget):
         self.available_fonts = available_fonts
 
         self.setWindowFlags(Qt.WindowType.Window)
-        self.setWindowTitle("پیشنهاددهنده پروژه برنامه‌نویسی")
+        base_title = "پیشنهاددهنده پروژه برنامه‌نویسی"
+        self.setWindowTitle(
+            f"{base_title} — حالت امن (Safe Mode)" if is_safe_mode() else base_title
+        )
         self.resize(980, 720)
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
@@ -244,16 +341,14 @@ class MainWindow(QWidget):
 
         # ساخت رابط کاربری، مقداردهی ورکر حافظه و اتصال سیگنال‌ها با حفظ ترتیب دقیق استارتاپ
         self._build_ui()
-        self.tour_controller = TourController(self, self._build_tour_steps)
-        self.tour_controller.tour_started.connect(lambda: self._set_tour_btn_active(True))
-        self.tour_controller.tour_finished.connect(lambda: self._set_tour_btn_active(False))
+        self.tour_controller = self._init_tour_controller()
         self.chat_controller.init_memory_sync_worker()
         self._connect_signals()
         self.chat_controller.sync_initial_states()
 
-        # راه‌اندازی پیام شناور و سیستم نوتیفیکیشن پیش از لود افزونه‌ها
-        self.toast = ToastNotification(self)
-        self.notification_manager = NotificationManager(self)
+        # راه‌اندازی ایمن پیام شناور و سیستم نوتیفیکیشن پیش از لود افزونه‌ها
+        self.toast = self._init_toast_notification()
+        self.notification_manager = self._init_notification_manager()
 
         self._update_global_font()
 
@@ -262,15 +357,281 @@ class MainWindow(QWidget):
         self.theme_timer.timeout.connect(self._check_dynamic_theme)
         self.theme_timer.start(60000)
 
-        # ثبت میان‌برهای سراسری و بارگذاری افزونه‌های فعال
+        # ثبت میان‌برهای سراسری و بارگذاری افزونه‌های فعال (در حالت امن افزونه‌ها بارگذاری نمی‌شوند)
         self.integrations_controller.setup_shortcuts()
         self.integrations_controller.load_startup_plugins()
 
         # Bootstrapping غیرمسدودکننده حافظه و بررسی گزارش پس از آپدیت آفلاین
         QTimer.singleShot(2500, self.chat_controller.maybe_bootstrap_memory)
         QTimer.singleShot(400, self.integrations_controller.check_post_update_result)
+        # نمایش اعلان‌های لایه تاب‌آوری (حالت امن، خودترمیمی دیتابیس یا بخش‌های آسیب‌دیده)
+        QTimer.singleShot(650, self, self._show_startup_resilience_notices)
         # اجرای خودکار راهنمای تعاملی شناور در اولین ورود کاربر
         QTimer.singleShot(900, self, lambda: self.start_tour(force=False))
+
+    # ---------------------------------------------------------------
+    # سازنده‌های مقاوم پنل‌ها و سرویس‌های غیراصلی (Resilience Factories)
+    # ---------------------------------------------------------------
+
+    def _build_resilient_panel(
+        self,
+        feature_id: str,
+        title_fa: str,
+        panel_cls: Optional[type],
+        *args: Any,
+        **kwargs: Any,
+    ) -> QWidget:
+        """
+        نمونه‌سازی ایمن یک پنل غیراصلی:
+        در صورت نبود ماژول یا پرتاب استثنا حین ساخت ویجت، خطا در رجیستری تاب‌آوری ثبت شده
+        و کارت راهنمای فارسی `DegradedFeatureWidget` به‌صورت خودکار جایگزین می‌شود.
+        """
+        if panel_cls is not None:
+            try:
+                widget = panel_cls(*args, **kwargs)
+                record_feature_ok(feature_id, display_name=title_fa)
+                return widget
+            except Exception as exc:
+                rec = record_feature_error(feature_id, exc, display_name=title_fa)
+                return create_degraded_feature_widget(
+                    feature_id=feature_id,
+                    title_fa=title_fa,
+                    error_summary=rec.error_summary,
+                    error_detail=rec.traceback_text,
+                    parent=self,
+                )
+
+        rec = get_feature_record(feature_id)
+        summary = (
+            rec.error_summary
+            if rec is not None and rec.error_summary
+            else "فایل یا وابستگی این بخش یافت نشد."
+        )
+        detail = rec.traceback_text if rec is not None else ""
+        return create_degraded_feature_widget(
+            feature_id=feature_id,
+            title_fa=title_fa,
+            error_summary=summary,
+            error_detail=detail,
+            parent=self,
+        )
+
+    def _init_tour_controller(self) -> Any:
+        """راه‌اندازی ایمن راهنمای تعاملی شناور با جایگزین خنثی `NullFeature`."""
+        if TourController is None or TourStep is None:
+            return NullFeature("tour_callout", reason="ماژول راهنمای تعاملی در دسترس نیست")
+
+        ctrl = safe_call(
+            "tour_callout",
+            TourController,
+            self,
+            self._build_tour_steps,
+            default=None,
+            display_name="راهنمای تعاملی",
+        )
+        if ctrl is None:
+            return NullFeature("tour_callout", reason="خطا در راه‌اندازی راهنمای تعاملی")
+
+        record_feature_ok("tour_callout", display_name="راهنمای تعاملی")
+        safe_call(
+            "tour_callout",
+            ctrl.tour_started.connect,
+            lambda: self._set_tour_btn_active(True),
+            display_name="راهنمای تعاملی",
+        )
+        safe_call(
+            "tour_callout",
+            ctrl.tour_finished.connect,
+            lambda: self._set_tour_btn_active(False),
+            display_name="راهنمای تعاملی",
+        )
+        return ctrl
+
+    def _init_toast_notification(self) -> Any:
+        """راه‌اندازی ایمن ویجت پیام شناور با جایگزین خنثی `NullFeature`."""
+        if ToastNotification is None:
+            return NullFeature("toast_notifications", reason="ماژول اعلان شناور در دسترس نیست")
+
+        toast_obj = safe_call(
+            "toast_notifications",
+            ToastNotification,
+            self,
+            default=None,
+            display_name="اعلان‌های شناور",
+        )
+        if toast_obj is None:
+            return NullFeature("toast_notifications", reason="خطا در ساخت اعلان شناور")
+
+        record_feature_ok("toast_notifications", display_name="اعلان‌های شناور")
+        return toast_obj
+
+    def _init_notification_manager(self) -> Any:
+        """راه‌اندازی ایمن اعلان‌های سیستم‌عامل (System Tray) با جایگزین خنثی `NullFeature`."""
+        if NotificationManager is None:
+            return NullFeature("os_notifications", reason="ماژول اعلان سیستم‌عامل در دسترس نیست")
+
+        mgr = safe_call(
+            "os_notifications",
+            NotificationManager,
+            self,
+            default=None,
+            display_name="اعلان‌های سیستم‌عامل",
+        )
+        if mgr is None:
+            return NullFeature("os_notifications", reason="خطا در ساخت اعلان سیستم‌عامل")
+
+        record_feature_ok("os_notifications", display_name="اعلان‌های سیستم‌عامل")
+        return mgr
+
+    # ---------------------------------------------------------------
+    # بنر غیرمسدودکننده حالت امن و گزارش سلامت استارتاپ
+    # ---------------------------------------------------------------
+
+    def _build_resilience_banner(self) -> QFrame:
+        """ساخت بنر باریک و قابل‌بستن اطلاع‌رسانی حالت امن یا بخش‌های آسیب‌دیده (مخفی در حالت عادی)."""
+        banner = QFrame(self.main_container)
+        banner.setObjectName("resilienceBanner")
+        banner.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        banner.setMinimumWidth(0)
+        banner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+
+        layout = QHBoxLayout(banner)
+        layout.setContentsMargins(14, 7, 14, 7)
+        layout.setSpacing(10)
+
+        self.resilience_banner_label = QLabel("", banner)
+        self.resilience_banner_label.setObjectName("resilienceBannerLabel")
+        self.resilience_banner_label.setWordWrap(True)
+        self.resilience_banner_label.setMinimumWidth(0)
+        self.resilience_banner_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+
+        self.btn_copy_health_report = QPushButton("کپی گزارش سلامت", banner)
+        self.btn_copy_health_report.setObjectName("resilienceCopyBtn")
+        self.btn_copy_health_report.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy_health_report.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.btn_copy_health_report.clicked.connect(self._copy_health_summary)
+
+        self.btn_close_resilience_banner = QPushButton("✖", banner)
+        self.btn_close_resilience_banner.setObjectName("resilienceDismissBtn")
+        self.btn_close_resilience_banner.setFixedSize(24, 24)
+        self.btn_close_resilience_banner.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_resilience_banner.setToolTip("بستن این اعلان")
+        self.btn_close_resilience_banner.clicked.connect(banner.hide)
+
+        layout.addWidget(self.resilience_banner_label, stretch=1)
+        layout.addWidget(self.btn_copy_health_report)
+        layout.addWidget(self.btn_close_resilience_banner)
+
+        banner.hide()
+        return banner
+
+    def _apply_resilience_banner_theme(self) -> None:
+        """همگام‌سازی استایل استاندارد Qt 6 بنر تاب‌آوری با پالت تم فعال."""
+        if not hasattr(self, "resilience_banner") or self.resilience_banner is None:
+            return
+        pal = get_theme_palette()
+        is_dark = pal.get("theme_mode", "dark") == "dark"
+        bg_rgba = "rgba(245, 158, 11, 0.16)" if is_dark else "rgba(245, 158, 11, 0.18)"
+        border_rgba = "rgba(245, 158, 11, 0.48)"
+        btn_bg = f"rgba({pal['text_rgb']}, 0.08)"
+
+        self.resilience_banner.setStyleSheet(f"""
+            QFrame#resilienceBanner {{
+                background-color: {bg_rgba};
+                border: none;
+                border-bottom: 1px solid {border_rgba};
+            }}
+            QLabel#resilienceBannerLabel {{
+                color: {pal['text']};
+                font-size: 12px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }}
+            QPushButton#resilienceCopyBtn {{
+                background-color: {btn_bg};
+                color: {pal['text']};
+                border: 1px solid {pal['border']};
+                border-radius: 6px;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: bold;
+            }}
+            QPushButton#resilienceCopyBtn:hover {{
+                background-color: {pal['hover']};
+                border: 1px solid {pal['accent']};
+            }}
+            QPushButton#resilienceDismissBtn {{
+                background-color: transparent;
+                color: {pal['muted']};
+                border: none;
+                border-radius: 5px;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 0px;
+            }}
+            QPushButton#resilienceDismissBtn:hover {{
+                background-color: {btn_bg};
+                color: {pal['text']};
+            }}
+        """)
+
+    def _copy_health_summary(self) -> None:
+        """کپی گزارش متنی سلامت لایه تاب‌آوری در کلیپ‌بورد سیستم."""
+        try:
+            summary_text = get_health_summary_text()
+            clipboard = QApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setText(summary_text)
+            self.show_toast("✅ گزارش سلامت سیستم در کلیپ‌بورد کپی شد.")
+        except Exception:
+            pass
+
+    def _show_startup_resilience_notices(self) -> None:
+        """نمایش اعلان‌های صف استارتاپ، وضعیت حالت امن و بخش‌های آسیب‌دیده در صورت وجود."""
+        notices = consume_startup_notices()
+        degraded = get_degraded_features()
+        safe_active = is_safe_mode()
+
+        if not safe_active and not notices and not degraded:
+            return
+
+        banner_parts: List[str] = []
+        if safe_active:
+            reason = get_safe_mode_reason()
+            if reason:
+                banner_parts.append(f"⚠️ حالت امن (Safe Mode) فعال است: {reason}.")
+            else:
+                banner_parts.append("⚠️ حالت امن (Safe Mode) فعال است.")
+
+        for msg in notices:
+            if msg and msg not in banner_parts:
+                # از تکرار عبارت «حالت امن» در صورت درج شدن هم‌زمان جلوگیری می‌کنیم
+                if safe_active and "Safe Mode" in msg and len(banner_parts) > 0:
+                    banner_parts[0] = f"⚠️ {msg}"
+                else:
+                    banner_parts.append(f"⚠️ {msg}")
+
+        if degraded:
+            names = "، ".join(r.display_name for r in degraded[:4] if r.display_name)
+            if names:
+                banner_parts.append(
+                    f"بخش‌های موقتاً غیرفعال‌شده: {names} (هسته اصلی گفتگو سالم و در دسترس است)."
+                )
+
+        if banner_parts and hasattr(self, "resilience_banner"):
+            self.resilience_banner_label.setText("  |  ".join(banner_parts))
+            self._apply_resilience_banner_theme()
+            self.resilience_banner.show()
+
+        if notices:
+            self.show_toast(notices[0])
 
     # ---------------------------------------------------------------
     # خواص سازگار با نسخه قبل و دسترسی‌های یکپارچه (Single Source of Truth)
@@ -329,9 +690,15 @@ class MainWindow(QWidget):
         return self.chat_controller._memory_sync_worker
 
     def show_toast(self, message: str) -> None:
-        """نمایش یکپارچه اعلان شناور (Toast) در صورت آماده بودن ویجت."""
-        if message and hasattr(self, "toast") and self.toast is not None:
-            self.toast.show_message(str(message))
+        """نمایش یکپارچه و ایمن اعلان شناور (Toast) در صورت آماده بودن ویجت."""
+        if message and hasattr(self, "toast") and self.toast:
+            safe_call(
+                "toast_notifications",
+                self.toast.show_message,
+                str(message),
+                display_name="اعلان‌های شناور",
+                circuit_break=True,
+            )
 
     # ---------------------------------------------------------------
     # ساخت ساختار بصری پنجره، Activity Bar و میزبان کشویی واحد سمت چپ
@@ -437,17 +804,37 @@ class MainWindow(QWidget):
         self.left_drawer_stack.setMinimumWidth(0)
         self.left_drawer_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-        # صفحه ۰: پنل تنظیمات تعبیه‌شده درون میزبان کشویی واحد (سیگنال close_requested در IntegrationsController متصل می‌شود)
-        self.settings_drawer = SettingsDrawer(self.available_fonts)
+        # صفحه ۰: پنل تنظیمات (با جایگزین مقاوم در صورت خرابی)
+        self.settings_drawer = self._build_resilient_panel(
+            "settings_panel",
+            "تنظیمات برنامه",
+            SettingsDrawer,
+            self.available_fonts,
+        )
         self.settings_panel = self.settings_drawer
 
-        # صفحه ۱: پنل مدیریت افزونه‌ها
-        self.plugins_panel = PluginsPanel(self.plugin_manager)
+        # صفحه ۱: پنل مدیریت افزونه‌ها (با جایگزین مقاوم در صورت خرابی)
+        self.plugins_panel = self._build_resilient_panel(
+            "plugins_panel",
+            "مدیریت افزونه‌ها",
+            PluginsPanel,
+            self.plugin_manager,
+        )
 
-        # صفحه ۲: پنل به‌روزرسانی آفلاین برنامه
-        self.update_panel = UpdatePanel(
+        # صفحه ۲: پنل به‌روزرسانی آفلاین برنامه (با جایگزین مقاوم در صورت خرابی)
+        current_ver = safe_call(
+            "app_updater",
+            get_current_app_version,
+            default="2.0.0",
+            display_name="سامانه به‌روزرسانی آفلاین",
+        ) or "2.0.0"
+
+        self.update_panel = self._build_resilient_panel(
+            "update_panel",
+            "به‌روزرسانی برنامه",
+            UpdatePanel,
             app_root=self._app_root,
-            current_version=get_current_app_version(),
+            current_version=str(current_ver),
         )
 
         self.left_drawer_stack.addWidget(self.settings_drawer)
@@ -472,6 +859,10 @@ class MainWindow(QWidget):
 
         self.title_bar = CustomTitleBar(self)
         container_layout.addWidget(self.title_bar)
+
+        # بنر غیرمسدودکننده حالت امن و گزارش سلامت (در اجرای سالم کاملاً مخفی است)
+        self.resilience_banner = self._build_resilience_banner()
+        container_layout.addWidget(self.resilience_banner)
 
         body_widget = QWidget()
         body_layout = QHBoxLayout(body_widget)
@@ -507,7 +898,12 @@ class MainWindow(QWidget):
         chat_layout.setContentsMargins(20, 10, 20, 15)
         chat_layout.addWidget(self.chat_panel)
 
-        self.assessment_panel = AssessmentPanel()
+        # صفحه آزمون تعیین سطح (با جایگزین مقاوم در صورت خرابی)
+        self.assessment_panel = self._build_resilient_panel(
+            "assessment_panel",
+            "آزمون تعیین سطح",
+            AssessmentPanel,
+        )
         self.assessment_panel.setMinimumWidth(0)
         self.assessment_panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
 
@@ -546,11 +942,16 @@ class MainWindow(QWidget):
         self.export_controller.connect_signals()
         self.integrations_controller.connect_signals()
         if hasattr(self.settings_drawer, "tour_requested"):
-            self.settings_drawer.tour_requested.connect(lambda: self.start_tour(force=True))
+            safe_call(
+                "tour_callout",
+                self.settings_drawer.tour_requested.connect,
+                lambda: self.start_tour(force=True),
+                display_name="راهنمای تعاملی",
+            )
         self.splitter.splitterMoved.connect(self._on_splitter_moved)
 
     # ---------------------------------------------------------------
-    # راهنمای تعاملی شناور ۷ مرحله‌ای (Floating Callout Tour)
+    # راهنمای تعاملی شناور ۱۲ مرحله‌ای (Floating Callout Tour)
     # ---------------------------------------------------------------
 
     def _set_tour_btn_active(self, active: bool) -> None:
@@ -561,8 +962,10 @@ class MainWindow(QWidget):
                 self.btn_tour_help.style().unpolish(self.btn_tour_help)
                 self.btn_tour_help.style().polish(self.btn_tour_help)
 
-    def _build_tour_steps(self) -> List[TourStep]:
+    def _build_tour_steps(self) -> List[Any]:
         """تعریف ۱۲ مرحله کامل راهنمای تعاملی شناور (سایدبار، فضای گفتگو و نوار Activity Bar)."""
+        if TourStep is None:
+            return []
 
         def _ensure_sidebar_open() -> None:
             if hasattr(self, "splitter") and (
@@ -715,10 +1118,23 @@ class MainWindow(QWidget):
         ]
 
     def start_tour(self, force: bool = True) -> bool:
-        """آغاز یا بازپخش راهنمای تعاملی شناور ۱۲ مرحله‌ای."""
-        if hasattr(self, "tour_controller") and self.tour_controller is not None:
-            return self.tour_controller.start(force=force)
-        return False
+        """آغاز یا بازپخش ایمن راهنمای تعاملی شناور ۱۲ مرحله‌ای."""
+        if self._is_updating:
+            return False
+        if not hasattr(self, "tour_controller") or not self.tour_controller:
+            if force:
+                self.show_toast("⚠️ راهنمای تعاملی موقتاً در دسترس نیست.")
+            return False
+        return bool(
+            safe_call(
+                "tour_callout",
+                self.tour_controller.start,
+                force=force,
+                default=False,
+                display_name="راهنمای تعاملی",
+                circuit_break=True,
+            )
+        )
 
     # ---------------------------------------------------------------
     # مدیریت میزبان کشویی سمت چپ، نمای آزمون و اسپلیتر سایدبار
@@ -866,13 +1282,33 @@ class MainWindow(QWidget):
             return
 
         if panel_key == "settings":
-            self.settings_drawer.refresh_memory_display(force=False)
-            if hasattr(self.settings_drawer, "refresh_export_path"):
-                self.settings_drawer.refresh_export_path()
+            safe_call(
+                "settings_panel",
+                getattr(self.settings_drawer, "refresh_memory_display", None),
+                force=False,
+                display_name="تنظیمات برنامه",
+                circuit_break=True,
+            )
+            safe_call(
+                "settings_panel",
+                getattr(self.settings_drawer, "refresh_export_path", None),
+                display_name="تنظیمات برنامه",
+                circuit_break=True,
+            )
         elif panel_key == "plugins":
-            self.plugins_panel.refresh_plugins()
+            safe_call(
+                "plugins_panel",
+                getattr(self.plugins_panel, "refresh_plugins", None),
+                display_name="مدیریت افزونه‌ها",
+                circuit_break=True,
+            )
         elif panel_key == "update":
-            self.update_panel.refresh_current_version_info()
+            safe_call(
+                "update_panel",
+                getattr(self.update_panel, "refresh_current_version_info", None),
+                display_name="به‌روزرسانی برنامه",
+                circuit_break=True,
+            )
 
         was_open = self.is_left_drawer_open()
         self._active_drawer_key = panel_key
@@ -925,6 +1361,20 @@ class MainWindow(QWidget):
         else:
             self.open_left_drawer(panel_key, parent_width=self.width())
 
+    def _reposition_tour_if_active(self, *, snap: bool = True) -> None:
+        if (
+            hasattr(self, "tour_controller")
+            and self.tour_controller
+            and getattr(self.tour_controller, "is_active", False)
+        ):
+            safe_call(
+                "tour_callout",
+                self.tour_controller.reposition,
+                snap=snap,
+                display_name="راهنمای تعاملی",
+                circuit_break=True,
+            )
+
     def _sync_left_drawer_width(self, parent_width: int) -> None:
         if not self.is_left_drawer_open():
             return
@@ -933,6 +1383,7 @@ class MainWindow(QWidget):
         self.left_drawer_host.setMinimumWidth(target_w)
         self.left_drawer_host.setMaximumWidth(target_w)
         self._preserve_sidebar_width()
+        self._reposition_tour_if_active(snap=True)
 
     def _on_settings_open_requested(self) -> None:
         self.open_left_drawer("settings", parent_width=self.width())
@@ -959,9 +1410,14 @@ class MainWindow(QWidget):
 
     def _on_settings_width_changed(self, _width: int) -> None:
         self._preserve_sidebar_width()
+        self._reposition_tour_if_active(snap=True)
 
     def _on_settings_drawer_toggled(self, _is_open: bool) -> None:
-        QTimer.singleShot(0, self._preserve_sidebar_width)
+        def _sync_after_toggle() -> None:
+            self._preserve_sidebar_width()
+            self._reposition_tour_if_active(snap=True)
+
+        QTimer.singleShot(0, self, _sync_after_toggle)
 
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:
         if self._syncing_splitter:
@@ -981,8 +1437,7 @@ class MainWindow(QWidget):
             if sizes[0] >= 180:
                 self._last_sidebar_size = sizes[0]
 
-        if hasattr(self, "tour_controller") and self.tour_controller is not None:
-            self.tour_controller.reposition()
+        self._reposition_tour_if_active(snap=True)
 
     def _restore_sidebar(self) -> None:
         self._sidebar_user_collapsed = False
@@ -1003,8 +1458,7 @@ class MainWindow(QWidget):
         finally:
             self._syncing_splitter = False
 
-        if hasattr(self, "tour_controller") and self.tour_controller is not None:
-            QTimer.singleShot(0, self, self.tour_controller.reposition)
+        QTimer.singleShot(0, self, lambda: self._reposition_tour_if_active(snap=False))
 
     def _toggle_assessment_view(self) -> None:
         if self.central_stack.currentWidget() == self.assessment_panel:
@@ -1018,7 +1472,13 @@ class MainWindow(QWidget):
             self.btn_assessment.style().unpolish(self.btn_assessment)
             self.btn_assessment.style().polish(self.btn_assessment)
         if hasattr(self, "settings_drawer"):
-            self.settings_drawer.set_assessment_active(active)
+            safe_call(
+                "settings_panel",
+                getattr(self.settings_drawer, "set_assessment_active", None),
+                active,
+                display_name="تنظیمات برنامه",
+                circuit_break=True,
+            )
 
     def _show_assessment_view(self) -> None:
         self.central_stack.setCurrentWidget(self.assessment_panel)
@@ -1119,6 +1579,7 @@ class MainWindow(QWidget):
 
         full_qss = build_main_window_full_stylesheet(font_family, px_size, actual_theme, accent_color)
         self.setStyleSheet(full_qss)
+        self._apply_resilience_banner_theme()
 
         if base_font is not None:
             for combo in self.findChildren(QComboBox):
@@ -1130,17 +1591,47 @@ class MainWindow(QWidget):
             self._sync_left_drawer_width(self.width())
 
         if hasattr(self, "chat_panel"):
-            self.chat_panel.reload_chat_settings()
+            safe_call(
+                "chat_panel",
+                self.chat_panel.reload_chat_settings,
+                display_name="پنل گفتگو",
+                circuit_break=True,
+            )
         if hasattr(self, "assessment_panel"):
-            self.assessment_panel.reload_theme()
+            safe_call(
+                "assessment_panel",
+                getattr(self.assessment_panel, "reload_theme", None),
+                display_name="آزمون تعیین سطح",
+                circuit_break=True,
+            )
         if hasattr(self, "settings_drawer"):
-            self.settings_drawer.apply_theme()
+            safe_call(
+                "settings_panel",
+                getattr(self.settings_drawer, "apply_theme", None),
+                display_name="تنظیمات برنامه",
+                circuit_break=True,
+            )
         if hasattr(self, "plugins_panel"):
-            self.plugins_panel.reload_theme()
+            safe_call(
+                "plugins_panel",
+                getattr(self.plugins_panel, "reload_theme", None),
+                display_name="مدیریت افزونه‌ها",
+                circuit_break=True,
+            )
         if hasattr(self, "update_panel"):
-            self.update_panel.apply_theme()
-        if hasattr(self, "tour_controller") and self.tour_controller is not None:
-            self.tour_controller.apply_theme()
+            safe_call(
+                "update_panel",
+                getattr(self.update_panel, "apply_theme", None),
+                display_name="به‌روزرسانی برنامه",
+                circuit_break=True,
+            )
+        if hasattr(self, "tour_controller") and self.tour_controller:
+            safe_call(
+                "tour_callout",
+                self.tour_controller.apply_theme,
+                display_name="راهنمای تعاملی",
+                circuit_break=True,
+            )
 
         self.integrations_controller.notify_plugins_theme_changed()
 
@@ -1241,34 +1732,50 @@ class MainWindow(QWidget):
         return super().nativeEvent(eventType, message)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """خروج ایمن با فراخوانی منظم `shutdown()` هر چهار کنترلر جهت رفع قطعی هشدارهای QThread."""
+        """خروج ایمن با فراخوانی محافظت‌شده `shutdown()` هر چهار کنترلر و ثبت خروج تمیز در گارد استارتاپ."""
         if self._is_updating and not self._update_launching_exit:
             event.ignore()
             return
 
         if self._update_launching_exit:
-            if hasattr(self, "tour_controller") and self.tour_controller is not None:
-                self.tour_controller.stop(mark_completed=False)
+            if hasattr(self, "tour_controller") and self.tour_controller:
+                safe_call("tour_callout", self.tour_controller.stop, mark_completed=False)
             self._stop_left_drawer_animation()
-            self.integrations_controller.shutdown(is_update_exit=True)
+            safe_call(
+                "integrations_shutdown",
+                self.integrations_controller.shutdown,
+                is_update_exit=True,
+            )
+            mark_clean_exit()
             super().closeEvent(event)
             return
 
         try:
-            if hasattr(self, "tour_controller") and self.tour_controller is not None:
-                self.tour_controller.stop(mark_completed=False)
+            if hasattr(self, "tour_controller") and self.tour_controller:
+                safe_call("tour_callout", self.tour_controller.stop, mark_completed=False)
             if hasattr(self, "theme_timer") and self.theme_timer.isActive():
                 self.theme_timer.stop()
             self._stop_left_drawer_animation()
 
-            self.export_controller.shutdown()
-            self.chat_controller.shutdown()
-            self.sidebar_controller.shutdown()
-            self.integrations_controller.shutdown(is_update_exit=False)
+            notif_mgr = getattr(self, "notification_manager", None)
+            tray_icon = getattr(notif_mgr, "tray_icon", None) if notif_mgr is not None else None
+            if tray_icon is not None:
+                safe_call("os_notifications", tray_icon.hide)
 
-            storage.cleanup_empty_chats()
+            safe_call("export_shutdown", self.export_controller.shutdown)
+            safe_call("chat_shutdown", self.chat_controller.shutdown)
+            safe_call("sidebar_shutdown", self.sidebar_controller.shutdown)
+            safe_call(
+                "integrations_shutdown",
+                self.integrations_controller.shutdown,
+                is_update_exit=False,
+            )
+            safe_call("sqlite_db", storage.cleanup_empty_chats)
         except Exception:
             pass
+        finally:
+            mark_clean_exit()
+
         super().closeEvent(event)
 
 

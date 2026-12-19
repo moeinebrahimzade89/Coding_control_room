@@ -34,6 +34,7 @@ from data.question_bank import (
     MAX_SKILLS_PER_EXAM,
     MAX_TOTAL_QUESTIONS_PER_EXAM,
     MAX_TOTAL_RAW_SCORE_PER_EXAM,
+    OBJECTIVE_QUESTION_TYPES,
     PROMOTE_THRESHOLD,
     QUESTIONS_PER_LANGUAGE,
     QUESTIONS_PER_SKILL,
@@ -92,12 +93,14 @@ def _get_adjacent_tier(current_tier: str, recommendation: str) -> str:
 
 
 def _unify_question_type(raw_type: Any) -> str:
-    """یکسان‌سازی نوع سوال (تبدیل نام‌های قدیمی bug_hunt / bug / debug به کلید استاندارد bug_trap)."""
+    """یکسان‌سازی نوع سوال (پشتیبانی کامل از mcq، bug_trap، code_output و short_answer)."""
     q_type = str(raw_type or "mcq").strip().lower()
     if q_type in ("multiple_choice", "choice"):
         return "mcq"
     if q_type in ("bug_trap", "bug_hunt", "bug", "bughunt", "code_bug", "debug"):
         return "bug_trap"
+    if q_type in ("code_output", "output", "trace"):
+        return "code_output"
     if q_type in ("short_answer", "short", "descriptive", "open", "text", "essay"):
         return "short_answer"
     return "mcq"
@@ -200,7 +203,7 @@ def validate_and_normalize_exam_payload(exam_payload: Dict[str, Any]) -> Dict[st
         user_ans = q.get("user_answer")
         user_ans_text = str(q.get("user_answer_text") or "").strip()
         if not user_ans_text:
-            if q_type in ("mcq", "bug_trap") and isinstance(user_ans, int) and 0 <= user_ans < len(options_str):
+            if q_type in OBJECTIVE_QUESTION_TYPES and isinstance(user_ans, int) and 0 <= user_ans < len(options_str):
                 user_ans_text = options_str[user_ans]
             elif user_ans is not None:
                 user_ans_text = str(user_ans).strip()
@@ -303,7 +306,7 @@ def _build_compressed_evaluator_payload(normalized_payload: Dict[str, Any]) -> D
 
     for q in responses:
         q_type = q["type"]
-        if q_type in ("mcq", "bug_trap"):
+        if q_type in OBJECTIVE_QUESTION_TYPES:
             correct_txt = q.get("correct_answer", "")
             user_txt = q.get("user_answer_text", "")
             is_correct = False

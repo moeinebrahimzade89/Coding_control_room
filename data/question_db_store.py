@@ -97,7 +97,7 @@ CATEGORY_DISPLAY_NAMES: Dict[str, str] = {
     "cpp": "C++",
     "javascript": "JavaScript",
     "java": "Java",
-    "html_css": "HTML / CSS",
+    "html_css": "HTML",
     "rust": "Rust",
     "git": "Git",
     "github": "GitHub",
@@ -156,6 +156,7 @@ CATEGORY_ALIASES: Dict[str, str] = {
     "ts": "javascript",
     "javascript/typescript": "javascript",
     "جاوااسکریپت": "javascript",
+    "جاوا اسکریپت": "javascript",
     "java": "java",
     "جاوا": "java",
     "html": "html_css",
@@ -165,6 +166,7 @@ CATEGORY_ALIASES: Dict[str, str] = {
     "html / css": "html_css",
     "html-css": "html_css",
     "html_css": "html_css",
+    "اچ تی ام ال و سی اس اس": "html_css",
     "rust": "rust",
     "rs": "rust",
     "راست": "rust",
@@ -741,13 +743,15 @@ def row_to_question_dict(row: sqlite3.Row) -> Dict[str, Any]:
     `ui/assessment/engine.py` و ابزار گرافیکی مدیریت سوالات (همراه با ادغام `extra_json`).
     """
     result: Dict[str, Any] = {}
+    parsed_extra: Dict[str, Any] = {}
 
     # ابتدا کلیدهای اضافی extra_json ادغام می‌شوند تا هرگز روی فیلدهای اصلی ننشینند
     raw_extra = row["extra_json"] if "extra_json" in row.keys() else "{}"
     if isinstance(raw_extra, str) and raw_extra.strip():
         try:
-            parsed_extra = json.loads(raw_extra)
-            if isinstance(parsed_extra, dict):
+            loaded_extra = json.loads(raw_extra)
+            if isinstance(loaded_extra, dict):
+                parsed_extra = loaded_extra
                 result.update(parsed_extra)
         except Exception:
             pass
@@ -795,6 +799,7 @@ def row_to_question_dict(row: sqlite3.Row) -> Dict[str, Any]:
         "correct_index": c_idx,
         "ai_rubric": str(row["ai_rubric"] or ""),
         "explanation": str(row["explanation"] or ""),
+        "extra": dict(parsed_extra),
         "is_active": bool(int(row["is_active"])),
         "created_at": str(row["created_at"] or ""),
         "updated_at": str(row["updated_at"] or ""),

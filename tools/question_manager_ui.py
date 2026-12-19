@@ -9,12 +9,13 @@
 - کارکرد مستقیم با پایگاه داده اختصاصی بانک سوالات (`resources/questions.db`) از طریق `data/question_db_store.py`.
 - چیدمان استاندارد Master-Detail راست‌به‌چپ (RTL) همراه با کادر کد چپ‌چین Monospace،
   پشتیبانی از تم تاریک/روشن، ماتریس پوشش ۱۰×۵ تعاملی، ایمپورت/اکسپورت JSON، فشرده‌سازی VACUUM،
-  میان‌برهای `Ctrl+N`، `Ctrl+S`، `Delete` و محافظت کامل در برابر تغییرات ذخیره‌نشده.
+  میان‌برهای `Ctrl+N`، `Ctrl+S`، `Delete`، حفظ کامل فراداده `extra_json` و محافظت کامل در برابر تغییرات ذخیره‌نشده.
 - پایبندی ۱۰۰٪ به استاندارد Qt 6 (Enumهای کامل و QSS بدون ویژگی‌های نامعتبر).
 """
 
 from __future__ import annotations
 
+import json
 import sys
 import uuid
 from pathlib import Path
@@ -435,6 +436,7 @@ class QuestionManagerWindow(QMainWindow):
         self._db_path: Path = resolve_questions_db_path(db_path)
         self._dark_mode: bool = True
         self._current_pk: Optional[int] = None
+        self._current_extra_fields: Dict[str, Any] = {}
         self._is_new_mode: bool = False
         self._is_dirty: bool = False
         self._loading_form: bool = False
@@ -1029,8 +1031,12 @@ class QuestionManagerWindow(QMainWindow):
 
         if target_row_index >= 0:
             self.table.selectRow(target_row_index)
-        elif select_pk is None and not self._is_new_mode:
-            self._sync_row_buttons_enabled()
+        else:
+            self.table.blockSignals(True)
+            self.table.clearSelection()
+            self.table.setCurrentCell(-1, -1)
+            self.table.blockSignals(False)
+        self._sync_row_buttons_enabled()
 
     def _update_quota_banner(self) -> None:
         sel_cat = self.filter_category_combo.currentData()
@@ -1060,7 +1066,17 @@ class QuestionManagerWindow(QMainWindow):
             self.quota_banner.hide()
 
     def _selected_row_pk(self) -> Optional[int]:
-        row = self.table.currentRow()
+        """استخراج شناسه `pk` ردیف انتخاب‌شده واقعی در جدول (سازگار با انتخاب ماوسی و `selectRow`)."""
+        row = -1
+        sel_model = self.table.selectionModel()
+        if sel_model is not None:
+            selected_rows = sel_model.selectedRows()
+            if selected_rows:
+                row = selected_rows[0].row()
+        if row < 0:
+            selected_items = self.table.selectedItems()
+            if selected_items:
+                row = selected_items[0].row()
         if row < 0:
             return None
         item = self.table.item(row, 0)
@@ -1068,6 +1084,17 @@ class QuestionManagerWindow(QMainWindow):
             return None
         pk_val = item.data(Qt.ItemDataRole.UserRole)
         return int(pk_val) if pk_val is not None else None
+
+    def _find_row_by_pk(self, pk: Optional[int]) -> int:
+        """یافتن شماره ردیف متناظر با `pk` در جدول فعلی (یا -1 در صورت نبود)."""
+        if pk is None:
+            return -1
+        target = int(pk)
+        for r in range(self.table.rowCount()):
+            it = self.table.item(r, 0)
+            if it is not None and it.data(Qt.ItemDataRole.UserRole) == target:
+                return r
+        return -1
 
     def _sync_row_buttons_enabled(self) -> None:
         has_sel = self._selected_row_pk() is not None
@@ -1192,15 +1219,16 @@ class QuestionManagerWindow(QMainWindow):
         if pk == self._current_pk and not self._is_new_mode:
             return
         if self._is_dirty and not self._confirm_discard_dirty():
-            # بازگرداندن انتخاب جدول به ردیف قبلی
-            if self._current_pk is not None:
-                self.table.blockSignals(True)
-                for r in range(self.table.rowCount()):
-                    it = self.table.item(r, 0)
-                    if it is not None and it.data(Qt.ItemDataRole.UserRole) == self._current_pk:
-                        self.table.selectRow(r)
-                        break
-                self.table.blockSignals(False)
+            # بازگرداندن انتخاب جدول به ردیف قبلی یا پاک‌سازی انتخاب در صورت نبود ردیف قبلی در فیلتر
+            self.table.blockSignals(True)
+            prev_row = self._find_row_by_pk(self._current_pk)
+            if prev_row >= 0:
+                self.table.selectRow(prev_row)
+            else:
+                self.table.clearSelection()
+                self.table.setCurrentCell(-1, -1)
+            self.table.blockSignals(False)
+            self._sync_row_buttons_enabled()
             return
 
         rec = get_question_by_pk(pk, db_path=self._db_path)
@@ -1208,7 +1236,7 @@ class QuestionManagerWindow(QMainWindow):
             self.load_question_into_form(rec)
 
     def load_question_into_form(self, rec: Dict[str, Any]) -> None:
-        """بارگذاری کامل فیلدهای یک سوال در فرم ویرایشگر Detail."""
+        """بارگذاری کامل فیلدهای یک سوال (همراه با فراداده‌های اضافی `extra`) در فرم ویرایشگر Detail."""
         self._loading_form = True
         try:
             self._current_pk = int(rec["pk"]) if rec.get("pk") is not None else None
@@ -1267,12 +1295,28 @@ class QuestionManagerWindow(QMainWindow):
                 self.ed_subj_rubric.setPlainText(str(rec.get("ai_rubric") or ""))
                 self.ed_subj_answer.setPlainText(str(rec.get("correct_answer") or ""))
 
+            # حفظ کامل فراداده‌های اضافی غیرکانونیکال (Zero Data Loss) برای بازگردانی هنگام ذخیره
+            extracted_extra: Dict[str, Any] = {}
+            raw_extra = rec.get("extra")
+            if isinstance(raw_extra, dict):
+                extracted_extra.update(raw_extra)
+            else:
+                raw_extra_json = rec.get("extra_json")
+                if isinstance(raw_extra_json, str) and raw_extra_json.strip():
+                    try:
+                        parsed_ex = json.loads(raw_extra_json)
+                        if isinstance(parsed_ex, dict):
+                            extracted_extra.update(parsed_ex)
+                    except Exception:
+                        pass
+            self._current_extra_fields = extracted_extra
+
             self._set_dirty(False)
         finally:
             self._loading_form = False
 
     def collect_form_data(self) -> Dict[str, Any]:
-        """استخراج دیکشنری استاندارد سوال از فیلدهای فرم ویرایشگر."""
+        """استخراج دیکشنری استاندارد سوال از فیلدهای فرم ویرایشگر همراه با فراداده‌های حفظ‌شده `extra`."""
         q_type = str(self.ed_type.currentData() or "mcq")
         data: Dict[str, Any] = {
             "category": str(self.ed_category.currentData() or "python"),
@@ -1286,6 +1330,7 @@ class QuestionManagerWindow(QMainWindow):
             "question_text": self.ed_question_text.toPlainText().strip(),
             "code_snippet": self.ed_code_snippet.toPlainText(),
             "explanation": self.ed_explanation.toPlainText().strip(),
+            "extra": dict(self._current_extra_fields),
         }
 
         if q_type in OBJECTIVE_QUESTION_TYPES:
@@ -1328,6 +1373,7 @@ class QuestionManagerWindow(QMainWindow):
 
         self.table.blockSignals(True)
         self.table.clearSelection()
+        self.table.setCurrentCell(-1, -1)
         self.table.blockSignals(False)
 
         blank_record: Dict[str, Any] = {
@@ -1346,6 +1392,7 @@ class QuestionManagerWindow(QMainWindow):
             "correct_answer": "",
             "ai_rubric": "",
             "explanation": "",
+            "extra": {},
             "is_active": True,
         }
         self.load_question_into_form(blank_record)
@@ -1353,7 +1400,7 @@ class QuestionManagerWindow(QMainWindow):
         self.ed_question_text.setFocus()
 
     def save_current_question(self) -> bool:
-        """اعتبارسنجی و ذخیره سوال جدید یا ویرایش‌شده در پایگاه داده SQLite."""
+        """اعتبارسنجی و ذخیره سوال جدید یا ویرایش‌شده در پایگاه داده SQLite با اطلاع‌رسانی شفاف خارج از فیلتر."""
         data = self.collect_form_data()
 
         if self._is_new_mode or self._current_pk is None:
@@ -1361,28 +1408,53 @@ class QuestionManagerWindow(QMainWindow):
             if not ok:
                 QMessageBox.warning(self, "خطای اعتبارسنجی", str(res))
                 return False
-            new_pk = int(res)
-            self._current_pk = new_pk
+            saved_pk = int(res)
+            self._current_pk = saved_pk
             self._is_new_mode = False
             self._set_dirty(False)
-            self.reload_table(select_pk=new_pk)
-            fresh = get_question_by_pk(new_pk, db_path=self._db_path)
+            self.reload_table(select_pk=saved_pk)
+            fresh = get_question_by_pk(saved_pk, db_path=self._db_path)
             if fresh is not None:
                 self.load_question_into_form(fresh)
-            self.statusBar().showMessage(f"✅ سوال جدید (#{new_pk}) با موفقیت ثبت شد.", 3500)
+
+            in_current_filter = self._find_row_by_pk(saved_pk) >= 0
+            if not in_current_filter:
+                uid_str = fresh.get("question_uid", "") if fresh is not None else ""
+                self.editor_title_lbl.setText(
+                    f"ویرایش سوال #{saved_pk} ({uid_str}) — خارج از فیلتر فعلی"
+                )
+                self.statusBar().showMessage(
+                    f"✅ سوال #{saved_pk} ذخیره شد، اما با فیلتر فعلی جدول منطبق نیست (برای مشاهده، فیلتر را پاک کنید).",
+                    5500,
+                )
+            else:
+                self.statusBar().showMessage(f"✅ سوال جدید (#{saved_pk}) با موفقیت ثبت شد.", 3500)
             return True
 
-        ok, msg = update_question(self._current_pk, data, db_path=self._db_path)
+        saved_pk = self._current_pk
+        ok, msg = update_question(saved_pk, data, db_path=self._db_path)
         if not ok:
             QMessageBox.warning(self, "خطای ذخیره تغییرات", msg)
             return False
 
         self._set_dirty(False)
-        self.reload_table(select_pk=self._current_pk)
-        fresh = get_question_by_pk(self._current_pk, db_path=self._db_path)
+        self.reload_table(select_pk=saved_pk)
+        fresh = get_question_by_pk(saved_pk, db_path=self._db_path)
         if fresh is not None:
             self.load_question_into_form(fresh)
-        self.statusBar().showMessage(f"✅ {msg}", 3500)
+
+        in_current_filter = self._find_row_by_pk(saved_pk) >= 0
+        if not in_current_filter:
+            uid_str = fresh.get("question_uid", "") if fresh is not None else ""
+            self.editor_title_lbl.setText(
+                f"ویرایش سوال #{saved_pk} ({uid_str}) — خارج از فیلتر فعلی"
+            )
+            self.statusBar().showMessage(
+                f"✅ سوال #{saved_pk} ذخیره شد، اما با فیلتر فعلی جدول منطبق نیست (برای مشاهده، فیلتر را پاک کنید).",
+                5500,
+            )
+        else:
+            self.statusBar().showMessage(f"✅ {msg}", 3500)
         return True
 
     def revert_current_form(self) -> None:

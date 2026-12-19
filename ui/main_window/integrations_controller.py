@@ -3,25 +3,28 @@
 (مسیر: ui/main_window/integrations_controller.py)
 
 مسئولیت‌ها:
-۱. مدیریت قلاب خطای سراسری با ایزولاسیون خودکار استثناهای افزونه‌ها (`install_global_exception_hook`).
-۲. مالکیت `PluginManager`، تزریق کال‌بک‌های امن `PluginContext`، ساخت صفحات کشویی افزونه‌ها
-   (`_plugin_drawer_pages`) و داک آیکون‌های سبز سمت چپ (`_plugin_dock_buttons`).
-۳. اتصال و هماهنگی پنل‌های `PluginsPanel`، `SettingsDrawer`، `AssessmentPanel`، `UpdatePanel`
-   و میان‌برهای سراسری (`ShortcutManager` و `Ctrl+K`) همراه با مسیر سبک تغییر فونت محیط گفتگو.
-۴. اجرای توالی ایمن ۸ مرحله‌ای به‌روزرسانی آفلاین (`on_update_apply_requested`)،
-   بررسی نتیجه پس از ری‌استارت (`check_post_update_result`) و توقف ایمن پنل آزمون و افزونه‌ها در `shutdown()`.
+۱. مدیریت قلاب خطای سراسری (`sys.excepthook` و `threading.excepthook`) با ایزولاسیون خودکار
+   استثناهای افزونه‌ها و ثبت مطمئن خطاها در لاگ چرخشی تاب‌آوری (`core/resilience.py`).
+۲. مالکیت ایمن `PluginManager` با جایگزین خنثی `NullPluginManager` در حالت امن (`Safe Mode`)
+   یا هنگام خرابی ماژول افزونه‌ها، تزریق کال‌بک‌های امن `PluginContext`، ساخت صفحات کشویی
+   افزونه‌ها (`_plugin_drawer_pages`) و داک آیکون‌های سمت چپ (`_plugin_dock_buttons`).
+۳. اتصال و هماهنگی ایمن پنل‌های `PluginsPanel`، `SettingsDrawer`، `AssessmentPanel`، `UpdatePanel`
+   و میان‌برهای سراسری (`ShortcutManager` با جایگزین `NullFeature` و `Ctrl+K`).
+۴. اجرای توالی ایمن ۸ مرحله‌ای به‌روزرسانی آفلاین (`on_update_apply_requested`) همراه با ثبت خروج تمیز
+   (`mark_clean_exit`)، بررسی نتیجه پس از ری‌استارت (`check_post_update_result`) و توقف ایمن در `shutdown()`.
 """
 
 from __future__ import annotations
 
 import shutil
 import sys
+import threading
 import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from PySide6.QtCore import QObject, QSize, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -36,34 +39,102 @@ from PySide6.QtWidgets import (
 )
 
 from core import api_client
-from core.api_client import init_clients
-from core.plugin_manager import PluginManager, PluginRecord
-from core.updater import (
-    consume_update_result,
-    create_user_data_backup,
-    get_app_root,
-    get_current_app_version,
-    inspect_update_zip,
-    launch_detached_updater,
-    stage_update_package,
+from core.resilience import (
+    NullFeature,
+    NullPluginManager,
+    is_safe_mode,
+    log_resilience_error,
+    mark_clean_exit,
+    record_feature_ok,
+    record_feature_safe_mode_disabled,
+    safe_call,
+    safe_import,
 )
 from data import storage
 from ui.main_window.styles import get_plugin_theme_tokens
-from ui.plugins_panel import load_plugin_record_icon
-from utils.shortcut_manager import ShortcutManager
+
+# ایمپورت ایمن ماژول‌های غیراصلی جهت جلوگیری از کرش در صورت خرابی یا حذف هر فایل جانبی
+_init_clients_fn = safe_import(
+    "api_client",
+    "core.api_client",
+    "init_clients",
+    display_name="کلاینت ارتباط با هوش مصنوعی",
+    default=None,
+)
+
+_PluginManagerCls = safe_import(
+    "plugins_engine",
+    "core.plugin_manager",
+    "PluginManager",
+    display_name="موتور افزونه‌ها",
+    default=None,
+)
+
+_updater_mod = safe_import(
+    "app_updater",
+    "core.updater",
+    display_name="سامانه به‌روزرسانی آفلاین",
+    default=None,
+)
+
+_load_plugin_record_icon_fn = safe_import(
+    "plugins_panel",
+    "ui.plugins_panel",
+    "load_plugin_record_icon",
+    display_name="پنل مدیریت افزونه‌ها",
+    default=None,
+)
+
+_ShortcutManagerCls = safe_import(
+    "shortcuts",
+    "utils.shortcut_manager",
+    "ShortcutManager",
+    display_name="مدیریت میان‌برهای کیبورد",
+    default=None,
+)
 
 if TYPE_CHECKING:
     from ui.main_window.window import MainWindow
 
 
+def _resolve_fallback_app_root() -> Path:
+    """تعیین مسیر ریشه برنامه در صورت در دسترس نبودن `core.updater.get_app_root`."""
+    if _updater_mod is not None and hasattr(_updater_mod, "get_app_root"):
+        resolved = safe_call(
+            "app_updater",
+            _updater_mod.get_app_root,
+            default=None,
+            display_name="سامانه به‌روزرسانی آفلاین",
+        )
+        if isinstance(resolved, Path):
+            return resolved
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _resolve_current_app_version() -> str:
+    """خواندن ایمن شماره نسخه فعلی برنامه از `core.updater` با پشتیبان ثابت."""
+    if _updater_mod is not None and hasattr(_updater_mod, "get_current_app_version"):
+        ver = safe_call(
+            "app_updater",
+            _updater_mod.get_current_app_version,
+            default="2.0.0",
+            display_name="سامانه به‌روزرسانی آفلاین",
+        )
+        if ver:
+            return str(ver)
+    return "2.0.0"
+
+
 # ===================================================================
-# ۱. قلاب خطای سراسری با ایزولاسیون افزونه‌ها (مستقل از main.py جهت جلوگیری از چرخه ایمپورت)
+# ۱. قلاب خطای سراسری با ایزولاسیون افزونه‌ها و لاگ چرخشی تاب‌آوری
 # ===================================================================
 
-_ACTIVE_PLUGIN_MANAGER: Optional[PluginManager] = None
+_ACTIVE_PLUGIN_MANAGER: Optional[Any] = None
 
 
-def set_global_plugin_manager(manager: Optional[PluginManager]) -> None:
+def set_global_plugin_manager(manager: Optional[Any]) -> None:
     """ثبت یا حذف رفرنس فعال `PluginManager` برای رهگیری استثناهای مدیریت‌نشده در `sys.excepthook`."""
     global _ACTIVE_PLUGIN_MANAGER
     _ACTIVE_PLUGIN_MANAGER = manager
@@ -71,30 +142,74 @@ def set_global_plugin_manager(manager: Optional[PluginManager]) -> None:
 
 def install_global_exception_hook() -> None:
     """
-    نصب قلاب سراسری خطا (Global Exception Hook) با لایه ایزولاسیون افزونه‌ها:
-    ۱. ابتدا بررسی می‌کند آیا استثنای مدیریت‌نشده متعلق به یک افزونه پایتونی است؛ در صورت تعلق،
-       `PluginManager` آن افزونه را بلافاصله قرنطینه کرده و هسته CCR را محافظت می‌کند.
-    ۲. در غیر این صورت، استثنا را لاگ کرده و مانع بسته شدن ناگهانی برنامه می‌شود.
+    نصب قلاب سراسری خطا (`sys.excepthook` و `threading.excepthook`) با لایه ایزولاسیون:
+    ۱. بررسی تعلق استثنای مدیریت‌نشده به یک افزونه پایتونی و قرنطینه فوری آن توسط `PluginManager`.
+    ۲. ثبت کامل Traceback در فایل لاگ چرخشی `ccr_resilience.log` جهت عیب‌یابی.
+    ۳. چاپ روی `sys.stderr` و محافظت از تداوم اجرای رابط کاربری بدون بسته شدن ناگهانی.
     """
     def _excepthook(exc_type, exc_value, exc_tb):
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc_value, exc_tb)
             return
 
+        tb_text = ""
+        try:
+            tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb)).strip()
+        except Exception:
+            tb_text = str(exc_value)
+
         pm = _ACTIVE_PLUGIN_MANAGER
-        if pm is not None:
+        if pm is not None and hasattr(pm, "handle_unhandled_exception"):
             try:
                 if pm.handle_unhandled_exception(exc_type, exc_value, exc_tb):
+                    log_resilience_error(
+                        "plugins_engine",
+                        f"Unhandled plugin exception isolated: {exc_value}",
+                        exc=exc_value,
+                        tb_text=tb_text,
+                    )
                     print("\n[Plugin Exception Isolated - CCR Core Protected]:", file=sys.stderr)
                     traceback.print_exception(exc_type, exc_value, exc_tb)
                     return
             except Exception:
                 traceback.print_exc()
 
+        log_resilience_error(
+            "unhandled_exception",
+            f"Unhandled GUI/main exception caught: {exc_value}",
+            exc=exc_value,
+            tb_text=tb_text,
+        )
         print("\n[Global Exception Caught - UI Protected]:", file=sys.stderr)
         traceback.print_exception(exc_type, exc_value, exc_tb)
 
     sys.excepthook = _excepthook
+
+    # پوشش استثناهای مدیریت‌نشده در تردهای پس‌زمینه پایتون (Python 3.8+)
+    if hasattr(threading, "excepthook"):
+        def _thread_excepthook(args: threading.ExceptHookArgs) -> None:
+            if args.exc_type is not None and issubclass(args.exc_type, (SystemExit, KeyboardInterrupt)):
+                return
+            thread_name = getattr(args.thread, "name", "unknown")
+            tb_text = ""
+            try:
+                tb_text = "".join(
+                    traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)
+                ).strip()
+            except Exception:
+                tb_text = str(args.exc_value)
+
+            log_resilience_error(
+                "background_thread",
+                f"Unhandled exception in thread '{thread_name}': {args.exc_value}",
+                exc=args.exc_value,
+                tb_text=tb_text,
+            )
+            print(f"\n[Background Thread Exception Caught ({thread_name})]:", file=sys.stderr)
+            if tb_text:
+                print(tb_text, file=sys.stderr)
+
+        threading.excepthook = _thread_excepthook
 
 
 # ===================================================================
@@ -108,7 +223,7 @@ class IntegrationsController(QObject):
         super().__init__(window)
         self.window = window
 
-        self._app_root: Path = get_app_root()
+        self._app_root: Path = _resolve_fallback_app_root()
         self._is_updating: bool = False
         self._update_launching_exit: bool = False
 
@@ -117,19 +232,54 @@ class IntegrationsController(QObject):
         self._plugin_hosted_widgets: Dict[str, QWidget] = {}
         self._plugin_dock_buttons: Dict[str, QPushButton] = {}
 
-        self.shortcut_manager: Optional[ShortcutManager] = None
+        self.shortcut_manager: Any = NullFeature("shortcuts")
         self.search_shortcut: Optional[QShortcut] = None
 
-        # ساخت موتور مرکزی مدیریت افزونه‌های پایتونی با کال‌بک‌های امن PluginContext
-        self.plugin_manager = PluginManager(
+        # ساخت ایمن موتور مرکزی مدیریت افزونه‌های پایتونی (یا جایگزین خنثی در حالت امن / خرابی)
+        self.plugin_manager: Any = self._init_plugin_manager()
+        set_global_plugin_manager(self.plugin_manager)
+        if hasattr(api_client, "set_active_plugin_manager"):
+            safe_call(
+                "plugins_engine",
+                api_client.set_active_plugin_manager,
+                self.plugin_manager,
+                display_name="موتور افزونه‌ها",
+            )
+
+    def _init_plugin_manager(self) -> Any:
+        """ایجاد `PluginManager` یا بازگشت خودکار به `NullPluginManager` در حالت امن یا بروز خطا."""
+        if is_safe_mode():
+            record_feature_safe_mode_disabled(
+                "plugins_engine",
+                display_name="موتور افزونه‌ها",
+                reason="بارگذاری خودکار افزونه‌ها در حالت امن (Safe Mode) موقتاً غیرفعال است.",
+            )
+            return NullPluginManager(feature_id="plugins_engine", reason="Safe Mode")
+
+        if _PluginManagerCls is None:
+            return NullPluginManager(
+                feature_id="plugins_engine",
+                reason="ماژول موتور افزونه‌ها در دسترس نیست.",
+            )
+
+        mgr = safe_call(
+            "plugins_engine",
+            _PluginManagerCls,
             get_theme_tokens_cb=self.get_plugin_theme_tokens,
             insert_chat_input_cb=self.insert_text_into_chat_input,
             notify_cb=self.on_plugin_notify,
             parent=self,
+            default=None,
+            display_name="موتور افزونه‌ها",
         )
-        set_global_plugin_manager(self.plugin_manager)
-        if hasattr(api_client, "set_active_plugin_manager"):
-            api_client.set_active_plugin_manager(self.plugin_manager)
+        if mgr is None:
+            return NullPluginManager(
+                feature_id="plugins_engine",
+                reason="خطا در مقداردهی اولیه موتور افزونه‌ها.",
+            )
+
+        record_feature_ok("plugins_engine", display_name="موتور افزونه‌ها")
+        return mgr
 
     @property
     def app_root(self) -> Path:
@@ -144,9 +294,19 @@ class IntegrationsController(QObject):
         return self._update_launching_exit
 
     def connect_signals(self) -> None:
-        """اتصال سیگنال‌های موتور افزونه‌ها، پنل مدیریت افزونه‌ها، آپدیتر، تنظیمات و آزمون."""
-        self.plugin_manager.plugins_changed.connect(self.on_plugins_changed)
-        self.plugin_manager.plugin_error_occurred.connect(self.on_plugin_error_occurred)
+        """اتصال ایمن سیگنال‌های موتور افزونه‌ها، پنل مدیریت افزونه‌ها، آپدیتر، تنظیمات و آزمون."""
+        safe_call(
+            "plugins_engine",
+            self.plugin_manager.plugins_changed.connect,
+            self.on_plugins_changed,
+            display_name="موتور افزونه‌ها",
+        )
+        safe_call(
+            "plugins_engine",
+            self.plugin_manager.plugin_error_occurred.connect,
+            self.on_plugin_error_occurred,
+            display_name="موتور افزونه‌ها",
+        )
 
         # اتصال رفرنس PluginManager به ChatPanel جهت عبور به لایه API و هوک‌های گفتگو
         if hasattr(self.window.chat_panel, "set_plugin_manager"):
@@ -154,39 +314,64 @@ class IntegrationsController(QObject):
         else:
             self.window.chat_panel.plugin_manager = self.plugin_manager
 
-        # پنل مدیریت افزونه‌ها
-        self.window.plugins_panel.close_requested.connect(self.window.close_left_drawer)
-        self.window.plugins_panel.open_plugin_panel_requested.connect(
-            lambda pid: self.window.open_left_drawer(f"plugin:{pid}", parent_width=self.window.width())
-        )
-        self.window.plugins_panel.status_message.connect(self.on_plugins_panel_status_message)
+        # پنل مدیریت افزونه‌ها (سازگار با PluginsPanel و DegradedFeatureWidget)
+        plugins_panel = self.window.plugins_panel
+        if hasattr(plugins_panel, "close_requested"):
+            plugins_panel.close_requested.connect(self.window.close_left_drawer)
+        if hasattr(plugins_panel, "open_plugin_panel_requested"):
+            plugins_panel.open_plugin_panel_requested.connect(
+                lambda pid: self.window.open_left_drawer(f"plugin:{pid}", parent_width=self.window.width())
+            )
+        if hasattr(plugins_panel, "status_message"):
+            plugins_panel.status_message.connect(self.on_plugins_panel_status_message)
 
-        # پنل به‌روزرسانی آفلاین
-        self.window.update_panel.close_requested.connect(self.window.close_left_drawer)
-        self.window.update_panel.update_apply_requested.connect(self.on_update_apply_requested)
+        # پنل به‌روزرسانی آفلاین (سازگار با UpdatePanel و DegradedFeatureWidget)
+        update_panel = self.window.update_panel
+        if hasattr(update_panel, "close_requested"):
+            update_panel.close_requested.connect(self.window.close_left_drawer)
+        if hasattr(update_panel, "update_apply_requested"):
+            update_panel.update_apply_requested.connect(self.on_update_apply_requested)
 
-        # پنل تنظیمات و صفحه آزمون تعیین سطح
+        # پنل تنظیمات و صفحه آزمون تعیین سطح (سازگار با نسخه کامل و DegradedFeatureWidget)
         settings_drawer = self.window.settings_drawer
         if hasattr(settings_drawer, "open_requested"):
             settings_drawer.open_requested.connect(self.window._on_settings_open_requested)
         if hasattr(settings_drawer, "close_requested"):
             settings_drawer.close_requested.connect(self.window.close_left_drawer)
-        settings_drawer.assessment_requested.connect(self.window._toggle_assessment_view)
-        self.window.assessment_panel.back_to_chat_requested.connect(self.window._show_chat_view)
-        self.window.assessment_panel.profile_updated.connect(
-            self.window.chat_controller.on_skill_profile_updated
-        )
+        if hasattr(settings_drawer, "assessment_requested"):
+            settings_drawer.assessment_requested.connect(self.window._toggle_assessment_view)
+
+        assessment_panel = self.window.assessment_panel
+        if hasattr(assessment_panel, "back_to_chat_requested"):
+            assessment_panel.back_to_chat_requested.connect(self.window._show_chat_view)
+        if hasattr(assessment_panel, "profile_updated"):
+            assessment_panel.profile_updated.connect(
+                self.window.chat_controller.on_skill_profile_updated
+            )
 
         # تغییرات سراسری رابط کاربری و تم -> بازسازی استایل پنجره اصلی
-        settings_drawer.ui_font_changed.connect(lambda _: self.window._update_global_font())
-        settings_drawer.ui_font_size_changed.connect(lambda _: self.window._update_global_font())
-        settings_drawer.theme_mode_changed.connect(lambda _: self.window._update_global_font())
-        settings_drawer.accent_color_changed.connect(lambda _: self.window._update_global_font())
+        if hasattr(settings_drawer, "ui_font_changed"):
+            settings_drawer.ui_font_changed.connect(lambda _: self.window._update_global_font())
+        if hasattr(settings_drawer, "ui_font_size_changed"):
+            settings_drawer.ui_font_size_changed.connect(lambda _: self.window._update_global_font())
+        if hasattr(settings_drawer, "theme_mode_changed"):
+            settings_drawer.theme_mode_changed.connect(lambda _: self.window._update_global_font())
+        if hasattr(settings_drawer, "accent_color_changed"):
+            settings_drawer.accent_color_changed.connect(lambda _: self.window._update_global_font())
 
         # تغییرات فونت/سایز محیط گفتگو -> مسیر سبک صرفاً روی نمای وب گفتگو و کارنامه باز
-        settings_drawer.chat_font_changed.connect(self.on_chat_font_settings_changed)
-        settings_drawer.chat_font_size_changed.connect(self.on_chat_font_settings_changed)
-        settings_drawer.api_keys_updated.connect(init_clients)
+        if hasattr(settings_drawer, "chat_font_changed"):
+            settings_drawer.chat_font_changed.connect(self.on_chat_font_settings_changed)
+        if hasattr(settings_drawer, "chat_font_size_changed"):
+            settings_drawer.chat_font_size_changed.connect(self.on_chat_font_settings_changed)
+        if hasattr(settings_drawer, "api_keys_updated"):
+            settings_drawer.api_keys_updated.connect(
+                lambda: safe_call(
+                    "api_client",
+                    _init_clients_fn,
+                    display_name="کلاینت ارتباط با هوش مصنوعی",
+                )
+            )
 
     def on_chat_font_settings_changed(self, _value: Any = None) -> None:
         """
@@ -226,15 +411,39 @@ class IntegrationsController(QObject):
             traceback.print_exc()
 
     def setup_shortcuts(self) -> None:
-        """ثبت میان‌برهای سراسری برنامه و میان‌بر جستجوی پیشرفته (`Ctrl+K`)."""
-        self.shortcut_manager = ShortcutManager(self.window)
-        self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self.window)
-        self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-        self.search_shortcut.activated.connect(self.window.sidebar_controller.open_search_dialog)
+        """ثبت ایمن میان‌برهای سراسری برنامه و میان‌بر جستجوی پیشرفته (`Ctrl+K`)."""
+        if _ShortcutManagerCls is not None:
+            mgr = safe_call(
+                "shortcuts",
+                _ShortcutManagerCls,
+                self.window,
+                default=None,
+                display_name="مدیریت میان‌برهای کیبورد",
+            )
+            if mgr is not None:
+                self.shortcut_manager = mgr
+                record_feature_ok("shortcuts", display_name="مدیریت میان‌برهای کیبورد")
+            else:
+                self.shortcut_manager = NullFeature("shortcuts")
+        else:
+            self.shortcut_manager = NullFeature("shortcuts")
+
+        def _bind_search_shortcut() -> None:
+            self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self.window)
+            self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            self.search_shortcut.activated.connect(self.window.sidebar_controller.open_search_dialog)
+
+        safe_call("shortcuts", _bind_search_shortcut, display_name="مدیریت میان‌برهای کیبورد")
 
     def load_startup_plugins(self) -> None:
-        """بارگذاری افزونه‌های فعال در استارتاپ همراه با Crash-Loop Guard."""
-        self.plugin_manager.load_all_enabled_plugins()
+        """بارگذاری افزونه‌های فعال در استارتاپ همراه با Crash-Loop Guard (غیرفعال در Safe Mode)."""
+        if is_safe_mode():
+            return
+        safe_call(
+            "plugins_engine",
+            self.plugin_manager.load_all_enabled_plugins,
+            display_name="موتور افزونه‌ها",
+        )
 
     # ---------------------------------------------------------------
     # کال‌بک‌های امن PluginContext و مدیریت داک افزونه‌ها
@@ -266,6 +475,7 @@ class IntegrationsController(QObject):
 
     def on_plugin_notify(self, plugin_id: str, message: str, level: str = "info") -> None:
         """نمایش اعلان غیرمسدودکننده (Toast) ارسالی از سوی افزونه‌ها یا پنل مدیریت افزونه‌ها."""
+        _ = plugin_id
         if not message:
             return
         prefix_map = {
@@ -282,10 +492,17 @@ class IntegrationsController(QObject):
 
     def on_plugin_error_occurred(self, plugin_id: str, error_summary: str) -> None:
         """واکنش فوری UI هنگام خطا و قرنطینه یک افزونه (بستن پنل آن و نمایش Toast)."""
+        _ = error_summary
         if self.window._active_drawer_key == f"plugin:{plugin_id}":
             self.window.close_left_drawer()
 
-        rec = self.plugin_manager.get_plugin(plugin_id)
+        rec = safe_call(
+            "plugins_engine",
+            self.plugin_manager.get_plugin,
+            plugin_id,
+            default=None,
+            display_name="موتور افزونه‌ها",
+        )
         plugin_name = rec.name if rec is not None else plugin_id
         self.window.show_toast(
             f"⚠️ افزونه «{plugin_name}» دچار خطا شد و برای حفظ پایداری برنامه قرنطینه گردید."
@@ -294,7 +511,7 @@ class IntegrationsController(QObject):
     def get_plugin_drawer_page(self, plugin_id: str) -> Optional[QWidget]:
         return self._plugin_drawer_pages.get(plugin_id)
 
-    def create_plugin_drawer_page(self, record: PluginRecord) -> QWidget:
+    def create_plugin_drawer_page(self, record: Any) -> QWidget:
         """ساخت صفحه میزبان استاندارد و واکنش‌گرا برای ویجت `sidebar_panel` یک افزونه."""
         page = QFrame()
         page.setObjectName("pluginHostPage")
@@ -357,10 +574,33 @@ class IntegrationsController(QObject):
         page_layout.addWidget(scroll, stretch=1)
         return page
 
+    @staticmethod
+    def _safe_load_plugin_icon(record: Any, accent_hex: str) -> QIcon:
+        """بارگذاری ایمن آیکون افزونه با پشتیبان `QIcon()` در صورت خرابی `ui/plugins_panel.py`."""
+        if _load_plugin_record_icon_fn is None:
+            return QIcon()
+        icon = safe_call(
+            "plugins_panel",
+            _load_plugin_record_icon_fn,
+            record,
+            accent_hex,
+            size=24,
+            default=QIcon(),
+            display_name="پنل مدیریت افزونه‌ها",
+            circuit_break=True,
+        )
+        return icon if isinstance(icon, QIcon) else QIcon()
+
     def on_plugins_changed(self) -> None:
         """بازسازی ایمن داک آیکون‌های افزونه‌های فعال و همگام‌سازی صفحات `left_drawer_stack`."""
-        sidebar_records = self.plugin_manager.get_sidebar_plugins()
-        active_map: Dict[str, PluginRecord] = {rec.plugin_id: rec for rec in sidebar_records}
+        sidebar_records = safe_call(
+            "plugins_engine",
+            self.plugin_manager.get_sidebar_plugins,
+            default=[],
+            display_name="موتور افزونه‌ها",
+            circuit_break=True,
+        ) or []
+        active_map: Dict[str, Any] = {rec.plugin_id: rec for rec in sidebar_records}
 
         if self.window._active_drawer_key and self.window._active_drawer_key.startswith("plugin:"):
             open_pid = self.window._active_drawer_key.split(":", 1)[1]
@@ -401,7 +641,7 @@ class IntegrationsController(QObject):
             btn.setIconSize(QSize(22, 22))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(f"{rec.name} (v{rec.manifest.version})")
-            btn.setIcon(load_plugin_record_icon(rec, accent_hex, size=24))
+            btn.setIcon(self._safe_load_plugin_icon(rec, accent_hex))
             btn.clicked.connect(lambda checked=False, p=pid: self.window.toggle_left_drawer(f"plugin:{p}"))
 
             self.window.plugin_dock_layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -411,13 +651,26 @@ class IntegrationsController(QObject):
 
     def update_plugin_dock_icons(self, accent_hex: str) -> None:
         for pid, btn in self._plugin_dock_buttons.items():
-            rec = self.plugin_manager.get_plugin(pid)
+            rec = safe_call(
+                "plugins_engine",
+                self.plugin_manager.get_plugin,
+                pid,
+                default=None,
+                display_name="موتور افزونه‌ها",
+                circuit_break=True,
+            )
             if rec is not None:
-                btn.setIcon(load_plugin_record_icon(rec, accent_hex, size=24))
+                btn.setIcon(self._safe_load_plugin_icon(rec, accent_hex))
 
     def notify_plugins_theme_changed(self) -> None:
         if self.plugin_manager is not None:
-            self.plugin_manager.notify_theme_changed(self.get_plugin_theme_tokens())
+            safe_call(
+                "plugins_engine",
+                self.plugin_manager.notify_theme_changed,
+                self.get_plugin_theme_tokens(),
+                display_name="موتور افزونه‌ها",
+                circuit_break=True,
+            )
 
     # ---------------------------------------------------------------
     # توالی ایمن ۸ مرحله‌ای به‌روزرسانی آفلاین و گزارش پس از ری‌استارت
@@ -451,7 +704,11 @@ class IntegrationsController(QObject):
 
         assessment_panel = getattr(self.window, "assessment_panel", None)
         if assessment_panel is not None and hasattr(assessment_panel, "shutdown"):
-            assessment_panel.shutdown()
+            safe_call(
+                "assessment_panel",
+                assessment_panel.shutdown,
+                display_name="آزمون تعیین سطح",
+            )
 
         workers_to_wait = list(self.window.chat_controller.collect_and_cancel_workers())
 
@@ -472,12 +729,19 @@ class IntegrationsController(QObject):
         if self._is_updating:
             return
 
+        update_panel = self.window.update_panel
+        if _updater_mod is None:
+            msg = "ماژول سامانه به‌روزرسانی آفلاین (core/updater.py) در دسترس نیست."
+            if hasattr(update_panel, "show_error"):
+                update_panel.show_error(msg)
+            QMessageBox.warning(self.window, "خطا در سامانه به‌روزرسانی", msg)
+            return
+
         app = QApplication.instance()
-        prev_version = get_current_app_version()
+        prev_version = _resolve_current_app_version()
         staging_dir: Optional[Path] = None
         plugins_unloaded = False
         db_prepared = False
-        update_panel = self.window.update_panel
 
         self._is_updating = True
         self.set_update_ui_lock(True)
@@ -487,7 +751,7 @@ class IntegrationsController(QObject):
             app.processEvents()
 
         try:
-            info = inspect_update_zip(zip_path, prev_version)
+            info = _updater_mod.inspect_update_zip(zip_path, prev_version)
 
             update_panel.set_busy(True, "در حال توقف سرویس‌های پس‌زمینه و تخلیه افزونه‌ها...", 25)
             if app is not None:
@@ -496,7 +760,11 @@ class IntegrationsController(QObject):
             self.stop_all_background_workers_for_update()
 
             if self.plugin_manager is not None:
-                self.plugin_manager.unload_all_plugins()
+                safe_call(
+                    "plugins_engine",
+                    self.plugin_manager.unload_all_plugins,
+                    display_name="موتور افزونه‌ها",
+                )
                 plugins_unloaded = True
 
             update_panel.set_busy(True, "در حال ذخیره‌سازی و بستن ایمن پایگاه داده...", 32)
@@ -511,18 +779,18 @@ class IntegrationsController(QObject):
                 update_panel.set_busy(True, "در حال پشتیبان‌گیری از تاریخچه، تنظیمات و افزونه‌ها...", 40)
                 if app is not None:
                     app.processEvents()
-                create_user_data_backup(self._app_root, previous_version=prev_version)
+                _updater_mod.create_user_data_backup(self._app_root, previous_version=prev_version)
 
             update_panel.set_busy(True, "در حال استخراج امن فایل‌های نسخه جدید...", 70)
             if app is not None:
                 app.processEvents()
-            staging_dir = stage_update_package(zip_path, info)
+            staging_dir = _updater_mod.stage_update_package(zip_path, info)
 
             update_panel.set_busy(True, "در حال اجرای نصب‌کننده و راه‌اندازی مجدد برنامه...", 95)
             if app is not None:
                 app.processEvents()
 
-            launch_detached_updater(
+            _updater_mod.launch_detached_updater(
                 app_root=self._app_root,
                 staging_dir=staging_dir,
                 target_version=info.version,
@@ -532,14 +800,14 @@ class IntegrationsController(QObject):
             self._update_launching_exit = True
             update_panel.set_busy(True, "در حال بستن برنامه برای اعمال به‌روزرسانی...", 100)
 
+            # ثبت خروج تمیز پیش از بستن فرآیند جهت جلوگیری از شمارش اشتباهی در گارد کرش استارتاپ
+            mark_clean_exit()
+
             # مخفی‌سازی فوری آیکون System Tray جهت جلوگیری از باقی ماندن آیکون شبح در ویندوز
             notif_mgr = getattr(self.window, "notification_manager", None)
             tray_icon = getattr(notif_mgr, "tray_icon", None) if notif_mgr is not None else None
             if tray_icon is not None:
-                try:
-                    tray_icon.hide()
-                except Exception:
-                    pass
+                safe_call("os_notifications", tray_icon.hide)
 
             if app is not None:
                 app.processEvents()
@@ -552,6 +820,7 @@ class IntegrationsController(QObject):
                 app.quit()
 
         except Exception as exc:
+            log_resilience_error("app_updater", f"Offline update aborted: {exc}", exc=exc)
             traceback.print_exc()
 
             if staging_dir is not None and staging_dir.exists():
@@ -560,8 +829,12 @@ class IntegrationsController(QObject):
             try:
                 if db_prepared:
                     storage.init_db()
-                if plugins_unloaded and self.plugin_manager is not None:
-                    self.plugin_manager.load_all_enabled_plugins()
+                if plugins_unloaded and self.plugin_manager is not None and not is_safe_mode():
+                    safe_call(
+                        "plugins_engine",
+                        self.plugin_manager.load_all_enabled_plugins,
+                        display_name="موتور افزونه‌ها",
+                    )
                 if hasattr(self.window, "theme_timer") and not self.window.theme_timer.isActive():
                     self.window.theme_timer.start(60000)
                 self.window.chat_controller.init_memory_sync_worker()
@@ -581,19 +854,25 @@ class IntegrationsController(QObject):
             )
 
     def check_post_update_result(self) -> None:
-        """بررسی و مصرف فایل `update_result.json` در استارتاپ برنامه جدید و نمایش گزارش نتیجه."""
+        """بررسی و مصرف ایمن فایل `update_result.json` در استارتاپ برنامه جدید و نمایش گزارش نتیجه."""
+        if _updater_mod is None or not hasattr(_updater_mod, "consume_update_result"):
+            return
         try:
-            result = consume_update_result(self._app_root)
+            result = _updater_mod.consume_update_result(self._app_root)
             if not result or not isinstance(result, dict):
                 return
 
             status = str(result.get("status", "") or "").strip().lower()
             from_ver = str(result.get("from_version", "") or "").strip() or "قبلی"
-            to_ver = str(result.get("to_version", "") or "").strip() or get_current_app_version()
+            to_ver = str(result.get("to_version", "") or "").strip() or _resolve_current_app_version()
             err_detail = str(result.get("error", "") or "").strip()
 
             if hasattr(self.window, "update_panel") and self.window.update_panel is not None:
-                self.window.update_panel.refresh_current_version_info()
+                safe_call(
+                    "update_panel",
+                    getattr(self.window.update_panel, "refresh_current_version_info", None),
+                    display_name="به‌روزرسانی برنامه",
+                )
 
             if status == "success":
                 self.window.show_toast(
@@ -608,7 +887,8 @@ class IntegrationsController(QObject):
                     warn_msg += f"\n\nعلت خطا:\n{err_detail}"
                 self.window.show_toast("⚠️ به‌روزرسانی ناموفق بود؛ نسخه قبلی به‌صورت امن بازیابی شد.")
                 QMessageBox.warning(self.window, "بازگشت خودکار به نسخه قبلی (Rollback)", warn_msg)
-        except Exception:
+        except Exception as exc:
+            log_resilience_error("app_updater", f"Failed to process update_result.json: {exc}", exc=exc)
             traceback.print_exc()
 
     def shutdown(self, *, is_update_exit: bool = False) -> None:
@@ -616,15 +896,23 @@ class IntegrationsController(QObject):
         try:
             assessment_panel = getattr(self.window, "assessment_panel", None)
             if not is_update_exit and assessment_panel is not None and hasattr(assessment_panel, "shutdown"):
-                assessment_panel.shutdown()
+                safe_call(
+                    "assessment_panel",
+                    assessment_panel.shutdown,
+                    display_name="آزمون تعیین سطح",
+                )
 
             if self.plugin_manager is not None:
                 if not is_update_exit:
-                    self.plugin_manager.unload_all_plugins()
+                    safe_call(
+                        "plugins_engine",
+                        self.plugin_manager.unload_all_plugins,
+                        display_name="موتور افزونه‌ها",
+                    )
                 if _ACTIVE_PLUGIN_MANAGER is self.plugin_manager:
                     set_global_plugin_manager(None)
                 if hasattr(api_client, "set_active_plugin_manager"):
-                    api_client.set_active_plugin_manager(None)
+                    safe_call("plugins_engine", api_client.set_active_plugin_manager, None)
         except Exception:
             pass
 

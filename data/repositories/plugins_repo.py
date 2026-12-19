@@ -10,12 +10,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime
 from typing import Any, Dict, Optional
 
 from data.repositories.connection import _get_connection
 from data.repositories.settings_repo import get_setting, set_setting
+
+logger = logging.getLogger(__name__)
 
 
 # کلید محافظ حلقه کرش استارتاپ برای سیستم افزونه‌های پایتونی در جدول settings
@@ -49,8 +52,8 @@ def get_all_plugin_states() -> Dict[str, Dict[str, Any]]:
                     "last_error": str(row["last_error"] or ""),
                     "installed_at": str(row["installed_at"] or ""),
                 }
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to load plugin states from SQLite: %s", exc)
     return states
 
 
@@ -95,7 +98,8 @@ def upsert_plugin_state(
                 (clean_pid, enabled_flag, clean_status, clean_error, final_installed_at),
             )
         return True
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to upsert plugin state for '%s': %s", clean_pid, exc)
         return False
 
 
@@ -117,7 +121,8 @@ def delete_plugin_data(plugin_id: str) -> bool:
                 (CRASH_GUARD_LOADING_PLUGIN_KEY, clean_pid),
             )
         return True
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to delete plugin data for '%s': %s", clean_pid, exc)
         return False
 
 
@@ -147,7 +152,8 @@ def get_plugin_setting(plugin_id: str, key: str, default: Any = None) -> Any:
                 return json.loads(raw_val)
             except (json.JSONDecodeError, TypeError):
                 return raw_val
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to read plugin setting '%s.%s': %s", clean_pid, clean_key, exc)
         return default
 
 
@@ -172,7 +178,8 @@ def set_plugin_setting(plugin_id: str, key: str, value: Any) -> bool:
                 (clean_pid, clean_key, serialized),
             )
         return True
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to save plugin setting '%s.%s': %s", clean_pid, clean_key, exc)
         return False
 
 

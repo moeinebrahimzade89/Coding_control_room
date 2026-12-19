@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -24,6 +25,8 @@ from data.repositories.settings_repo import (
     invalidate_setting_cache,
     set_setting,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # کلیدهای استاندارد حافظه بلندمدت میان‌چتی (Cross-Chat Memory)
@@ -125,7 +128,8 @@ def save_user_memory(
         invalidate_setting_cache(USER_MEMORY_UPDATED_AT_KEY)
         invalidate_setting_cache(USER_MEMORY_REVISION_KEY)
         return True
-    except (sqlite3.Error, ValueError, TypeError):
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        logger.warning("Failed to save user memory summary: %s", exc)
         return False
 
 
@@ -170,7 +174,8 @@ def clear_user_memory(reset_sync_pointers: bool = False) -> bool:
         invalidate_setting_cache(USER_MEMORY_UPDATED_AT_KEY)
         invalidate_setting_cache(USER_MEMORY_REVISION_KEY)
         return True
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to clear user memory summary: %s", exc)
         return False
 
 
@@ -180,7 +185,8 @@ def reset_all_chat_memory_sync() -> bool:
         with _get_connection() as conn:
             conn.execute("UPDATE chats SET last_memory_msg_id = 0")
         return True
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to reset chat memory sync pointers: %s", exc)
         return False
 
 
@@ -207,7 +213,8 @@ def get_chat_memory_enabled(chat_id: str) -> bool:
             if raw_val is None:
                 return True
             return bool(int(raw_val))
-    except (sqlite3.Error, ValueError, TypeError):
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        logger.warning("Failed to read use_memory for chat '%s': %s", chat_id, exc)
         return True
 
 
@@ -226,7 +233,8 @@ def set_chat_memory_enabled(chat_id: str, enabled: bool) -> bool:
                 (flag, str(chat_id)),
             )
             return cursor.rowcount > 0
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("Failed to update use_memory for chat '%s': %s", chat_id, exc)
         return False
 
 
@@ -305,9 +313,12 @@ def get_unsynced_message_count(chat_id: str) -> int:
                 msg_len = int(row["msg_len"])
                 if msg_len >= 0:
                     return max(0, msg_len - max(0, last_synced_id))
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as op_exc:
                 # مسیر پشتیبان در صورت کامپایل شدن SQLite بدون افزونه JSON1
-                pass
+                logger.debug(
+                    "SQLite JSON1 unavailable in get_unsynced_message_count, falling back: %s",
+                    op_exc,
+                )
 
             fb_row = conn.execute(
                 "SELECT COALESCE(last_memory_msg_id, 0) AS last_id, messages FROM chats WHERE id = ?",
@@ -328,7 +339,8 @@ def get_unsynced_message_count(chat_id: str) -> int:
                     total_msgs = 0
 
             return max(0, total_msgs - max(0, last_synced_id))
-    except (sqlite3.Error, ValueError, TypeError):
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        logger.warning("Failed to count unsynced messages for chat '%s': %s", clean_id, exc)
         return 0
 
 
@@ -358,7 +370,13 @@ def mark_chat_memory_synced(chat_id: str, last_msg_id: int) -> bool:
                 (clamped_id, clean_id),
             )
         return True
-    except (sqlite3.Error, ValueError, TypeError):
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        logger.warning(
+            "Failed to mark chat '%s' memory synced (last_msg_id=%s): %s",
+            chat_id,
+            last_msg_id,
+            exc,
+        )
         return False
 
 
@@ -388,8 +406,12 @@ def get_all_unsynced_chats() -> List[Dict[str, Any]]:
                     ORDER BY COALESCE(created_at, '') ASC
                     """
                 ).fetchall()
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as op_exc:
                 # مسیر پشتیبان امن در صورت نبود افزونه JSON1 در SQLite
+                logger.debug(
+                    "SQLite JSON1 unavailable in get_all_unsynced_chats, falling back: %s",
+                    op_exc,
+                )
                 rows = conn.execute(
                     """
                     SELECT id, title, language, created_at, last_memory_msg_id, messages
@@ -445,8 +467,8 @@ def get_all_unsynced_chats() -> List[Dict[str, Any]]:
                     "latest_msg_id": len(messages),
                     "messages": unsynced_slice,
                 })
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to query unsynced chats for memory sync: %s", exc)
 
     return pending_chats
 

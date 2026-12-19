@@ -7,14 +7,16 @@
    `utils.template.build_assessment_results_html` (بدون تکرار کدهای HTML/CSS/JS).
 ۲. ارائه مسیر پشتیبان ایمن با `.replace()` و `json.dumps` (بدون f-string روی کد JS/CSS).
 ۳. محاسبه مسیر مطلق و مستقل از Working Directory برای پوشه `resources/` و تولید امن فایل
-   `resources/_assessment_results_runtime.html`.
+   موقت `%TEMP%/ccr_runtime/_assessment_results_runtime.html` با تزریق `<base href>`.
 """
 
 from __future__ import annotations
 
 import html
 import json
+import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -38,7 +40,7 @@ def _resolve_project_root() -> Path:
 
 def _resolve_resources_dir() -> Path:
     """
-    یافتن مسیر پوشه `resources/` برای بارگذاری `assets/chart.umd.min.js` و ذخیره فایل runtime.
+    یافتن مسیر پوشه `resources/` برای بارگذاری `assets/chart.umd.min.js`.
     در حالت `frozen` ابتدا کنار `sys.executable` و در صورت نبود `assets/` به `sys._MEIPASS` ارجاع می‌دهد.
     """
     primary = _resolve_project_root() / "resources"
@@ -53,9 +55,31 @@ def _resolve_resources_dir() -> Path:
     return primary
 
 
+def _resolve_runtime_dir() -> Path:
+    """مسیر امن و قابل نوشتن فایل HTML موقت کارنامه درون `%TEMP%/ccr_runtime`."""
+    return Path(tempfile.gettempdir()) / "ccr_runtime"
+
+
+def _inject_base_href(html_content: str, resources_dir: Path) -> str:
+    """تزریق `<base href="file:///.../resources/">` پس از `<head>` برای بارگذاری `assets/chart.umd.min.js`."""
+    if not html_content or re.search(r"<base\b", html_content, flags=re.IGNORECASE):
+        return html_content
+    base_uri = resources_dir.resolve().as_uri().rstrip("/") + "/"
+    base_tag = f'\n    <base href="{html.escape(base_uri, quote=True)}">'
+    replaced, count = re.subn(
+        r"(<head\b[^>]*>)",
+        lambda m: m.group(1) + base_tag,
+        html_content,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    return replaced if count > 0 else (base_tag + html_content)
+
+
 PROJECT_ROOT: Path = _resolve_project_root()
 RESOURCES_DIR: Path = _resolve_resources_dir()
-RESULTS_RUNTIME_HTML_PATH: Path = RESOURCES_DIR / "_assessment_results_runtime.html"
+RUNTIME_DIR: Path = _resolve_runtime_dir()
+RESULTS_RUNTIME_HTML_PATH: Path = RUNTIME_DIR / "_assessment_results_runtime.html"
 
 
 # قالب پشتیبان ایزوله (صرفاً با Placeholderهای .replace() و بدون f-string روی JS/CSS)
@@ -285,14 +309,16 @@ def write_results_runtime_html(
     theme_tokens: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Path], str]:
     """
-    تولید HTML کارنامه و نوشتن ایمن آن در `resources/_assessment_results_runtime.html`.
+    تولید HTML کارنامه با `<base href>` و نوشتن ایمن آن در `%TEMP%/ccr_runtime/_assessment_results_runtime.html`.
     خروجی: `(written_file_path_or_none, html_content)`
     """
     html_content = render_assessment_results_html(profile_data, theme_tokens=theme_tokens)
+    html_with_base = _inject_base_href(html_content, RESOURCES_DIR)
     try:
-        RESOURCES_DIR.mkdir(parents=True, exist_ok=True)
-        RESULTS_RUNTIME_HTML_PATH.write_text(html_content, encoding="utf-8")
-        return RESULTS_RUNTIME_HTML_PATH, html_content
+        runtime_dir = RESULTS_RUNTIME_HTML_PATH.parent
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+        RESULTS_RUNTIME_HTML_PATH.write_text(html_with_base, encoding="utf-8")
+        return RESULTS_RUNTIME_HTML_PATH, html_with_base
     except Exception:
         return None, html_content
 
@@ -300,6 +326,7 @@ def write_results_runtime_html(
 __all__ = [
     "PROJECT_ROOT",
     "RESOURCES_DIR",
+    "RUNTIME_DIR",
     "RESULTS_RUNTIME_HTML_PATH",
     "build_fallback_results_html",
     "render_assessment_results_html",

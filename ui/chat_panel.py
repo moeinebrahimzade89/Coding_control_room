@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import ctypes
 import os
+import re
 import sys
 import traceback
 from typing import Any, Dict, List, Optional, Tuple
@@ -78,11 +79,20 @@ from utils.pdf_exporter import PdfExporter
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 
+_PDF_INVALID_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_PDF_WHITESPACE_RE = re.compile(r"\s+")
+_PDF_WINDOWS_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+
 
 class ChatWidget(QWidget):
     """نمای مرکزی گفتگوی CCR (لایه Facade هماهنگ‌کننده اجزای `ui/chat/` و چرخه Multi-Session)."""
 
     chat_created = Signal(dict)
+    chat_activity_updated = Signal(str, str)  # (chat_id, updated_at)
     title_generated = Signal(str, str)
     color_generated = Signal(str, str)
     chat_discarded = Signal(str)
@@ -205,6 +215,7 @@ class ChatWidget(QWidget):
         self.pdf_export_dir: Optional[str] = None
         self.pdf_exporter: Optional[PdfExporter] = None
         self._active_pdf_exporters: List[PdfExporter] = []
+        self._active_pdf_paths: Dict[PdfExporter, str] = {}
         self.plugin_manager: Optional[Any] = None
 
         self._pending_render: bool = False
@@ -981,10 +992,16 @@ class ChatWidget(QWidget):
             storage.update_chat(self.current_chat)
 
     def _send_automated_user_prompt(self, prompt_text: str) -> None:
-        if not prompt_text or not self.current_chat or self.is_chat_processing():
+        clean_prompt = str(prompt_text or "").strip()
+        if (
+            not clean_prompt
+            or not self.current_chat
+            or self.is_chat_processing()
+            or self._active_pdf_exporters
+        ):
             return
-        self.input_bar.set_text(prompt_text)
-        self.on_submit()
+        # ارسال مستقیم پرامپت خودکار بدون دست‌کاری پیش‌نویس کاربر و بدون مصرف پیوست‌های منتظر
+        self._submit_user_message(clean_prompt, [], clear_inputs=False)
 
     def _request_markdown_export(self, idx: int) -> None:
         if not self.current_chat or self.is_chat_processing():
@@ -1075,6 +1092,38 @@ class ChatWidget(QWidget):
         self.chat_created.emit(new_chat)
         self.set_chat(new_chat)
 
+    def _build_safe_pdf_filepath(self, export_dir: str, chat_title: str, msg_number: int) -> str:
+        """
+        ساخت مسیر یکتا و کاملاً سازگار با ویندوز برای فایل خروجی PDF:
+        - حذف کاراکترهای غیرمجاز، کوتاه‌سازی به سقف ۶۰ کاراکتر و محافظت در برابر نام‌های رزروشده ویندوز.
+        - افزودن شمارنده یکتا (`_2`، `_3`، ...) در صورت وجود فایل روی دیسک یا در حال چاپ بودن همان مسیر.
+        """
+        raw = str(chat_title or "").strip()
+        cleaned = _PDF_INVALID_FILENAME_RE.sub(" ", raw)
+        cleaned = _PDF_WHITESPACE_RE.sub("_", cleaned).strip(" ._")
+        if len(cleaned) > 60:
+            cleaned = cleaned[:60].rstrip(" ._")
+        if not cleaned or cleaned.split(".", 1)[0].upper() in _PDF_WINDOWS_RESERVED_NAMES:
+            cleaned = "Chat_Export"
+
+        safe_num = max(1, int(msg_number or 1))
+        active_norm_paths = {
+            os.path.normcase(os.path.abspath(p))
+            for p in self._active_pdf_paths.values()
+            if p
+        }
+
+        base_stem = f"{cleaned}_{safe_num}"
+        candidate = os.path.join(export_dir, f"{base_stem}.pdf")
+        counter = 2
+        while (
+            os.path.exists(candidate)
+            or os.path.normcase(os.path.abspath(candidate)) in active_norm_paths
+        ):
+            candidate = os.path.join(export_dir, f"{base_stem}_{counter}.pdf")
+            counter += 1
+        return candidate
+
     def _export_pdf_chromium(self, idx: int) -> None:
         if not self.current_chat or self.is_chat_processing():
             return
@@ -1096,20 +1145,20 @@ class ChatWidget(QWidget):
             storage.set_setting("pdf_export_path", dir_path)
             self.export_dir_changed.emit(dir_path)
 
-        safe_title = (
-            "".join(c for c in self.current_chat["title"] if c.isalpha() or c.isdigit() or c == " ")
-            .strip()
-            .replace(" ", "_")
-        ) or "Chat_Export"
         msg_number = sum(1 for m in messages[: idx + 1] if m.get("role") == "assistant")
         export_dir = str(self.pdf_export_dir or "")
-        file_path = os.path.join(export_dir, f"{safe_title}_{msg_number}.pdf")
+        file_path = self._build_safe_pdf_filepath(
+            export_dir,
+            str(self.current_chat.get("title") or ""),
+            msg_number,
+        )
         if not self.is_chat_processing():
             accent_hex = get_theme_palette()["accent"]
             self.input_bar.start_spinner("ساخت PDF", accent_hex)
 
         exporter = PdfExporter(self)
         self._active_pdf_exporters.append(exporter)
+        self._active_pdf_paths[exporter] = file_path
         self.pdf_exporter = exporter
         exporter.export_finished.connect(
             lambda ok, res, exp=exporter: self._finish_pdf_export(ok, res, exp)
@@ -1127,6 +1176,7 @@ class ChatWidget(QWidget):
         if target_exp is not None:
             if target_exp in self._active_pdf_exporters:
                 self._active_pdf_exporters.remove(target_exp)
+            self._active_pdf_paths.pop(target_exp, None)
             try:
                 target_exp.deleteLater()
             except RuntimeError:
@@ -1153,6 +1203,7 @@ class ChatWidget(QWidget):
         """آزادسازی ایمن تمام نمونه‌های فعال `PdfExporter` هنگام بستن برنامه بدون حذف صفت `pdf_exporter`."""
         exporters = list(self._active_pdf_exporters)
         self._active_pdf_exporters.clear()
+        self._active_pdf_paths.clear()
         if self.pdf_exporter is not None and self.pdf_exporter not in exporters:
             exporters.append(self.pdf_exporter)
         self.pdf_exporter = None
@@ -1277,17 +1328,13 @@ class ChatWidget(QWidget):
         self.set_generating_state(False)
         self._render_transcript(is_loading=False)
 
-    def on_submit(self) -> None:
-        if self.current_chat and self.is_chat_processing():
-            self._cancel_request()
-            return
-
-        desc = self.input_bar.get_text()
-        pending_attachments = self.attachments_bar.get_attachments()
-        if not desc and not pending_attachments:
-            QMessageBox.warning(self, "هشدار", "لطفاً پیام خود را وارد کنید یا فایلی پیوست نمایید.")
-            return
-
+    def _submit_user_message(
+        self,
+        desc: str,
+        pending_attachments: List[Any],
+        *,
+        clear_inputs: bool = True,
+    ) -> None:
         is_new_chat = False
         if self.current_chat is None:
             language = self.header_bar.get_language()
@@ -1336,11 +1383,16 @@ class ChatWidget(QWidget):
                 self.current_chat.get("model", "Deepseek"),
             )
             self.chat_created.emit(self.current_chat)
+        else:
+            updated_ts = str(self.current_chat.get("updated_at") or "")
+            if updated_ts:
+                self.chat_activity_updated.emit(chat_id, updated_ts)
 
         self._render_transcript(is_loading=True)
-        self.input_bar.clear_text()
-        self.attachments_bar.clear()
-        self._adjust_input_height()
+        if clear_inputs:
+            self.input_bar.clear_text()
+            self.attachments_bar.clear()
+            self._adjust_input_height()
 
         if self._chat_state_progress > 0:
             self.state_anim.stop()
@@ -1358,6 +1410,25 @@ class ChatWidget(QWidget):
             include_skill_profile=self.is_skill_profile_enabled(),
             include_memory=self.is_chat_memory_enabled(),
         )
+
+    def on_submit(self) -> None:
+        if self.current_chat and self.is_chat_processing():
+            self._cancel_request()
+            return
+
+        if self._active_pdf_exporters:
+            win = self.window()
+            if win is not None and hasattr(win, "show_toast"):
+                win.show_toast("⏳ در حال تهیه فایل PDF؛ لطفاً تا پایان ساخت فایل صبر کنید.")
+            return
+
+        desc = self.input_bar.get_text()
+        pending_attachments = self.attachments_bar.get_attachments()
+        if not desc and not pending_attachments:
+            QMessageBox.warning(self, "هشدار", "لطفاً پیام خود را وارد کنید یا فایلی پیوست نمایید.")
+            return
+
+        self._submit_user_message(desc, pending_attachments, clear_inputs=True)
 
     @staticmethod
     def _is_worker_aborted(wk: Any) -> bool:
@@ -1745,6 +1816,9 @@ class ChatWidget(QWidget):
                     msg_idx = len(target_chat["messages"]) - 1
 
                 storage.update_chat(target_chat)
+                updated_ts = str(target_chat.get("updated_at") or "")
+                if updated_ts:
+                    self.chat_activity_updated.emit(chat_id, updated_ts)
 
                 saved_msg = target_chat["messages"][msg_idx]
                 target_msg_id = int(saved_msg.get("id") or 0)

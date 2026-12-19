@@ -26,6 +26,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from data.question_db_store import (
+    ALL_CATEGORIES,
+    CATEGORY_ALIASES,
+    CATEGORY_DISPLAY_NAMES,
+    CATEGORY_QUOTAS,
+    LANGUAGE_CATEGORIES,
+    OBJECTIVE_QUESTION_TYPES,
+    QUESTIONS_PER_LANGUAGE,
+    QUESTIONS_PER_SKILL,
+    SKILL_CATEGORIES,
+    SUB_DIFFICULTY_WEIGHTS,
+    VALID_LEVELS,
+    VALID_QUESTION_TYPES,
     fetch_active_questions as _db_fetch_active_questions,
     resolve_questions_db_path,
 )
@@ -66,8 +78,6 @@ QUESTIONS_DB_PATH: Path = resolve_questions_db_path()
 # ==============================================================================
 MAX_LANGUAGES_PER_EXAM: int = 1
 MAX_SKILLS_PER_EXAM: int = 3
-QUESTIONS_PER_LANGUAGE: int = 10
-QUESTIONS_PER_SKILL: int = 5
 MAX_TOTAL_QUESTIONS_PER_EXAM: int = (
     MAX_LANGUAGES_PER_EXAM * QUESTIONS_PER_LANGUAGE
     + MAX_SKILLS_PER_EXAM * QUESTIONS_PER_SKILL
@@ -83,61 +93,9 @@ MAX_TOTAL_RAW_SCORE_PER_EXAM: float = (
 
 
 # ==============================================================================
-# تعاریف استاندارد ۵ سطح ایزوله، ضرایب سختی درون‌سطحی و دسته‌بندی‌ها
+# ترتیب زیرسطح‌های دشواری، متادیتای ۵ سطح و آستانه‌های صعود/نزول
+# (ثابت‌های پایه دسته/سطح/سهمیه/ضریب مستقیماً از data.question_db_store تامین می‌شوند)
 # ==============================================================================
-VALID_LEVELS: Tuple[str, ...] = (
-    "novice",
-    "beginner",
-    "intermediate",
-    "advanced",
-    "expert",
-)
-
-LANGUAGE_CATEGORIES: Tuple[str, ...] = (
-    "python",
-    "c",
-    "cpp",
-    "javascript",
-    "java",
-    "html_css",
-    "rust",
-)
-
-SKILL_CATEGORIES: Tuple[str, ...] = (
-    "git",
-    "github",
-    "docker",
-)
-
-ALL_CATEGORIES: Tuple[str, ...] = LANGUAGE_CATEGORIES + SKILL_CATEGORIES
-
-# نگاشت یکتای کلید استاندارد هر دسته به نام نمایشی آن در UI، دیتابیس و کارنامه
-CATEGORY_DISPLAY_NAMES: Dict[str, str] = {
-    "python": "Python",
-    "c": "C",
-    "cpp": "C++",
-    "javascript": "JavaScript",
-    "java": "Java",
-    "html_css": "HTML",
-    "rust": "Rust",
-    "git": "Git",
-    "github": "GitHub",
-    "docker": "Docker",
-}
-
-# سهمیه استاندارد هر آزمون در هر سطح (بدون اختلاط سطوح)
-CATEGORY_QUOTAS: Dict[str, int] = {
-    **{lang: QUESTIONS_PER_LANGUAGE for lang in LANGUAGE_CATEGORIES},
-    **{skill: QUESTIONS_PER_SKILL for skill in SKILL_CATEGORIES},
-}
-
-# ضرایب استاندارد زیرسطح‌های دشواری درون هر سطح
-SUB_DIFFICULTY_WEIGHTS: Dict[str, float] = {
-    "easy": 1.0,
-    "medium": 1.5,
-    "hard": 2.0,
-}
-
 SUB_DIFFICULTY_ORDER: Dict[str, int] = {
     "easy": 0,
     "medium": 1,
@@ -201,49 +159,6 @@ FIVE_TIER_FA_LABELS: Dict[str, str] = {
 # آستانه‌های تصمیم‌گیری برای پیشنهاد ارتقا یا تنزل سطح در کارنامه
 PROMOTE_THRESHOLD: float = 85.0
 DEMOTE_THRESHOLD: float = 30.0
-
-# نگاشت کامل نام‌های استاندارد و جایگزین دسته‌ها (انگلیسی و فارسی)
-CATEGORY_ALIASES: Dict[str, str] = {
-    "py": "python",
-    "python": "python",
-    "python3": "python",
-    "پایتون": "python",
-    "c": "c",
-    "سی": "c",
-    "c_lang": "c",
-    "cpp": "cpp",
-    "c++": "cpp",
-    "cxx": "cpp",
-    "سی پلاس پلاس": "cpp",
-    "سی‌پلاس‌پلاس": "cpp",
-    "js": "javascript",
-    "javascript": "javascript",
-    "ts": "javascript",
-    "javascript/typescript": "javascript",
-    "جاوااسکریپت": "javascript",
-    "جاوا اسکریپت": "javascript",
-    "java": "java",
-    "جاوا": "java",
-    "html": "html_css",
-    "css": "html_css",
-    "html & css": "html_css",
-    "html/css": "html_css",
-    "html / css": "html_css",
-    "html-css": "html_css",
-    "html_css": "html_css",
-    "اچ تی ام ال و سی اس اس": "html_css",
-    "rust": "rust",
-    "راست": "rust",
-    "rs": "rust",
-    "git": "git",
-    "گیت": "git",
-    "github": "github",
-    "گیتهاب": "github",
-    "گیت‌هاب": "github",
-    "gh": "github",
-    "docker": "docker",
-    "داکر": "docker",
-}
 
 LEVEL_ALIASES: Dict[str, str] = {
     "0": "novice",
@@ -523,13 +438,19 @@ def _normalize_question_object(
         weight = default_weight
 
     q_type = str(raw_q.get("type") or raw_q.get("question_type") or "mcq").strip().lower()
-    if q_type in ("bug_hunt", "bug", "bughunt", "code_bug", "debug"):
+    if q_type in ("multiple_choice", "choice"):
+        q_type = "mcq"
+    elif q_type in ("bug_hunt", "bug", "bughunt", "code_bug", "debug"):
         q_type = "bug_trap"
-    elif q_type not in ("mcq", "bug_trap", "short_answer"):
+    elif q_type in ("code_output", "output", "trace"):
+        q_type = "code_output"
+    elif q_type in ("short", "descriptive", "open", "text", "essay"):
+        q_type = "short_answer"
+    elif q_type not in VALID_QUESTION_TYPES:
         q_type = "mcq"
 
     options = raw_q.get("options")
-    if q_type in ("mcq", "bug_trap") and isinstance(options, list):
+    if q_type in OBJECTIVE_QUESTION_TYPES and isinstance(options, list):
         clean_options: Optional[List[str]] = [str(opt) for opt in options]
     else:
         clean_options = None
@@ -687,6 +608,58 @@ def clear_question_cache() -> None:
     _CATEGORY_CACHE_SIG.clear()
 
 
+def _select_balanced_questions(
+    tier_questions: List[Dict[str, Any]],
+    quota: int,
+    category: str,
+) -> List[Dict[str, Any]]:
+    """
+    انتخاب تصادفی متوازن به تعداد `quota` از سوالات فعال یک (دسته، سطح):
+    - اگر تعداد سوالات `<= quota` باشد، همه سوالات برگردانده می‌شوند.
+    - اگر تعداد سوالات `> quota` باشد، با حفظ توزیع دشواری استاندارد
+      (زبان: 3 آسان، 4 متوسط، 3 سخت | مهارت: 1 آسان، 3 متوسط، 1 سخت)
+      نمونه‌برداری تصادفی بدون تکرار انجام می‌شود تا سوالات جدید افزوده‌شده شانس برابر حضور داشته باشند.
+    """
+    if quota <= 0 or not tier_questions:
+        return []
+    if len(tier_questions) <= quota:
+        return copy.deepcopy(tier_questions)
+
+    norm_cat = normalize_category(category)
+    if norm_cat in LANGUAGE_CATEGORIES and quota == QUESTIONS_PER_LANGUAGE:
+        target_counts = {"easy": 3, "medium": 4, "hard": 3}
+    elif norm_cat in SKILL_CATEGORIES and quota == QUESTIONS_PER_SKILL:
+        target_counts = {"easy": 1, "medium": 3, "hard": 1}
+    else:
+        return copy.deepcopy(random.sample(tier_questions, quota))
+
+    buckets: Dict[str, List[Dict[str, Any]]] = {"easy": [], "medium": [], "hard": []}
+    extras: List[Dict[str, Any]] = []
+    for q in tier_questions:
+        sd = str(q.get("sub_difficulty") or q.get("difficulty") or "medium").strip().lower()
+        if sd in buckets:
+            buckets[sd].append(q)
+        else:
+            extras.append(q)
+
+    chosen: List[Dict[str, Any]] = []
+    leftovers: List[Dict[str, Any]] = list(extras)
+
+    for sd in ("easy", "medium", "hard"):
+        pool = list(buckets[sd])
+        random.shuffle(pool)
+        take = min(target_counts[sd], len(pool))
+        chosen.extend(pool[:take])
+        leftovers.extend(pool[take:])
+
+    remaining = quota - len(chosen)
+    if remaining > 0 and leftovers:
+        random.shuffle(leftovers)
+        chosen.extend(leftovers[:remaining])
+
+    return copy.deepcopy(chosen[:quota])
+
+
 def get_questions_for_tier(
     category: str,
     level: str,
@@ -705,7 +678,7 @@ def get_questions_for_tier(
     tier_questions = category_bank.get(norm_lvl, [])
 
     quota = CATEGORY_QUOTAS.get(norm_cat, QUESTIONS_PER_LANGUAGE)
-    selected = copy.deepcopy(tier_questions[:quota])
+    selected = _select_balanced_questions(tier_questions, quota, norm_cat)
 
     if sort_by_difficulty:
         selected.sort(
@@ -901,7 +874,7 @@ def compute_deterministic_score(
             }
 
         earned = 0.0
-        if q_type in ("mcq", "bug_trap", "bug_hunt"):
+        if q_type in (*OBJECTIVE_QUESTION_TYPES, "bug_hunt"):
             category_buckets[cat]["objective_max"] += weight
             is_correct = False
             if correct_ans_text and user_ans_text:
@@ -1008,6 +981,8 @@ __all__ = [
     "MAX_RAW_SCORE_PER_SKILL",
     "MAX_TOTAL_RAW_SCORE_PER_EXAM",
     "VALID_LEVELS",
+    "OBJECTIVE_QUESTION_TYPES",
+    "VALID_QUESTION_TYPES",
     "LANGUAGE_CATEGORIES",
     "SKILL_CATEGORIES",
     "ALL_CATEGORIES",

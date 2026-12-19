@@ -8,7 +8,7 @@
 ۲. هماهنگی وضعیت دکمه ارسال نتایج آزمون (`skill_profile_toggled`) و دکمه اختصاصی حافظه هر گفتگو (`chat_memory_toggled`).
 ۳. مدیریت کامل جریان ویرایش درون‌خطی پیام کاربر (`on_edit_message_requested`) همراه با
    سیاست تایید هوشمند برای پیام‌های میانی، به‌روزرسانی اتمیک دیتابیس، راه‌اندازی خط لوله پاسخ و رفرش سایدبار.
-4. مدیریت توقف امن تمام تردهای پس‌زمینه چت و حافظه در `shutdown()` و `stop_workers_for_update()`
+۴. مدیریت توقف امن تمام تردهای پس‌زمینه چت و حافظه در `shutdown()` و `stop_workers_for_update()`
    جهت جلوگیری کامل از هشدار `QThread: Destroyed while thread '' is still running`.
 """
 
@@ -31,7 +31,7 @@ class ChatController(QObject):
     """کنترلر تخصصی هماهنگی جریان گفتگو، ویرایش پیام، پروفایل آزمون و حافظه بلندمدت میان‌چتی."""
 
     def __init__(self, window: "MainWindow") -> None:
-        super().__init__(window)
+        super().__init__(window if isinstance(window, QObject) else None)
         self.window = window
         self._memory_sync_worker: Optional[MemorySyncWorker] = None
         self._memory_manual_sync_pending: bool = False
@@ -63,6 +63,8 @@ class ChatController(QObject):
             chat_panel.chat_memory_toggled.connect(self.on_chat_memory_toggled)
         if hasattr(chat_panel, "memory_sync_requested"):
             chat_panel.memory_sync_requested.connect(self.on_memory_sync_requested)
+        if hasattr(chat_panel, "code_copied"):
+            chat_panel.code_copied.connect(self.on_code_copied)
 
         if hasattr(settings_drawer, "memory_enabled_changed"):
             settings_drawer.memory_enabled_changed.connect(self.on_memory_enabled_changed)
@@ -72,6 +74,10 @@ class ChatController(QObject):
             settings_drawer.memory_manual_saved.connect(self.on_memory_manual_saved)
         if hasattr(settings_drawer, "memory_cleared"):
             settings_drawer.memory_cleared.connect(self.on_memory_cleared)
+
+    def on_code_copied(self) -> None:
+        """نمایش اعلان کوتاه پس از کپی موفق بلوک کد از نمای وب گفتگو."""
+        self.window.show_toast("✅ قطعه کد کپی شد")
 
     def sync_initial_states(self) -> None:
         """همگام‌سازی اولیه وضعیت دکمه‌های پروفایل آزمون و حافظه میان‌چتی با دیتابیس."""

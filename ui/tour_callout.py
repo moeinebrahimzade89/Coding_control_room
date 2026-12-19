@@ -607,6 +607,12 @@ class TourController(QObject):
         if QApplication.instance() is not None and QApplication.activeModalWidget() is not None:
             return False
 
+        if self._window.isMinimized():
+            return False
+
+        if not force and not self._window.isVisible():
+            return False
+
         if not force and storage.get_setting(self.TOUR_COMPLETED_SETTING_KEY, "False") == "True":
             return False
 
@@ -733,6 +739,25 @@ class TourController(QObject):
         except Exception:
             return None
 
+    def _is_target_visible(self, target: Optional[QWidget]) -> bool:
+        """
+        بررسی دقیق قابل‌مشاهده بودن واقعی ویجت هدف درون `MainWindow`:
+        - مخفی بودن والدهای میانی (مانند صفحات غیرفعال QStackedWidget) را تشخیص می‌دهد.
+        - ویجت‌های جمع‌شده با عرض یا ارتفاع صفر (مانند سایدبار بسته در QSplitter) را رد می‌کند.
+        """
+        if target is None:
+            return False
+        try:
+            if self._window.isVisible():
+                if not target.isVisible():
+                    return False
+            else:
+                if not target.isVisibleTo(self._window):
+                    return False
+            return target.width() > 0 and target.height() > 0
+        except RuntimeError:
+            return False
+
     def _show_step(self, index: int, *, animate: bool, direction: int = 1) -> bool:
         """نمایش مرحله مشخص؛ در صورت نبود ویجت هدف، به شکل ایمن از روی آن عبور می‌کند."""
         idx = index
@@ -751,7 +776,7 @@ class TourController(QObject):
                 layout.activate()
 
             target = self._get_step_target(step)
-            if target is not None and not target.isHidden():
+            if self._is_target_visible(target) and target is not None:
                 self._current_index = idx
                 self._present_step(step, target, animate=animate)
                 # بازآرایی غیرمخل در دور بعدی رویداد برای هماهنگی با تغییرات چیدمان پویا بدون قطع انیمیشن
@@ -918,7 +943,7 @@ class TourController(QObject):
 
         step = self._steps[self._current_index]
         target = self._get_step_target(step)
-        if target is None or target.isHidden():
+        if not self._is_target_visible(target) or target is None:
             return
 
         card_size = self._callout_card.compute_target_size()
@@ -963,6 +988,8 @@ class TourController(QObject):
                 self._callout_card.apply_theme(pal)
             except RuntimeError:
                 pass
+        if self._active:
+            self.reposition(snap=True)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._window and self._active:

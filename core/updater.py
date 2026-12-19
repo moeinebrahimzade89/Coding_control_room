@@ -882,12 +882,27 @@ def write_result_json(
     log(f"Wrote update_result.json with status='{status}'.")
 
 
-def _on_rmtree_error(func, path, _exc_info) -> None:
+def _on_rmtree_error(func, path, _exc_info=None) -> None:
     try:
-        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        mode = stat.S_IRWXU if os.path.isdir(path) else (stat.S_IWRITE | stat.S_IREAD)
+        os.chmod(path, mode)
         func(path)
-    except Exception:
+    except OSError:
         pass
+
+
+def rmtree_force(target_dir: Path, *, ignore_errors: bool = False) -> None:
+    """حذف ایمن پوشه حتی با فایل‌های ReadOnly و سازگار با Python 3.10 تا 3.14+."""
+    if not target_dir.exists():
+        return
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(target_dir, onexc=_on_rmtree_error)
+        else:
+            shutil.rmtree(target_dir, onerror=_on_rmtree_error)
+    except Exception:
+        if not ignore_errors:
+            raise
 
 
 def main() -> int:
@@ -962,7 +977,7 @@ def main() -> int:
 
         # ۳. اسنپ‌شات انتخابی Rollback (فقط فایل‌های موجود در staging_dir که در app_root وجود دارند)
         if rollback_dir.exists():
-            shutil.rmtree(rollback_dir, onerror=_on_rmtree_error)
+            rmtree_force(rollback_dir)
         os.makedirs(rollback_dir, exist_ok=True)
 
         for rel_f in staging_files:
@@ -1036,7 +1051,7 @@ def main() -> int:
         for tmp_dir in (staging_dir, rollback_dir):
             if tmp_dir is not None and tmp_dir.exists():
                 try:
-                    shutil.rmtree(tmp_dir, onerror=_on_rmtree_error)
+                    rmtree_force(tmp_dir)
                 except Exception as clean_exc:
                     log(f"Warning: could not remove '{tmp_dir}': {clean_exc}")
 

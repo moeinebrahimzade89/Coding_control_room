@@ -12,7 +12,7 @@ function triggerPythonAction(actionType, msgIdx, payloadObj) {
 // راهبرد کپی ترکیبی بلوک کد (پل QWebChannel + Fallback جاوااسکریپت)
 // =================================================================
 
-async function copyCodeText(text) {
+async function copyCodeText(text, fallbackAction = 'copy_code') {
     const payload = String(text ?? '');
 
     // ۱. اولویت اول: پل ارتباطی پایتون (QWebChannel) برای کپی ۱۰۰٪ مطمئن در کلیپ‌بورد سیستم
@@ -53,7 +53,7 @@ async function copyCodeText(text) {
     // ۴. پشتیبان نهایی در صورت محدودیت مرورگر پیش از اتصال QWebChannel
     try {
         if (payload.length <= 32000 && typeof triggerPythonAction === 'function') {
-            triggerPythonAction('copy_text', 0, { text: payload });
+            triggerPythonAction(fallbackAction || 'copy_code', 0, { text: payload });
             return true;
         }
     } catch (_) {}
@@ -653,12 +653,27 @@ function toggleTreeFolder(rowEl) {
 }
 
 function copyArchitectureText(msgIdx, textToCopy, btnEl) {
-    if (btnEl) {
-        let oldText = btnEl.textContent;
-        btnEl.textContent = '✓ کپی شد';
-        setTimeout(() => { btnEl.textContent = oldText; }, 1600);
-    }
-    triggerPythonAction('copy_text', msgIdx, { text: textToCopy });
+    const _showArchCopiedFeedback = (button) => {
+        if (!button) return;
+        if (button._copyResetTimer) {
+            clearTimeout(button._copyResetTimer);
+            button._copyResetTimer = null;
+        }
+        if (typeof button._origText !== 'string') {
+            button._origText = button.textContent || '📋 کپی ساختار';
+        }
+        button.textContent = '✓ کپی شد';
+        button._copyResetTimer = setTimeout(() => {
+            button.textContent = button._origText;
+            button._copyResetTimer = null;
+        }, 1600);
+    };
+
+    copyCodeText(textToCopy, 'copy_text').then((copied) => {
+        if (copied) {
+            _showArchCopiedFeedback(btnEl);
+        }
+    });
 }
 
 function toggleScorecardSpoiler(spoilerEl) {
