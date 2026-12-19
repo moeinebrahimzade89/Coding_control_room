@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <script src="assets/chart.umd.min.js"></script>
+    <style>
+        :root {
+/* __ASSESSMENT_ROOT_VARS__ */
+        }
+/* __ASSESSMENT_STYLE__ */
+    </style>
+</head>
+<body>
+    <div class="dashboard-grid">
+        <!-- ۱. کارت هدر کارنامه ۵ سطحی: گیج دایره‌ای + نوار پلکانی ۵ مرحله‌ای + بنر صعود/نزول دسته‌های نوبت جاری -->
+        <div class="glass-card hero-card full-span">
+            <div class="hero-top-flex">
+                <div class="gauge-wrap">
+                    <svg class="gauge-svg" viewBox="0 0 100 100">
+                        <circle class="gauge-bg" cx="50" cy="50" r="44"></circle>
+                        <circle class="gauge-fg" cx="50" cy="50" r="44"></circle>
+                    </svg>
+                    <div class="gauge-center">
+                        <span class="gauge-num">__OVERALL_SCORE__</span>
+                        <span class="gauge-sub">امتیاز وزنی</span>
+                    </div>
+                </div>
+                <div class="hero-info">
+                    <div class="hero-header-row">
+                        <span class="level-badge">🏆 سطح آزمون: __OVERALL_LEVEL__</span>
+                        <span class="weighted-tag">__EXAM_MODE_BADGE__</span>
+                        <!-- __RAW_SCORE_PILL__ -->
+                        <span class="eval-date">__EVALUATED_AT__</span>
+                    </div>
+                    <!-- نوار جایگاه پلکانی ۵ مرحله‌ای -->
+                    <div class="five-tier-stepper">
+                        <!-- __STEPPER_NODES_HTML__ -->
+                    </div>
+                    <div class="mentor-summary">__MENTOR_SUMMARY__</div>
+                    <div class="topics-row"><!-- __TOPICS_HTML__ --></div>
+                </div>
+            </div>
+            <!-- بنر هوشمند پیشنهاد صعود یا نزول دقیقاً برای دسته‌های نوبت جاری -->
+            <!-- __REC_BANNER_HTML__ -->
+        </div>
+
+        <!-- ۲. کارت‌های واکنش‌گرا برای ۱ تا ۴ دسته ارزیابی‌شده در نوبت جاری -->
+        <!-- __CURRENT_TURN_SECTION_HTML__ -->
+
+        <!-- ۳. نمودار رادار ۵ بعدی مهارت‌ها -->
+        <div class="glass-card">
+            <div class="card-title">
+                <span>🕸️ نمودار رادار ۵ بُعدی مهارت‌ها</span>
+                <span class="card-badge-sub">تحلیل چندوجهی</span>
+            </div>
+            <div class="chart-box">
+                <canvas id="assessmentRadarCanvas"></canvas>
+            </div>
+        </div>
+
+        <!-- ۴. نمودار میله‌ای مقایسه تجمیعی زبان‌ها و مهارت‌ها -->
+        <div class="glass-card">
+            <div class="card-title">
+                <span>📊 پروفایل تجمیعی زبان‌ها و ابزارها</span>
+                <span class="card-badge-sub">__BAR_CARD_SUB__</span>
+            </div>
+            <div class="chart-box" id="assessmentBarChartBox" style="height: __BAR_CHART_HEIGHT__px;">
+                <canvas id="assessmentBarCanvas"></canvas>
+            </div>
+            <div class="bars-detail-list">
+                <!-- __COMPARISON_ROWS_HTML__ -->
+            </div>
+        </div>
+
+        <!-- ۵. کارت نقاط قوت -->
+        <div class="glass-card" style="border-right: 4px solid #10b981;">
+            <div class="card-title">
+                <span>💪 نقاط قوت تاییدشده شما</span>
+                <span class="card-badge-sub" style="color:#10b981;">تسلط فعلی</span>
+            </div>
+            <ul class="feedback-list">
+                <!-- __STRENGTHS_HTML__ -->
+            </ul>
+        </div>
+
+        <!-- ۶. کارت نقاط قابل بهبود (+۱۰٪ چالش بعدی) -->
+        <div class="glass-card" style="border-right: 4px solid #f59e0b;">
+            <div class="card-title">
+                <span>🎯 محورهای تمرکز و ارتقا (+۱۰٪ چالش بعدی)</span>
+                <span class="card-badge-sub" style="color:#f59e0b;">هدف‌گذاری مربی</span>
+            </div>
+            <ul class="feedback-list">
+                <!-- __WEAKNESSES_HTML__ -->
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        window.__ASSESSMENT_DATA__ = /* __ASSESSMENT_DATA_JSON__ */;
+    </script>
+    <script>
+/* __ASSESSMENT_SCRIPT__ */
+    </script>
+</body>
+</html>

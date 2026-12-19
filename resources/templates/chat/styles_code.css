@@ -1,0 +1,155 @@
+/* ========================================================================= /
+/ استایل ایزوله بلوک‌های کد، کدهای درون‌خطی، هدر Sticky و دکمه «کپی کد»    /
+/ ========================================================================= */
+
+pre, code, pre *, code * {
+font-family: Consolas, "Courier New", monospace !important;
+}
+
+pre {
+background-color: var(--panel-color);
+border: 1px solid var(--border-color);
+border-radius: 8px;
+padding: 15px;
+direction: ltr;
+text-align: left;
+overflow-x: auto;
+}
+
+/* استایل کدهای درون‌خطی (Inline Code) بدون تداخل با pre */
+code {
+background-color: rgba(128, 128, 128, 0.15);
+padding: 2px 5px;
+border-radius: 4px;
+}
+
+pre code {
+background-color: transparent;
+padding: 0;
+}
+
+.ccr-code-block {
+position: relative;
+margin: 16px 0;
+direction: ltr;
+text-align: left;
+color: var(--text-color);
+/* هرگز overflow: hidden یا auto روی والد قرار نگیرد تا position: sticky هدر فعال بماند */
+overflow: visible;
+}
+
+.ccr-code-header {
+position: sticky;
+top: 0;
+z-index: 3;
+display: flex;
+flex-direction: row;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+min-height: 36px;
+padding: 5px 12px;
+box-sizing: border-box;
+background-color: var(--panel-color);
+background-image: linear-gradient(
+rgba(var(--text-rgb), 0.055),
+rgba(var(--text-rgb), 0.055)
+);
+border: 1px solid var(--border-color);
+border-bottom: 1px solid rgba(var(--text-rgb), 0.10);
+border-radius: 10px 10px 0 0;
+user-select: none;
+}
+
+.ccr-code-header.is-stuck {
+border-top-left-radius: 0;
+border-top-right-radius: 0;
+box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.ccr-copy-code-btn {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: 6px;
+min-width: 86px;
+padding: 4px 10px;
+border-radius: 6px;
+border: 1px solid transparent;
+background-color: transparent;
+color: var(--muted-color);
+font-family: var(--chat-font), Tahoma, sans-serif !important;
+font-size: 12px;
+font-weight: 600;
+line-height: 1.3;
+cursor: pointer;
+outline: none;
+transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.ccr-copy-code-btn:hover,
+.ccr-copy-code-btn:focus-visible {
+color: var(--text-color);
+background-color: rgba(var(--text-rgb), 0.10);
+border-color: rgba(var(--text-rgb), 0.14);
+}
+
+.ccr-copy-code-btn:active {
+transform: scale(0.96);
+}
+
+.ccr-copy-code-btn.is-copied {
+color: var(--status-success, #10b981);
+background-color: rgba(16, 185, 129, 0.14);
+border-color: rgba(16, 185, 129, 0.36);
+}
+
+.ccr-copy-icon {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+width: 14px;
+height: 14px;
+flex-shrink: 0;
+}
+
+.ccr-copy-icon svg {
+width: 14px;
+height: 14px;
+display: block;
+}
+
+.ccr-copy-label {
+font-family: var(--chat-font), Tahoma, sans-serif !important;
+white-space: nowrap;
+}
+
+.ccr-code-lang {
+font-family: Consolas, "Courier New", var(--chat-font), monospace !important;
+font-size: 11.5px;
+font-weight: 700;
+color: var(--muted-color);
+letter-spacing: 0.3px;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+max-width: 55%;
+user-select: none;
+}
+
+pre.ccr-code-pre {
+margin: 0 !important;
+background-color: var(--panel-color);
+border: 1px solid var(--border-color);
+border-top: none;
+border-radius: 0 0 10px 10px;
+padding: 15px;
+direction: ltr;
+text-align: left;
+overflow-x: auto;
+}
+
+pre.ccr-code-pre code {
+background-color: transparent;
+padding: 0;
+}

@@ -1,0 +1,170 @@
+/* ========================================================================= /
+/ متغیرهای پایه تم، تایپوگرافی، اسکرول‌بار، جداول و چیدمان حباب‌های پیام    /
+/ ========================================================================= */
+
+:root {
+/* این مقادیر پیش‌فرض هستند و با تغییر تم برنامه، بازنویسی می‌شوند */
+--chat-font: Tahoma, sans-serif;
+--chat-size: 15px;
+--bg-color: transparent;
+--text-color: #f1f1f1;
+--panel-color: #212128;
+--border-color: #33333d;
+--muted-color: #9a9aa5;
+--accent-color: #e5383b;
+
+/* متغیرهای پیشرفته Glassmorphism، RGB و انیمیشن‌های نسل جدید برای کامپوننت‌های تعاملی و تحلیلی */
+--panel-rgb: 33, 33, 40;
+--text-rgb: 241, 241, 241;
+--border-rgb: 51, 51, 61;
+--muted-rgb: 154, 154, 165;
+--accent-rgb: 229, 56, 59;
+--glass-bg: rgba(var(--panel-rgb), 0.68);
+--glass-border: rgba(var(--text-rgb), 0.08);
+--glass-highlight: rgba(255, 255, 255, 0.04);
+--card-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.35), 0 4px 12px -2px rgba(0, 0, 0, 0.2);
+--card-hover-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.42), 0 0 20px -4px rgba(var(--accent-rgb), 0.22);
+--accent-glow: rgba(var(--accent-rgb), 0.16);
+--accent-soft: rgba(var(--accent-rgb), 0.12);
+--chart-grid: rgba(var(--text-rgb), 0.07);
+--radar-alt-fill: rgba(var(--muted-rgb), 0.18);
+--radar-alt-border: rgba(var(--muted-rgb), 0.65);
+--status-success: #10b981;
+--status-warning: #f59e0b;
+--ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+--ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+
+
+}
+
+body {
+background-color: transparent;
+margin: 0;
+padding: 0;
+overflow: hidden;
+font-family: var(--chat-font), Tahoma, sans-serif !important;
+font-size: var(--chat-size) !important;
+}
+
+#chat-content, table, th, td, p, div, span, li, ul, ol, h1, h2, h3, h4, h5, h6 {
+font-family: var(--chat-font), Tahoma, sans-serif;
+}
+
+#scroll-container {
+height: 100vh;
+overflow-y: auto;
+overflow-x: hidden;
+direction: rtl;
+padding: 0;
+box-sizing: border-box;
+}
+
+#loading-indicator {
+text-align: center;
+color: var(--muted-color);
+font-size: 13px;
+padding: 12px 25px 0 25px;
+display: none;
+}
+
+#chat-content {
+color: var(--text-color);
+line-height: 1.7;
+padding: 20px 25px;
+box-sizing: border-box;
+}
+
+table {
+border-collapse: separate;
+border-spacing: 0;
+width: 100%;
+border: 1px solid var(--border-color);
+border-radius: 8px;
+overflow: hidden;
+margin: 20px 0;
+}
+
+th, td {
+padding: 12px 16px;
+border-bottom: 1px solid var(--border-color);
+border-left: 1px solid var(--border-color);
+}
+
+th:last-child, td:last-child {
+border-left: none;
+}
+
+tr:last-child td {
+border-bottom: none;
+}
+
+th {
+background-color: var(--panel-color);
+font-weight: bold;
+text-align: right;
+}
+
+ul, ol {
+padding-right: 25px;
+}
+
+::-webkit-scrollbar {
+width: 6px;
+background-color: transparent;
+}
+
+::-webkit-scrollbar-track {
+background-color: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+background-color: var(--accent-color);
+border-radius: 3px;
+min-height: 30px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+opacity: 0.8;
+}
+
+/* --- استایل پایه کانتینر و حباب پیام کاربر --- */
+.user-msg-container {
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+margin-bottom: 30px;
+width: 100%;
+}
+
+.user-msg-row {
+display: flex;
+flex-direction: row;
+align-items: center;
+justify-content: flex-start;
+gap: 8px;
+width: 100%;
+}
+
+.user-msg-container.is-editing .user-msg-row {
+display: none;
+}
+
+.user-msg-bubble {
+background-color: var(--accent-color);
+color: #ffffff;
+padding: 12px 20px;
+border-radius: 16px;
+border-top-right-radius: 4px;
+max-width: min(85%, calc(100% - 40px));
+box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+overflow-wrap: break-word;
+word-break: break-word;
+}
+
+.user-msg-bubble p:first-child { margin-top: 0; }
+.user-msg-bubble p:last-child { margin-bottom: 0; }
+
+/* --- استایل کانتینر پیام هوش مصنوعی --- */
+.ai-msg-container {
+margin-bottom: 40px;
+}
