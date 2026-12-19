@@ -32,6 +32,13 @@
 ۱۸. پشتیبانی کامل از قابلیت ویرایش پیام کاربر پس از ارسال و بازتولید پاسخ (Edit & Resend):
     - رندر دکمه دایره‌ای مداد در هاور سمت چپ حباب پیام کاربر و ذخیره متن خام اصلی پیام در `window.__ccrUserMessages`.
     - سیگنال `edit_message_requested(int, str)`، پل ارتباطی `ChatWebBridge` و همگام‌سازی حالت تولید (`set_generating_state`).
+۱۹. پشتیبانی از خروجی مارک‌داون غنی‌شده (Markdown Export) در کنار خروجی PDF:
+    - افزودن دکمه «دانلود MD» با آیکون `Markdown.svg` میان «دانلود PDF» و «شاخه جدید» و در منوی راست‌کلیک.
+    - انتشار سیگنال `export_markdown_requested(int)`، استخراج متادیتا و وضعیت چک‌لیست (`get_message_export_payload`)
+      و همگام‌سازی پوشه ذخیره مشترک خروجی‌ها (PDF و Markdown).
+۲۰. پشتیبانی کامل از کپی مطمئن بلوک‌های کد با `QWebChannel` و هدر چسبان (Sticky Code Block Header):
+    - اتصال رسمی `QWebChannel` روی `InteractiveWebPage` جهت در دسترس قرار دادن `window.ccrBridge` و `window.bridge`.
+    - استخراج و تزریق ایمن `qwebchannel.js` به قالب وب و فوروارد سیگنال `code_copied` پس از کپی در کلیپ‌بورد سیستم.
 """
 
 import os
@@ -51,7 +58,7 @@ PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 
 from PySide6.QtCore import (
     Qt, Signal, Slot, QObject, QThread, QEvent, QUrl, QUrlQuery, QTimer, Property,
-    QPropertyAnimation, QEasingCurve, QSize, QByteArray
+    QPropertyAnimation, QEasingCurve, QSize, QByteArray, QFile, QIODevice
 )
 from PySide6.QtGui import (
     QResizeEvent, QAction, QIcon, QDesktopServices, QPixmap,
@@ -65,6 +72,10 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
+try:
+    from PySide6.QtWebChannel import QWebChannel
+except ImportError:
+    QWebChannel = None
 
 # ===================================================================
 # ایمپورت‌ها بر اساس معماری ۵ پوشه‌ای جدید
@@ -77,7 +88,7 @@ from data import storage
 
 from ui import widgets as ui_widgets
 from ui.widgets import RIGHT, force_rtl, THEMES, ACCENTS, get_theme_icon, hex_to_rgb_str
-from ui.web_engine import CustomWebPage
+from ui.web_engine import CustomWebPage, WebEngineBridge
 from utils.template import HTML_TEMPLATE
 from utils.font_manager import ensure_local_assets, get_uninstalled_fonts
 from utils.pdf_exporter import PdfExporter
@@ -324,8 +335,13 @@ class InteractiveWebPage(CustomWebPage):
                         payload_dict = {}
                     self.interactive_action_requested.emit(action, idx, payload_dict)
                 else:
-                    # اکشن‌های کلاسیک نوار ابزار پیام (copy, regen, pdf, branch, prev_var, next_var)
-                    self.action_requested.emit(action, idx)
+                    # اکشن‌های کلاسیک نوار ابزار پیام (copy, regen, pdf, markdown, branch, prev_var, next_var)
+                    norm_action = action.strip().lower()
+                    if norm_action in self._MARKDOWN_ACTIONS:
+                        if idx >= 0:
+                            self.export_markdown_requested.emit(idx)
+                    else:
+                        self.action_requested.emit(action, idx)
             return False
 
         # هدایت لینک‌های خارجی (مانند کارت‌های مستندات) به مرورگر پیش‌فرض سیستم‌عامل
@@ -464,7 +480,16 @@ class ChatWebView(QWebEngineView):
                 pdf_act = QAction(get_theme_icon("File-down.svg", theme_mode), "دانلود PDF", self)
                 pdf_act.triggered.connect(lambda checked=False, x=ctx_idx: self.custom_action_requested.emit("pdf", "ai", x))
                 menu.addAction(pdf_act)
-                
+
+                md_icon_file = (
+                    "Markdown.svg"
+                    if os.path.exists(os.path.join(PROJECT_ROOT, "resources", "icons", "Markdown.svg"))
+                    else "File-down.svg"
+                )
+                md_act = QAction(get_theme_icon(md_icon_file, theme_mode), "دانلود MD", self)
+                md_act.triggered.connect(lambda checked=False, x=ctx_idx: self.custom_action_requested.emit("markdown", "ai", x))
+                menu.addAction(md_act)
+
                 branch_act = QAction(get_theme_icon("branch.svg", theme_mode), "شاخه جدید", self)
                 branch_act.triggered.connect(lambda checked=False, x=ctx_idx: self.custom_action_requested.emit("branch", "ai", x))
                 menu.addAction(branch_act)
@@ -486,22 +511,13 @@ class ChatWebView(QWebEngineView):
         menu.deleteLater()
 
 
-class ChatWebBridge(QObject):
+class ChatWebBridge(WebEngineBridge):
     """
     پل ارتباطی استاندارد میان نمای وب گفتگو و لایه پایتون جهت دریافت درخواست‌های
-    ویرایش درون‌خطی پیام کاربر (`editMessage(message_id, new_text)`).
+    ویرایش درون‌خطی پیام کاربر (`editMessage`)، خروجی PDF (`exportPdf`)،
+    خروجی مارک‌داون غنی‌شده (`exportMarkdown`) و کپی مطمئن بلوک کد (`copyCode`).
     """
-    edit_message_requested = Signal(int, str)
-
-    @Slot(int, str)
-    def editMessage(self, message_id: int, new_text: str) -> None:
-        try:
-            msg_id_int = int(message_id)
-        except (TypeError, ValueError):
-            return
-        if msg_id_int <= 0:
-            return
-        self.edit_message_requested.emit(msg_id_int, str(new_text or ""))
+    pass
 
 
 class ChatWidget(QWidget):
@@ -513,6 +529,9 @@ class ChatWidget(QWidget):
     memory_sync_requested = Signal(str)    # سیگنال درخواست همگام‌سازی ناهمگام حافظه میان‌چتی برای یک chat_id
     chat_memory_toggled = Signal(bool)     # سیگنال تغییر وضعیت اختصاصی استفاده از حافظه میان‌چتی در گفتگوی فعلی
     edit_message_requested = Signal(int, str)  # سیگنال درخواست ویرایش پیام کاربر و ارسال مجدد: (message_id, new_text)
+    export_markdown_requested = Signal(int)    # سیگنال درخواست خروجی مارک‌داون غنی‌شده (.md) برای پیام مشخص‌شده
+    export_dir_changed = Signal(str)           # سیگنال اطلاع‌رسانی تغییر پوشه مشترک خروجی‌ها (PDF و Markdown)
+    code_copied = Signal()                     # سیگنال اطلاع‌رسانی کپی موفق متن بلوک کد در کلیپ‌بورد سیستم
 
     # حد نصاب پیام‌های همگام‌نشده چت فعال برای اجرای خودکار ساب‌ایجنت حافظه در پس‌زمینه
     MEMORY_SYNC_MESSAGE_THRESHOLD = 6
@@ -554,11 +573,13 @@ class ChatWidget(QWidget):
         self._pending_render = False
         self._skeleton_loaders = {}
         self._is_generating_ui = False
-        self.plugin_manager = None
-
-        # پل ارتباطی یکپارچه ویرایش پیام کاربر
+        # پل ارتباطی یکپارچه ویرایش پیام کاربر، خروجی‌های PDF / Markdown و کپی مطمئن بلوک کد
         self.web_bridge = ChatWebBridge(self)
         self.web_bridge.edit_message_requested.connect(self.edit_message_requested.emit)
+        self.web_bridge.export_pdf_requested.connect(self._export_pdf_chromium)
+        self.web_bridge.export_markdown_requested.connect(self._request_markdown_export)
+        self.web_bridge.code_copied.connect(self._on_code_copied)
+        self.web_channel = None
         
         # لیست فایل‌های پیوست آماده ارسال در پیام جاری و کش موقت تصاویر جلسه فعلی برای ارسال به API
         self._pending_attachments: list[ProcessedAttachment] = []
@@ -609,6 +630,66 @@ class ChatWidget(QWidget):
     def set_plugin_manager(self, plugin_manager) -> None:
         """ثبت رفرنس PluginManager جهت استفاده هماهنگ در جریان گفتگو."""
         self.plugin_manager = plugin_manager
+
+    def _on_code_copied(self) -> None:
+        """انتشار سیگنال کپی موفق متن بلوک کد به لایه هماهنگی برنامه."""
+        self.code_copied.emit()
+
+    @staticmethod
+    def _prepare_webchannel_scripts(resources_dir: str) -> str:
+        """
+        آماده‌سازی فایل `qwebchannel.js` از منابع داخلی Qt درون `resources/assets/`
+        (جهت جلوگیری از محدودیت امنیتی `qrc://` روی صفحات محلی `file://`) و تولید
+        اسکریپت مقداردهی `window.ccrBridge` و `window.bridge` برای اتصال مستقیم به پایتون.
+        """
+        if QWebChannel is None:
+            return ""
+
+        script_tag = ""
+        try:
+            qfile = QFile(":/qtwebchannel/qwebchannel.js")
+            if qfile.open(QIODevice.OpenModeFlag.ReadOnly):
+                raw_bytes = bytes(qfile.readAll())
+                qfile.close()
+                if raw_bytes:
+                    assets_dir = os.path.join(resources_dir, "assets")
+                    os.makedirs(assets_dir, exist_ok=True)
+                    target_js = os.path.join(assets_dir, "qwebchannel.js")
+                    if not os.path.exists(target_js) or os.path.getsize(target_js) != len(raw_bytes):
+                        with open(target_js, "wb") as fp:
+                            fp.write(raw_bytes)
+                    script_tag = '<script src="assets/qwebchannel.js"></script>'
+        except Exception:
+            script_tag = ""
+
+        if not script_tag:
+            script_tag = '<script src="qrc:///qtwebchannel/qwebchannel.js"></script>'
+
+        init_script = """
+    <script>
+        (function initCcrWebChannel() {
+            function attachBridge() {
+                if (typeof QWebChannel === 'undefined' || typeof qt === 'undefined' || !qt.webChannelTransport) {
+                    return;
+                }
+                try {
+                    new QWebChannel(qt.webChannelTransport, function(channel) {
+                        if (channel && channel.objects) {
+                            window.ccrBridge = channel.objects.ccrBridge || channel.objects.bridge || null;
+                            window.bridge = window.ccrBridge;
+                        }
+                    });
+                } catch (_) {}
+            }
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', attachBridge);
+            } else {
+                attachBridge();
+            }
+        })();
+    </script>
+"""
+        return f"    {script_tag}{init_script}"
 
     def is_chat_processing(self, chat_id: Optional[str] = None) -> bool:
         """بررسی اینکه آیا گفتگوی مشخص‌شده (یا گفتگوی فعال فعلی) در حال دریافت پاسخ از مدل است."""
@@ -2407,12 +2488,15 @@ class ChatWidget(QWidget):
         - chip_click: ارسال فوری پرامپت مربوط به دکمه پیشنهاد هوشمند (Action Chip)
         """
         try:
-            # ۰. اکشن کپی سریع از درخت معماری پروژه
-            if action in ("copy_text", "copy_path", "copy_tree"):
+            # ۰. اکشن کپی سریع از درخت معماری پروژه یا بلوک کد (پشتیبان ایمن)
+            if action in ("copy_text", "copy_path", "copy_tree", "copy_code"):
                 text_to_copy = str(payload.get("text") or payload.get("path") or payload.get("value") or "")
                 if text_to_copy:
                     QApplication.clipboard().setText(text_to_copy)
-                    self.btn_spinner.trigger_success("✅ کپی شد")
+                    if action == "copy_code":
+                        self.code_copied.emit()
+                    else:
+                        self.btn_spinner.trigger_success("✅ کپی شد")
                 return
 
             if not self.current_chat:
@@ -2882,12 +2966,18 @@ class ChatWidget(QWidget):
 
         self.web_page = InteractiveWebPage(self.web_view)
         self.web_page.action_requested.connect(self.on_transcript_action)
+        self.web_page.export_markdown_requested.connect(self._request_markdown_export)
         self.web_page.interactive_action_requested.connect(self._on_interactive_action)
         self.web_page.regenerate_mode_requested.connect(self._regenerate_response)
         self.web_view.custom_action_requested.connect(self._on_custom_context_action)
         self.web_view.files_dropped.connect(self._add_files_from_paths)
         
         self.web_page.setBackgroundColor(Qt.transparent)
+        if QWebChannel is not None:
+            self.web_channel = QWebChannel(self.web_page)
+            self.web_channel.registerObject("ccrBridge", self.web_bridge)
+            self.web_channel.registerObject("bridge", self.web_bridge)
+            self.web_page.setWebChannel(self.web_channel)
         self.web_view.setPage(self.web_page)
         
         self.web_view.loadFinished.connect(self._on_load_finished)
@@ -2991,6 +3081,10 @@ class ChatWidget(QWidget):
         
         initial_font_css = self._update_web_theme()
         final_html = modified_template.replace("/*DYNAMIC_FONT*/", initial_font_css)
+
+        webchannel_head_scripts = self._prepare_webchannel_scripts(resources_dir)
+        if webchannel_head_scripts and "</head>" in final_html:
+            final_html = final_html.replace("</head>", webchannel_head_scripts + "\n</head>", 1)
         
         # بارگذاری امن و سبک قالب پایه از طریق فایل محلی
         self._load_base_html_safely(final_html, resources_dir)
@@ -3334,6 +3428,10 @@ class ChatWidget(QWidget):
                         f'<a href="http://app.action/copy/{idx}"><div class="action-icon icon-copy"></div> کپی متن</a>'
                         f'<a href="http://app.action/regen/{idx}"><div class="action-icon icon-regen"></div> پردازش مجدد</a>'
                         f'<a href="http://app.action/pdf/{idx}"><div class="action-icon icon-pdf"></div> دانلود PDF</a>'
+                        f'<a href="http://app.action/markdown/{idx}" class="md-export-btn" '
+                        f'title="ذخیره پیام به فرمت Markdown (.md)" '
+                        f'onclick="onExportMarkdownClick(event, {idx})">'
+                        f'<div class="action-icon icon-md"></div> دانلود MD</a>'
                         f'<a href="http://app.action/branch/{idx}"><div class="action-icon icon-branch"></div> شاخه جدید</a>'
                         f'{variants_html}'
                         f'</div></div>'
@@ -3458,12 +3556,113 @@ class ChatWidget(QWidget):
             self._regenerate_response(idx, mode="normal")
         elif action == "pdf":
             self._export_pdf_chromium(idx)
+        elif action in ("markdown", "md", "export_markdown"):
+            self._request_markdown_export(idx)
         elif action == "branch":
             self._branch_chat(idx)
         elif action == "prev_var":
             self._switch_variant(idx, -1)
         elif action == "next_var":
             self._switch_variant(idx, 1)
+
+    def _request_markdown_export(self, idx: int) -> None:
+        """اعتبارسنجی ایمن درخواست ذخیره مارک‌داون و انتشار سیگنال `export_markdown_requested` به `main.py`."""
+        if not self.current_chat:
+            return
+        chat_id = str(self.current_chat.get("id", "") or "")
+        if self.is_chat_processing(chat_id):
+            return
+        messages = self.current_chat.get("messages", [])
+        if idx < 0 or idx >= len(messages):
+            return
+        self.export_markdown_requested.emit(int(idx))
+
+    def get_message_export_payload(self, idx: int) -> Optional[dict]:
+        """
+        استخراج کامل و ایمن داده‌های یک پیام برای تولید خروجی مارک‌داون غنی‌شده در `main.py`:
+        شامل متن خام، عنوان گفتگوی فعال، زبان، مدل، `ui_data`، `docs` و لیست استاندارد
+        آیتم‌های چک‌لیست همراه با وضعیت واقعی تیک‌خوردگی از حافظه/دیتابیس SQLite.
+        """
+        if not self.current_chat:
+            return None
+        messages = self.current_chat.get("messages", [])
+        if idx < 0 or idx >= len(messages):
+            return None
+
+        msg_data = messages[idx]
+        if not isinstance(msg_data, dict):
+            return None
+
+        chat_id = str(self.current_chat.get("id", "") or "")
+        raw_content = str(msg_data.get("content", "") or "")
+
+        _, extracted_ui = self._parse_all_interactive_blocks(raw_content)
+        ui_data = dict(extracted_ui)
+        saved_ui_data = msg_data.get("ui_data", {})
+        if isinstance(saved_ui_data, dict):
+            for k, v in saved_ui_data.items():
+                if v:
+                    ui_data[k] = v
+
+        # خواندن تازه‌ترین وضعیت تعاملی (از جمله تیک‌های چک‌لیست) از SQLite با پشتیبان حافظه جاری
+        ui_state = dict(msg_data.get("ui_state", {})) if isinstance(msg_data.get("ui_state"), dict) else {}
+        if chat_id and hasattr(storage, "get_message_ui_state"):
+            try:
+                db_ui_state = storage.get_message_ui_state(chat_id, idx)
+                if isinstance(db_ui_state, dict) and db_ui_state:
+                    ui_state.update(db_ui_state)
+            except Exception:
+                pass
+
+        # ساخت لیست استاندارد آیتم‌های چک‌لیست با وضعیت دقیق تیک‌خوردگی
+        checklist_items = []
+        raw_checklist = ui_data.get("checklist", [])
+        if isinstance(raw_checklist, list) and raw_checklist:
+            has_state_key = "checked_tasks" in ui_state and isinstance(ui_state.get("checked_tasks"), list)
+            checked_ids = set(str(cid) for cid in ui_state.get("checked_tasks", [])) if has_state_key else set()
+            for t_i, task in enumerate(raw_checklist):
+                if isinstance(task, dict):
+                    task_id = str(task.get("id", f"task_{t_i}"))
+                    task_title = str(task.get("title") or task.get("text") or "").strip()
+                    default_checked = bool(task.get("checked", False))
+                else:
+                    task_id = f"task_{t_i}"
+                    task_title = str(task or "").strip()
+                    default_checked = False
+
+                if not task_title:
+                    continue
+                is_checked = (task_id in checked_ids) if has_state_key else default_checked
+                checklist_items.append({
+                    "id": task_id,
+                    "title": task_title,
+                    "checked": is_checked,
+                })
+
+        return {
+            "chat_id": chat_id,
+            "msg_idx": int(idx),
+            "raw_content": raw_content,
+            "title": str(self.current_chat.get("title") or "گفتگوی CCR"),
+            "language": str(self.current_chat.get("language") or ""),
+            "model": str(self.current_chat.get("model") or ""),
+            "ui_data": ui_data,
+            "ui_state": ui_state,
+            "docs": list(msg_data.get("docs", [])) if isinstance(msg_data.get("docs"), list) else [],
+            "checklist_items": checklist_items,
+        }
+
+    def notify_markdown_export_result(self, success: bool) -> None:
+        """نمایش بازخورد سریع روی دکمه ارسال (هم‌الگو با کپی و PDF) در صورت عدم پردازش فعال چت."""
+        if not self.current_chat:
+            return
+        chat_id = str(self.current_chat.get("id", "") or "")
+        state = self._get_state(chat_id)
+        if not state.get("is_processing"):
+            if success:
+                self.btn_spinner.trigger_success("✅ MD ذخیره شد")
+            else:
+                self.btn_spinner.trigger_success("❌ خطا در MD")
 
     def _switch_variant(self, idx: int, direction: int):
         if not self.current_chat: return
@@ -3553,9 +3752,13 @@ class ChatWidget(QWidget):
         if saved_pdf_path and os.path.isdir(saved_pdf_path):
             self.pdf_export_dir = saved_pdf_path
         elif not getattr(self, 'pdf_export_dir', None) or not os.path.isdir(self.pdf_export_dir):
-            dir_path = QFileDialog.getExistingDirectory(self, "انتخاب پوشه پیش‌فرض برای ذخیره PDF")
+            dir_path = QFileDialog.getExistingDirectory(
+                self, "انتخاب پوشه ذخیره خروجی‌ها (PDF و Markdown)"
+            )
             if not dir_path: return  
             self.pdf_export_dir = dir_path
+            storage.set_setting("pdf_export_path", dir_path)
+            self.export_dir_changed.emit(dir_path)
 
         safe_title = "".join([c for c in self.current_chat["title"] if c.isalpha() or c.isdigit() or c == ' ']).strip().replace(' ', '_')
         if not safe_title: safe_title = "Chat_Export"

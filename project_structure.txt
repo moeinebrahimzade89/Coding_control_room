@@ -1,0 +1,996 @@
+Folder PATH listing
+Volume serial number is 4C74-6765
+C:.
+|   main.py
+|   project_structure.txt
+|   
++---core
+|   |   api_client.py
+|   |   config.py
+|   |   plugin_api.py
+|   |   plugin_manager.py
+|   |   plugin_prompt_builder.py
+|   |   prompts.py
+|   |   updater.py
+|   |   workers.py
+|   |   
+|   \---__pycache__
+|           api_client.cpython-313.pyc
+|           config.cpython-313.pyc
+|           plugin_api.cpython-313.pyc
+|           plugin_manager.cpython-313.pyc
+|           plugin_prompt_builder.cpython-313.pyc
+|           prompts.cpython-313.pyc
+|           updater.cpython-313.pyc
+|           workers.cpython-313.pyc
+|           
++---data
+|   |   chat_history.db
+|   |   question_bank.py
+|   |   site.txt
+|   |   storage.py
+|   |   
+|   +---plugins
+|   |   +---prompt_modes
+|   |   |   |   icon.svg
+|   |   |   |   manifest.json
+|   |   |   |   plugin.py
+|   |   |   |   
+|   |   |   \---__pycache__
+|   |   |           plugin.cpython-313.pyc
+|   |   |           
+|   |   +---snippet_vault
+|   |   |   |   icon.svg
+|   |   |   |   manifest.json
+|   |   |   |   plugin.py
+|   |   |   |   
+|   |   |   \---__pycache__
+|   |   |           plugin.cpython-313.pyc
+|   |   |           
+|   |   \---time_coach
+|   |       |   icon.svg
+|   |       |   manifest.json
+|   |       |   plugin.py
+|   |       |   
+|   |       \---__pycache__
+|   |               plugin.cpython-313.pyc
+|   |               
+|   \---__pycache__
+|           question_bank.cpython-313.pyc
+|           storage.cpython-313.pyc
+|           
++---resources
+|   |   _assessment_results_runtime.html
+|   |   _chat_view_runtime.html
+|   |   
+|   +---assets
+|   |       atom-one-dark.min.css
+|   |       chart.umd.min.js
+|   |       highlight.min.js
+|   |       marked.min.js
+|   |       
+|   +---fonts
+|   |   +---B-Koodak
+|   |   |       B Koodak Bold_0.ttf
+|   |   |       B Koodak Outline_0.ttf
+|   |   |       
+|   |   +---Estedad
+|   |   |       Estedad-Black.ttf
+|   |   |       Estedad-Bold.ttf
+|   |   |       Estedad-ExtraBold.ttf
+|   |   |       Estedad-ExtraLight.ttf
+|   |   |       Estedad-Light.ttf
+|   |   |       Estedad-Medium.ttf
+|   |   |       Estedad-Regular.ttf
+|   |   |       Estedad-SemiBold.ttf
+|   |   |       Estedad-Thin.ttf
+|   |   |       
+|   |   +---Lalezar
+|   |   |       Lalezar-Regular.otf
+|   |   |       Lalezar-Regular.ttf
+|   |   |       
+|   |   +---Mikhak
+|   |   |   |   Mikhak-Black.ttf
+|   |   |   |   Mikhak-Bold.ttf
+|   |   |   |   Mikhak-DS1-Black.ttf
+|   |   |   |   Mikhak-DS1-Bold.ttf
+|   |   |   |   Mikhak-DS1-ExtraBold.ttf
+|   |   |   |   Mikhak-DS1-ExtraLight.ttf
+|   |   |   |   Mikhak-DS1-Light.ttf
+|   |   |   |   Mikhak-DS1-Medium.ttf
+|   |   |   |   Mikhak-DS1-Regular.ttf
+|   |   |   |   Mikhak-DS1-SemiBold.ttf
+|   |   |   |   Mikhak-DS1-Thin.ttf
+|   |   |   |   Mikhak-DS2-Black.ttf
+|   |   |   |   Mikhak-DS2-Bold.ttf
+|   |   |   |   Mikhak-DS2-ExtraBold.ttf
+|   |   |   |   Mikhak-DS2-ExtraLight.ttf
+|   |   |   |   Mikhak-DS2-Light.ttf
+|   |   |   |   Mikhak-DS2-Medium.ttf
+|   |   |   |   Mikhak-DS2-Regular.ttf
+|   |   |   |   Mikhak-DS2-SemiBold.ttf
+|   |   |   |   Mikhak-DS2-Thin.ttf
+|   |   |   |   Mikhak-ExtraBold.ttf
+|   |   |   |   Mikhak-ExtraLight.ttf
+|   |   |   |   Mikhak-Light.ttf
+|   |   |   |   Mikhak-Medium.ttf
+|   |   |   |   Mikhak-Regular.ttf
+|   |   |   |   Mikhak-SemiBold.ttf
+|   |   |   |   Mikhak-Thin.ttf
+|   |   |   |   
+|   |   |   \---Mikhak
+|   |   |       +---Statics
+|   |   |       |   +---ttf
+|   |   |       |   |   |   Mikhak-Black.ttf
+|   |   |       |   |   |   Mikhak-Bold.ttf
+|   |   |       |   |   |   Mikhak-DS1-Black.ttf
+|   |   |       |   |   |   Mikhak-DS1-Bold.ttf
+|   |   |       |   |   |   Mikhak-DS1-ExtraBold.ttf
+|   |   |       |   |   |   Mikhak-DS1-ExtraLight.ttf
+|   |   |       |   |   |   Mikhak-DS1-Light.ttf
+|   |   |       |   |   |   Mikhak-DS1-Medium.ttf
+|   |   |       |   |   |   Mikhak-DS1-Regular.ttf
+|   |   |       |   |   |   Mikhak-DS1-SemiBold.ttf
+|   |   |       |   |   |   Mikhak-DS1-Thin.ttf
+|   |   |       |   |   |   Mikhak-DS2-Black.ttf
+|   |   |       |   |   |   Mikhak-DS2-Bold.ttf
+|   |   |       |   |   |   Mikhak-DS2-ExtraBold.ttf
+|   |   |       |   |   |   Mikhak-DS2-ExtraLight.ttf
+|   |   |       |   |   |   Mikhak-DS2-Light.ttf
+|   |   |       |   |   |   Mikhak-DS2-Medium.ttf
+|   |   |       |   |   |   Mikhak-DS2-Regular.ttf
+|   |   |       |   |   |   Mikhak-DS2-SemiBold.ttf
+|   |   |       |   |   |   Mikhak-DS2-Thin.ttf
+|   |   |       |   |   |   Mikhak-ExtraBold.ttf
+|   |   |       |   |   |   Mikhak-ExtraLight.ttf
+|   |   |       |   |   |   Mikhak-Light.ttf
+|   |   |       |   |   |   Mikhak-Medium.ttf
+|   |   |       |   |   |   Mikhak-Regular.ttf
+|   |   |       |   |   |   Mikhak-SemiBold.ttf
+|   |   |       |   |   |   Mikhak-Thin.ttf
+|   |   |       |   |   |   
+|   |   |       |   |   \---FD
+|   |   |       |   |           Mikhak-DS1-FD-Black.ttf
+|   |   |       |   |           Mikhak-DS1-FD-Bold.ttf
+|   |   |       |   |           Mikhak-DS1-FD-ExtraBold.ttf
+|   |   |       |   |           Mikhak-DS1-FD-ExtraLight.ttf
+|   |   |       |   |           Mikhak-DS1-FD-Light.ttf
+|   |   |       |   |           Mikhak-DS1-FD-Medium.ttf
+|   |   |       |   |           Mikhak-DS1-FD-Regular.ttf
+|   |   |       |   |           Mikhak-DS1-FD-SemiBold.ttf
+|   |   |       |   |           Mikhak-DS1-FD-Thin.ttf
+|   |   |       |   |           Mikhak-DS2-FD-Black.ttf
+|   |   |       |   |           Mikhak-DS2-FD-Bold.ttf
+|   |   |       |   |           Mikhak-DS2-FD-ExtraBold.ttf
+|   |   |       |   |           Mikhak-DS2-FD-ExtraLight.ttf
+|   |   |       |   |           Mikhak-DS2-FD-Light.ttf
+|   |   |       |   |           Mikhak-DS2-FD-Medium.ttf
+|   |   |       |   |           Mikhak-DS2-FD-Regular.ttf
+|   |   |       |   |           Mikhak-DS2-FD-SemiBold.ttf
+|   |   |       |   |           Mikhak-DS2-FD-Thin.ttf
+|   |   |       |   |           Mikhak-FD-Black.ttf
+|   |   |       |   |           Mikhak-FD-Bold.ttf
+|   |   |       |   |           Mikhak-FD-ExtraBold.ttf
+|   |   |       |   |           Mikhak-FD-ExtraLight.ttf
+|   |   |       |   |           Mikhak-FD-Light.ttf
+|   |   |       |   |           Mikhak-FD-Medium.ttf
+|   |   |       |   |           Mikhak-FD-Regular.ttf
+|   |   |       |   |           Mikhak-FD-SemiBold.ttf
+|   |   |       |   |           Mikhak-FD-Thin.ttf
+|   |   |       |   |           
+|   |   |       |   \---webfonts
+|   |   |       |       |   Mikhak-Black.woff2
+|   |   |       |       |   Mikhak-Bold.woff2
+|   |   |       |       |   Mikhak-DS1-Black.woff2
+|   |   |       |       |   Mikhak-DS1-Bold.woff2
+|   |   |       |       |   Mikhak-DS1-ExtraBold.woff2
+|   |   |       |       |   Mikhak-DS1-ExtraLight.woff2
+|   |   |       |       |   Mikhak-DS1-Light.woff2
+|   |   |       |       |   Mikhak-DS1-Medium.woff2
+|   |   |       |       |   Mikhak-DS1-Regular.woff2
+|   |   |       |       |   Mikhak-DS1-SemiBold.woff2
+|   |   |       |       |   Mikhak-DS1-Thin.woff2
+|   |   |       |       |   Mikhak-DS2-Black.woff2
+|   |   |       |       |   Mikhak-DS2-Bold.woff2
+|   |   |       |       |   Mikhak-DS2-ExtraBold.woff2
+|   |   |       |       |   Mikhak-DS2-ExtraLight.woff2
+|   |   |       |       |   Mikhak-DS2-Light.woff2
+|   |   |       |       |   Mikhak-DS2-Medium.woff2
+|   |   |       |       |   Mikhak-DS2-Regular.woff2
+|   |   |       |       |   Mikhak-DS2-SemiBold.woff2
+|   |   |       |       |   Mikhak-DS2-Thin.woff2
+|   |   |       |       |   Mikhak-ExtraBold.woff2
+|   |   |       |       |   Mikhak-ExtraLight.woff2
+|   |   |       |       |   Mikhak-Light.woff2
+|   |   |       |       |   Mikhak-Medium.woff2
+|   |   |       |       |   Mikhak-Regular.woff2
+|   |   |       |       |   Mikhak-SemiBold.woff2
+|   |   |       |       |   Mikhak-Thin.woff2
+|   |   |       |       |   
+|   |   |       |       \---FD
+|   |   |       |               Mikhak-DS1-FD-Black.woff2
+|   |   |       |               Mikhak-DS1-FD-Bold.woff2
+|   |   |       |               Mikhak-DS1-FD-ExtraBold.woff2
+|   |   |       |               Mikhak-DS1-FD-ExtraLight.woff2
+|   |   |       |               Mikhak-DS1-FD-Light.woff2
+|   |   |       |               Mikhak-DS1-FD-Medium.woff2
+|   |   |       |               Mikhak-DS1-FD-Regular.woff2
+|   |   |       |               Mikhak-DS1-FD-SemiBold.woff2
+|   |   |       |               Mikhak-DS1-FD-Thin.woff2
+|   |   |       |               Mikhak-DS2-FD-Black.woff2
+|   |   |       |               Mikhak-DS2-FD-Bold.woff2
+|   |   |       |               Mikhak-DS2-FD-ExtraBold.woff2
+|   |   |       |               Mikhak-DS2-FD-ExtraLight.woff2
+|   |   |       |               Mikhak-DS2-FD-Light.woff2
+|   |   |       |               Mikhak-DS2-FD-Medium.woff2
+|   |   |       |               Mikhak-DS2-FD-Regular.woff2
+|   |   |       |               Mikhak-DS2-FD-SemiBold.woff2
+|   |   |       |               Mikhak-DS2-FD-Thin.woff2
+|   |   |       |               Mikhak-FD-Black.woff2
+|   |   |       |               Mikhak-FD-Bold.woff2
+|   |   |       |               Mikhak-FD-ExtraBold.woff2
+|   |   |       |               Mikhak-FD-ExtraLight.woff2
+|   |   |       |               Mikhak-FD-Light.woff2
+|   |   |       |               Mikhak-FD-Medium.woff2
+|   |   |       |               Mikhak-FD-Regular.woff2
+|   |   |       |               Mikhak-FD-SemiBold.woff2
+|   |   |       |               Mikhak-FD-Thin.woff2
+|   |   |       |               
+|   |   |       \---Variable
+|   |   |               Mikhak-FD[DSTY,KSHD,wght].ttf
+|   |   |               Mikhak-FD[DSTY,KSHD,wght].woff2
+|   |   |               Mikhak[DSTY,KSHD,wght].ttf
+|   |   |               Mikhak[DSTY,KSHD,wght].woff2
+|   |   |               
+|   |   +---Sahel
+|   |   |   |   Sahel-Black-FD-WOL.eot
+|   |   |   |   Sahel-Black-FD-WOL.ttf
+|   |   |   |   Sahel-Black-FD-WOL.woff
+|   |   |   |   Sahel-Black-FD-WOL.woff2
+|   |   |   |   Sahel-Black-FD.eot
+|   |   |   |   Sahel-Black-FD.ttf
+|   |   |   |   Sahel-Black-FD.woff
+|   |   |   |   Sahel-Black-FD.woff2
+|   |   |   |   Sahel-Black-WOL.eot
+|   |   |   |   Sahel-Black-WOL.ttf
+|   |   |   |   Sahel-Black-WOL.woff
+|   |   |   |   Sahel-Black-WOL.woff2
+|   |   |   |   Sahel-Black.eot
+|   |   |   |   Sahel-Black.ttf
+|   |   |   |   Sahel-Black.woff
+|   |   |   |   Sahel-Black.woff2
+|   |   |   |   Sahel-Bold-FD-WOL.eot
+|   |   |   |   Sahel-Bold-FD-WOL.ttf
+|   |   |   |   Sahel-Bold-FD-WOL.woff
+|   |   |   |   Sahel-Bold-FD-WOL.woff2
+|   |   |   |   Sahel-Bold-FD.eot
+|   |   |   |   Sahel-Bold-FD.ttf
+|   |   |   |   Sahel-Bold-FD.woff
+|   |   |   |   Sahel-Bold-FD.woff2
+|   |   |   |   Sahel-Bold-WOL.eot
+|   |   |   |   Sahel-Bold-WOL.ttf
+|   |   |   |   Sahel-Bold-WOL.woff
+|   |   |   |   Sahel-Bold-WOL.woff2
+|   |   |   |   Sahel-Bold.eot
+|   |   |   |   Sahel-Bold.ttf
+|   |   |   |   Sahel-Bold.woff
+|   |   |   |   Sahel-Bold.woff2
+|   |   |   |   Sahel-FD-WOL.eot
+|   |   |   |   Sahel-FD-WOL.ttf
+|   |   |   |   Sahel-FD-WOL.woff
+|   |   |   |   Sahel-FD-WOL.woff2
+|   |   |   |   Sahel-FD.eot
+|   |   |   |   Sahel-FD.ttf
+|   |   |   |   Sahel-FD.woff
+|   |   |   |   Sahel-FD.woff2
+|   |   |   |   Sahel-Light-FD-WOL.eot
+|   |   |   |   Sahel-Light-FD-WOL.ttf
+|   |   |   |   Sahel-Light-FD-WOL.woff
+|   |   |   |   Sahel-Light-FD-WOL.woff2
+|   |   |   |   Sahel-Light-FD.eot
+|   |   |   |   Sahel-Light-FD.ttf
+|   |   |   |   Sahel-Light-FD.woff
+|   |   |   |   Sahel-Light-FD.woff2
+|   |   |   |   Sahel-Light-WOL.eot
+|   |   |   |   Sahel-Light-WOL.ttf
+|   |   |   |   Sahel-Light-WOL.woff
+|   |   |   |   Sahel-Light-WOL.woff2
+|   |   |   |   Sahel-Light.eot
+|   |   |   |   Sahel-Light.ttf
+|   |   |   |   Sahel-Light.woff
+|   |   |   |   Sahel-Light.woff2
+|   |   |   |   Sahel-SemiBold-FD-WOL.eot
+|   |   |   |   Sahel-SemiBold-FD-WOL.ttf
+|   |   |   |   Sahel-SemiBold-FD-WOL.woff
+|   |   |   |   Sahel-SemiBold-FD-WOL.woff2
+|   |   |   |   Sahel-SemiBold-FD.eot
+|   |   |   |   Sahel-SemiBold-FD.ttf
+|   |   |   |   Sahel-SemiBold-FD.woff
+|   |   |   |   Sahel-SemiBold-FD.woff2
+|   |   |   |   Sahel-SemiBold-WOL.eot
+|   |   |   |   Sahel-SemiBold-WOL.ttf
+|   |   |   |   Sahel-SemiBold-WOL.woff
+|   |   |   |   Sahel-SemiBold-WOL.woff2
+|   |   |   |   Sahel-SemiBold.eot
+|   |   |   |   Sahel-SemiBold.ttf
+|   |   |   |   Sahel-SemiBold.woff
+|   |   |   |   Sahel-SemiBold.woff2
+|   |   |   |   Sahel-VF.ttf
+|   |   |   |   Sahel-VF.woff2
+|   |   |   |   Sahel-WOL.eot
+|   |   |   |   Sahel-WOL.ttf
+|   |   |   |   Sahel-WOL.woff
+|   |   |   |   Sahel-WOL.woff2
+|   |   |   |   Sahel.eot
+|   |   |   |   Sahel.ttf
+|   |   |   |   Sahel.woff
+|   |   |   |   Sahel.woff2
+|   |   |   |   
+|   |   |   \---Sahel
+|   |   |       |   Sahel-Black.eot
+|   |   |       |   Sahel-Black.ttf
+|   |   |       |   Sahel-Black.woff
+|   |   |       |   Sahel-Black.woff2
+|   |   |       |   Sahel-Bold.eot
+|   |   |       |   Sahel-Bold.ttf
+|   |   |       |   Sahel-Bold.woff
+|   |   |       |   Sahel-Bold.woff2
+|   |   |       |   Sahel-Light.eot
+|   |   |       |   Sahel-Light.ttf
+|   |   |       |   Sahel-Light.woff
+|   |   |       |   Sahel-Light.woff2
+|   |   |       |   Sahel-SemiBold.eot
+|   |   |       |   Sahel-SemiBold.ttf
+|   |   |       |   Sahel-SemiBold.woff
+|   |   |       |   Sahel-SemiBold.woff2
+|   |   |       |   Sahel-VF.ttf
+|   |   |       |   Sahel-VF.woff2
+|   |   |       |   Sahel.eot
+|   |   |       |   Sahel.ttf
+|   |   |       |   Sahel.woff
+|   |   |       |   Sahel.woff2
+|   |   |       |   
+|   |   |       +---Farsi-Digits
+|   |   |       |       Sahel-Black-FD.eot
+|   |   |       |       Sahel-Black-FD.ttf
+|   |   |       |       Sahel-Black-FD.woff
+|   |   |       |       Sahel-Black-FD.woff2
+|   |   |       |       Sahel-Bold-FD.eot
+|   |   |       |       Sahel-Bold-FD.ttf
+|   |   |       |       Sahel-Bold-FD.woff
+|   |   |       |       Sahel-Bold-FD.woff2
+|   |   |       |       Sahel-FD.eot
+|   |   |       |       Sahel-FD.ttf
+|   |   |       |       Sahel-FD.woff
+|   |   |       |       Sahel-FD.woff2
+|   |   |       |       Sahel-Light-FD.eot
+|   |   |       |       Sahel-Light-FD.ttf
+|   |   |       |       Sahel-Light-FD.woff
+|   |   |       |       Sahel-Light-FD.woff2
+|   |   |       |       Sahel-SemiBold-FD.eot
+|   |   |       |       Sahel-SemiBold-FD.ttf
+|   |   |       |       Sahel-SemiBold-FD.woff
+|   |   |       |       Sahel-SemiBold-FD.woff2
+|   |   |       |       
+|   |   |       +---Farsi-Digits-Without-Latin
+|   |   |       |       Sahel-Black-FD-WOL.eot
+|   |   |       |       Sahel-Black-FD-WOL.ttf
+|   |   |       |       Sahel-Black-FD-WOL.woff
+|   |   |       |       Sahel-Black-FD-WOL.woff2
+|   |   |       |       Sahel-Bold-FD-WOL.eot
+|   |   |       |       Sahel-Bold-FD-WOL.ttf
+|   |   |       |       Sahel-Bold-FD-WOL.woff
+|   |   |       |       Sahel-Bold-FD-WOL.woff2
+|   |   |       |       Sahel-FD-WOL.eot
+|   |   |       |       Sahel-FD-WOL.ttf
+|   |   |       |       Sahel-FD-WOL.woff
+|   |   |       |       Sahel-FD-WOL.woff2
+|   |   |       |       Sahel-Light-FD-WOL.eot
+|   |   |       |       Sahel-Light-FD-WOL.ttf
+|   |   |       |       Sahel-Light-FD-WOL.woff
+|   |   |       |       Sahel-Light-FD-WOL.woff2
+|   |   |       |       Sahel-SemiBold-FD-WOL.eot
+|   |   |       |       Sahel-SemiBold-FD-WOL.ttf
+|   |   |       |       Sahel-SemiBold-FD-WOL.woff
+|   |   |       |       Sahel-SemiBold-FD-WOL.woff2
+|   |   |       |       
+|   |   |       \---Without-Latin
+|   |   |               Sahel-Black-WOL.eot
+|   |   |               Sahel-Black-WOL.ttf
+|   |   |               Sahel-Black-WOL.woff
+|   |   |               Sahel-Black-WOL.woff2
+|   |   |               Sahel-Bold-WOL.eot
+|   |   |               Sahel-Bold-WOL.ttf
+|   |   |               Sahel-Bold-WOL.woff
+|   |   |               Sahel-Bold-WOL.woff2
+|   |   |               Sahel-Light-WOL.eot
+|   |   |               Sahel-Light-WOL.ttf
+|   |   |               Sahel-Light-WOL.woff
+|   |   |               Sahel-Light-WOL.woff2
+|   |   |               Sahel-SemiBold-WOL.eot
+|   |   |               Sahel-SemiBold-WOL.ttf
+|   |   |               Sahel-SemiBold-WOL.woff
+|   |   |               Sahel-SemiBold-WOL.woff2
+|   |   |               Sahel-WOL.eot
+|   |   |               Sahel-WOL.ttf
+|   |   |               Sahel-WOL.woff
+|   |   |               Sahel-WOL.woff2
+|   |   |               
+|   |   +---Samim
+|   |   |   |   Samim-Bold-FD-WOL.eot
+|   |   |   |   Samim-Bold-FD-WOL.ttf
+|   |   |   |   Samim-Bold-FD-WOL.woff
+|   |   |   |   Samim-Bold-FD-WOL.woff2
+|   |   |   |   Samim-Bold-FD.eot
+|   |   |   |   Samim-Bold-FD.ttf
+|   |   |   |   Samim-Bold-FD.woff
+|   |   |   |   Samim-Bold-FD.woff2
+|   |   |   |   Samim-Bold-WOL.eot
+|   |   |   |   Samim-Bold-WOL.ttf
+|   |   |   |   Samim-Bold-WOL.woff
+|   |   |   |   Samim-Bold-WOL.woff2
+|   |   |   |   Samim-Bold.eot
+|   |   |   |   Samim-Bold.ttf
+|   |   |   |   Samim-Bold.woff
+|   |   |   |   Samim-Bold.woff2
+|   |   |   |   Samim-FD-WOL.eot
+|   |   |   |   Samim-FD-WOL.ttf
+|   |   |   |   Samim-FD-WOL.woff
+|   |   |   |   Samim-FD-WOL.woff2
+|   |   |   |   Samim-FD.eot
+|   |   |   |   Samim-FD.ttf
+|   |   |   |   Samim-FD.woff
+|   |   |   |   Samim-FD.woff2
+|   |   |   |   Samim-Medium-FD-WOL.eot
+|   |   |   |   Samim-Medium-FD-WOL.ttf
+|   |   |   |   Samim-Medium-FD-WOL.woff
+|   |   |   |   Samim-Medium-FD-WOL.woff2
+|   |   |   |   Samim-Medium-FD.eot
+|   |   |   |   Samim-Medium-FD.ttf
+|   |   |   |   Samim-Medium-FD.woff
+|   |   |   |   Samim-Medium-FD.woff2
+|   |   |   |   Samim-Medium-WOL.eot
+|   |   |   |   Samim-Medium-WOL.ttf
+|   |   |   |   Samim-Medium-WOL.woff
+|   |   |   |   Samim-Medium-WOL.woff2
+|   |   |   |   Samim-Medium.eot
+|   |   |   |   Samim-Medium.ttf
+|   |   |   |   Samim-Medium.woff
+|   |   |   |   Samim-Medium.woff2
+|   |   |   |   Samim-WOL.eot
+|   |   |   |   Samim-WOL.ttf
+|   |   |   |   Samim-WOL.woff
+|   |   |   |   Samim-WOL.woff2
+|   |   |   |   Samim.eot
+|   |   |   |   Samim.ttf
+|   |   |   |   Samim.woff
+|   |   |   |   Samim.woff2
+|   |   |   |   
+|   |   |   \---Samim
+|   |   |       |   Samim-Bold.eot
+|   |   |       |   Samim-Bold.ttf
+|   |   |       |   Samim-Bold.woff
+|   |   |       |   Samim-Bold.woff2
+|   |   |       |   Samim-Medium.eot
+|   |   |       |   Samim-Medium.ttf
+|   |   |       |   Samim-Medium.woff
+|   |   |       |   Samim-Medium.woff2
+|   |   |       |   Samim.eot
+|   |   |       |   Samim.ttf
+|   |   |       |   Samim.woff
+|   |   |       |   Samim.woff2
+|   |   |       |   
+|   |   |       +---Farsi-Digits
+|   |   |       |       Samim-Bold-FD.eot
+|   |   |       |       Samim-Bold-FD.ttf
+|   |   |       |       Samim-Bold-FD.woff
+|   |   |       |       Samim-Bold-FD.woff2
+|   |   |       |       Samim-FD.eot
+|   |   |       |       Samim-FD.ttf
+|   |   |       |       Samim-FD.woff
+|   |   |       |       Samim-FD.woff2
+|   |   |       |       Samim-Medium-FD.eot
+|   |   |       |       Samim-Medium-FD.ttf
+|   |   |       |       Samim-Medium-FD.woff
+|   |   |       |       Samim-Medium-FD.woff2
+|   |   |       |       
+|   |   |       +---Farsi-Digits-Without-Latin
+|   |   |       |       Samim-Bold-FD-WOL.eot
+|   |   |       |       Samim-Bold-FD-WOL.ttf
+|   |   |       |       Samim-Bold-FD-WOL.woff
+|   |   |       |       Samim-Bold-FD-WOL.woff2
+|   |   |       |       Samim-FD-WOL.eot
+|   |   |       |       Samim-FD-WOL.ttf
+|   |   |       |       Samim-FD-WOL.woff
+|   |   |       |       Samim-FD-WOL.woff2
+|   |   |       |       Samim-Medium-FD-WOL.eot
+|   |   |       |       Samim-Medium-FD-WOL.ttf
+|   |   |       |       Samim-Medium-FD-WOL.woff
+|   |   |       |       Samim-Medium-FD-WOL.woff2
+|   |   |       |       
+|   |   |       \---Without-Latin
+|   |   |               Samim-Bold-WOL.eot
+|   |   |               Samim-Bold-WOL.ttf
+|   |   |               Samim-Bold-WOL.woff
+|   |   |               Samim-Bold-WOL.woff2
+|   |   |               Samim-Medium-WOL.eot
+|   |   |               Samim-Medium-WOL.ttf
+|   |   |               Samim-Medium-WOL.woff
+|   |   |               Samim-Medium-WOL.woff2
+|   |   |               Samim-WOL.eot
+|   |   |               Samim-WOL.ttf
+|   |   |               Samim-WOL.woff
+|   |   |               Samim-WOL.woff2
+|   |   |               
+|   |   +---Shabnam
+|   |   |   |   Shabnam-Bold.eot
+|   |   |   |   Shabnam-Bold.ttf
+|   |   |   |   Shabnam-Bold.woff
+|   |   |   |   Shabnam-Bold.woff2
+|   |   |   |   Shabnam-Light.eot
+|   |   |   |   Shabnam-Light.ttf
+|   |   |   |   Shabnam-Light.woff
+|   |   |   |   Shabnam-Light.woff2
+|   |   |   |   Shabnam-Medium.eot
+|   |   |   |   Shabnam-Medium.ttf
+|   |   |   |   Shabnam-Medium.woff
+|   |   |   |   Shabnam-Medium.woff2
+|   |   |   |   Shabnam-Thin.eot
+|   |   |   |   Shabnam-Thin.ttf
+|   |   |   |   Shabnam-Thin.woff
+|   |   |   |   Shabnam-Thin.woff2
+|   |   |   |   Shabnam.eot
+|   |   |   |   Shabnam.ttf
+|   |   |   |   Shabnam.woff
+|   |   |   |   Shabnam.woff2
+|   |   |   |   
+|   |   |   \---shabnam
+|   |   |       |   Shabnam-Bold.eot
+|   |   |       |   Shabnam-Bold.ttf
+|   |   |       |   Shabnam-Bold.woff
+|   |   |       |   Shabnam-Bold.woff2
+|   |   |       |   Shabnam-Light.eot
+|   |   |       |   Shabnam-Light.ttf
+|   |   |       |   Shabnam-Light.woff
+|   |   |       |   Shabnam-Light.woff2
+|   |   |       |   Shabnam-Medium.eot
+|   |   |       |   Shabnam-Medium.ttf
+|   |   |       |   Shabnam-Medium.woff
+|   |   |       |   Shabnam-Medium.woff2
+|   |   |       |   Shabnam-Thin.eot
+|   |   |       |   Shabnam-Thin.ttf
+|   |   |       |   Shabnam-Thin.woff
+|   |   |       |   Shabnam-Thin.woff2
+|   |   |       |   Shabnam.eot
+|   |   |       |   Shabnam.ttf
+|   |   |       |   Shabnam.woff
+|   |   |       |   Shabnam.woff2
+|   |   |       |   
+|   |   |       +---Farsi-Digits
+|   |   |       |       Shabnam-Bold-FD.eot
+|   |   |       |       Shabnam-Bold-FD.ttf
+|   |   |       |       Shabnam-Bold-FD.woff
+|   |   |       |       Shabnam-Bold-FD.woff2
+|   |   |       |       Shabnam-FD.eot
+|   |   |       |       Shabnam-FD.ttf
+|   |   |       |       Shabnam-FD.woff
+|   |   |       |       Shabnam-FD.woff2
+|   |   |       |       Shabnam-Light-FD.eot
+|   |   |       |       Shabnam-Light-FD.ttf
+|   |   |       |       Shabnam-Light-FD.woff
+|   |   |       |       Shabnam-Light-FD.woff2
+|   |   |       |       Shabnam-Medium-FD.eot
+|   |   |       |       Shabnam-Medium-FD.ttf
+|   |   |       |       Shabnam-Medium-FD.woff
+|   |   |       |       Shabnam-Medium-FD.woff2
+|   |   |       |       Shabnam-Thin-FD.eot
+|   |   |       |       Shabnam-Thin-FD.ttf
+|   |   |       |       Shabnam-Thin-FD.woff
+|   |   |       |       Shabnam-Thin-FD.woff2
+|   |   |       |       
+|   |   |       +---Farsi-Digits-Without-Latin
+|   |   |       |       Shabnam-Bold-FD-WOL.eot
+|   |   |       |       Shabnam-Bold-FD-WOL.ttf
+|   |   |       |       Shabnam-Bold-FD-WOL.woff
+|   |   |       |       Shabnam-Bold-FD-WOL.woff2
+|   |   |       |       Shabnam-FD-WOL.eot
+|   |   |       |       Shabnam-FD-WOL.ttf
+|   |   |       |       Shabnam-FD-WOL.woff
+|   |   |       |       Shabnam-FD-WOL.woff2
+|   |   |       |       Shabnam-Light-FD-WOL.eot
+|   |   |       |       Shabnam-Light-FD-WOL.ttf
+|   |   |       |       Shabnam-Light-FD-WOL.woff
+|   |   |       |       Shabnam-Light-FD-WOL.woff2
+|   |   |       |       Shabnam-Medium-FD-WOL.eot
+|   |   |       |       Shabnam-Medium-FD-WOL.ttf
+|   |   |       |       Shabnam-Medium-FD-WOL.woff
+|   |   |       |       Shabnam-Medium-FD-WOL.woff2
+|   |   |       |       Shabnam-Thin-FD-WOL.eot
+|   |   |       |       Shabnam-Thin-FD-WOL.ttf
+|   |   |       |       Shabnam-Thin-FD-WOL.woff
+|   |   |       |       Shabnam-Thin-FD-WOL.woff2
+|   |   |       |       
+|   |   |       \---Without-Latin
+|   |   |               Shabnam-Bold-WOL.eot
+|   |   |               Shabnam-Bold-WOL.ttf
+|   |   |               Shabnam-Bold-WOL.woff
+|   |   |               Shabnam-Bold-WOL.woff2
+|   |   |               Shabnam-Light-WOL.eot
+|   |   |               Shabnam-Light-WOL.ttf
+|   |   |               Shabnam-Light-WOL.woff
+|   |   |               Shabnam-Light-WOL.woff2
+|   |   |               Shabnam-Medium-WOL.eot
+|   |   |               Shabnam-Medium-WOL.ttf
+|   |   |               Shabnam-Medium-WOL.woff
+|   |   |               Shabnam-Medium-WOL.woff2
+|   |   |               Shabnam-Thin-WOL.eot
+|   |   |               Shabnam-Thin-WOL.ttf
+|   |   |               Shabnam-Thin-WOL.woff
+|   |   |               Shabnam-Thin-WOL.woff2
+|   |   |               Shabnam-WOL.eot
+|   |   |               Shabnam-WOL.ttf
+|   |   |               Shabnam-WOL.woff
+|   |   |               Shabnam-WOL.woff2
+|   |   |               
+|   |   +---tanha
+|   |   |   |   Tanha-FD-WOL.eot
+|   |   |   |   Tanha-FD-WOL.ttf
+|   |   |   |   Tanha-FD-WOL.woff
+|   |   |   |   Tanha-FD-WOL.woff2
+|   |   |   |   Tanha-FD.eot
+|   |   |   |   Tanha-FD.ttf
+|   |   |   |   Tanha-FD.woff
+|   |   |   |   Tanha-FD.woff2
+|   |   |   |   Tanha-WOL.eot
+|   |   |   |   Tanha-WOL.ttf
+|   |   |   |   Tanha-WOL.woff
+|   |   |   |   Tanha-WOL.woff2
+|   |   |   |   Tanha.eot
+|   |   |   |   Tanha.ttf
+|   |   |   |   Tanha.woff
+|   |   |   |   Tanha.woff2
+|   |   |   |   
+|   |   |   \---tanha
+|   |   |       |   Tanha-FD-WOL.eot
+|   |   |       |   Tanha-FD-WOL.ttf
+|   |   |       |   Tanha-FD-WOL.woff
+|   |   |       |   Tanha-FD-WOL.woff2
+|   |   |       |   Tanha-FD.eot
+|   |   |       |   Tanha-FD.ttf
+|   |   |       |   Tanha-FD.woff
+|   |   |       |   Tanha-FD.woff2
+|   |   |       |   Tanha-WOL.eot
+|   |   |       |   Tanha-WOL.ttf
+|   |   |       |   Tanha-WOL.woff
+|   |   |       |   Tanha-WOL.woff2
+|   |   |       |   Tanha.eot
+|   |   |       |   Tanha.ttf
+|   |   |       |   Tanha.woff
+|   |   |       |   Tanha.woff2
+|   |   |       |   
+|   |   |       +---Farsi-Digits
+|   |   |       |       Tanha-FD.eot
+|   |   |       |       Tanha-FD.ttf
+|   |   |       |       Tanha-FD.woff
+|   |   |       |       Tanha-FD.woff2
+|   |   |       |       
+|   |   |       +---Farsi-Digits-Without-Latin
+|   |   |       |       Tanha-FD-WOL.eot
+|   |   |       |       Tanha-FD-WOL.ttf
+|   |   |       |       Tanha-FD-WOL.woff
+|   |   |       |       Tanha-FD-WOL.woff2
+|   |   |       |       
+|   |   |       \---Without-Latin
+|   |   |               Tanha-WOL.eot
+|   |   |               Tanha-WOL.ttf
+|   |   |               Tanha-WOL.woff
+|   |   |               Tanha-WOL.woff2
+|   |   |               
+|   |   +---Vazir
+|   |   |   |   CHANGELOG.md
+|   |   |   |   LICENSE
+|   |   |   |   README.md
+|   |   |   |   Vazir-Bold.eot
+|   |   |   |   Vazir-Bold.ttf
+|   |   |   |   Vazir-Bold.woff
+|   |   |   |   Vazir-Bold.woff2
+|   |   |   |   Vazir-Light.eot
+|   |   |   |   Vazir-Light.ttf
+|   |   |   |   Vazir-Light.woff
+|   |   |   |   Vazir-Light.woff2
+|   |   |   |   Vazir-Medium.eot
+|   |   |   |   Vazir-Medium.ttf
+|   |   |   |   Vazir-Medium.woff
+|   |   |   |   Vazir-Medium.woff2
+|   |   |   |   Vazir-Thin.eot
+|   |   |   |   Vazir-Thin.ttf
+|   |   |   |   Vazir-Thin.woff
+|   |   |   |   Vazir-Thin.woff2
+|   |   |   |   Vazir.eot
+|   |   |   |   Vazir.ttf
+|   |   |   |   Vazir.woff
+|   |   |   |   Vazir.woff2
+|   |   |   |   
+|   |   |   \---Farsi-Digits-Without-Latin
+|   |   |           Vazir-Bold-FD-WOL.eot
+|   |   |           Vazir-Bold-FD-WOL.ttf
+|   |   |           Vazir-Bold-FD-WOL.woff
+|   |   |           Vazir-Bold-FD-WOL.woff2
+|   |   |           Vazir-FD-WOL.eot
+|   |   |           Vazir-FD-WOL.ttf
+|   |   |           Vazir-FD-WOL.woff
+|   |   |           Vazir-FD-WOL.woff2
+|   |   |           Vazir-Light-FD-WOL.eot
+|   |   |           Vazir-Light-FD-WOL.ttf
+|   |   |           Vazir-Light-FD-WOL.woff
+|   |   |           Vazir-Light-FD-WOL.woff2
+|   |   |           Vazir-Medium-FD-WOL.eot
+|   |   |           Vazir-Medium-FD-WOL.ttf
+|   |   |           Vazir-Medium-FD-WOL.woff
+|   |   |           Vazir-Medium-FD-WOL.woff2
+|   |   |           Vazir-Thin-FD-WOL.eot
+|   |   |           Vazir-Thin-FD-WOL.ttf
+|   |   |           Vazir-Thin-FD-WOL.woff
+|   |   |           Vazir-Thin-FD-WOL.woff2
+|   |   |           
+|   |   \---????
+|   |           B-Koodak.zip
+|   |           danstevis.zip
+|   |           Lalezar.zip
+|   |           Mikhak.zip
+|   |           Parastoo.zip
+|   |           Sahel.zip
+|   |           Samim.zip
+|   |           Shabnam.zip
+|   |           tanha.zip
+|   |           
+|   +---icons
+|   |       assessment.svg
+|   |       attach.svg
+|   |       branch.svg
+|   |       Clock.svg
+|   |       Close.svg
+|   |       Code.svg
+|   |       Color.svg
+|   |       Copy.svg
+|   |       Exit-Fullscreen.svg
+|   |       File-down.svg
+|   |       Fullscreen.svg
+|   |       Minimize.svg
+|   |       Reprocessing.svg
+|   |       Send.svg
+|   |       Settings.svg
+|   |       
+|   +---icon_png
+|   |       c++.png
+|   |       C.png
+|   |       chatgpt.png
+|   |       claude.png
+|   |       deepseek.png
+|   |       gemin.png
+|   |       Gemma.png
+|   |       grok.png
+|   |       html.png
+|   |       java.png
+|   |       javascript.png
+|   |       python.png
+|   |       qwen.png
+|   |       rust.png
+|   |       
+|   +---logo
+|   |       logo.ico
+|   |       logo.png
+|   |       
+|   +---questions
+|   |       c.json
+|   |       cpp.json
+|   |       docker.json
+|   |       git.json
+|   |       github.json
+|   |       html_css.json
+|   |       java.json
+|   |       javascript.json
+|   |       python.json
+|   |       rust.json
+|   |       
+|   \---web-fonts
+|       +---B-Koodak
+|       |       B Koodak Bold_0.ttf
+|       |       B Koodak Outline_0.ttf
+|       |       
+|       +---danstevis
+|       |       danstevis.otf
+|       |       
+|       +---Lalezar
+|       |       Lalezar-Regular.otf
+|       |       Lalezar-Regular.ttf
+|       |       
+|       +---Mikhak
+|       |       Mikhak-Black.ttf
+|       |       Mikhak-Bold.ttf
+|       |       Mikhak-DS1-Black.ttf
+|       |       Mikhak-DS1-Bold.ttf
+|       |       Mikhak-DS1-ExtraBold.ttf
+|       |       Mikhak-DS1-ExtraLight.ttf
+|       |       Mikhak-DS1-FD-Black.ttf
+|       |       Mikhak-DS1-FD-Bold.ttf
+|       |       Mikhak-DS1-FD-ExtraBold.ttf
+|       |       Mikhak-DS1-FD-ExtraLight.ttf
+|       |       Mikhak-DS1-FD-Light.ttf
+|       |       Mikhak-DS1-FD-Medium.ttf
+|       |       Mikhak-DS1-FD-Regular.ttf
+|       |       Mikhak-DS1-FD-SemiBold.ttf
+|       |       Mikhak-DS1-FD-Thin.ttf
+|       |       Mikhak-DS1-Light.ttf
+|       |       Mikhak-DS1-Medium.ttf
+|       |       Mikhak-DS1-Regular.ttf
+|       |       Mikhak-DS1-SemiBold.ttf
+|       |       Mikhak-DS1-Thin.ttf
+|       |       Mikhak-DS2-Black.ttf
+|       |       Mikhak-DS2-Bold.ttf
+|       |       Mikhak-DS2-ExtraBold.ttf
+|       |       Mikhak-DS2-ExtraLight.ttf
+|       |       Mikhak-DS2-FD-Black.ttf
+|       |       Mikhak-DS2-FD-Bold.ttf
+|       |       Mikhak-DS2-FD-ExtraBold.ttf
+|       |       Mikhak-DS2-FD-ExtraLight.ttf
+|       |       Mikhak-DS2-FD-Light.ttf
+|       |       Mikhak-DS2-FD-Medium.ttf
+|       |       Mikhak-DS2-FD-Regular.ttf
+|       |       Mikhak-DS2-FD-SemiBold.ttf
+|       |       Mikhak-DS2-FD-Thin.ttf
+|       |       Mikhak-DS2-Light.ttf
+|       |       Mikhak-DS2-Medium.ttf
+|       |       Mikhak-DS2-Regular.ttf
+|       |       Mikhak-DS2-SemiBold.ttf
+|       |       Mikhak-DS2-Thin.ttf
+|       |       Mikhak-ExtraBold.ttf
+|       |       Mikhak-ExtraLight.ttf
+|       |       Mikhak-FD-Black.ttf
+|       |       Mikhak-FD-Bold.ttf
+|       |       Mikhak-FD-ExtraBold.ttf
+|       |       Mikhak-FD-ExtraLight.ttf
+|       |       Mikhak-FD-Light.ttf
+|       |       Mikhak-FD-Medium.ttf
+|       |       Mikhak-FD-Regular.ttf
+|       |       Mikhak-FD-SemiBold.ttf
+|       |       Mikhak-FD-Thin.ttf
+|       |       Mikhak-Light.ttf
+|       |       Mikhak-Medium.ttf
+|       |       Mikhak-Regular.ttf
+|       |       Mikhak-SemiBold.ttf
+|       |       Mikhak-Thin.ttf
+|       |       
+|       +---Parastoo
+|       |   |   Parastoo-Print-Bold-FD-WOL.ttf
+|       |   |   Parastoo-Print-Bold-FD.ttf
+|       |   |   Parastoo-Print-Bold-WOL.ttf
+|       |   |   Parastoo-Print-Bold.ttf
+|       |   |   Parastoo-Print-FD-WOL.ttf
+|       |   |   Parastoo-Print-FD.ttf
+|       |   |   Parastoo-Print-WOL.ttf
+|       |   |   Parastoo-Print.ttf
+|       |   |   
+|       |   \---print
+|       |       |   Parastoo-Print-Bold.ttf
+|       |       |   Parastoo-Print.ttf
+|       |       |   
+|       |       +---Farsi-Digits
+|       |       |       Parastoo-Print-Bold-FD.ttf
+|       |       |       Parastoo-Print-FD.ttf
+|       |       |       
+|       |       +---Farsi-Digits-Without-Latin
+|       |       |       Parastoo-Print-Bold-FD-WOL.ttf
+|       |       |       Parastoo-Print-FD-WOL.ttf
+|       |       |       
+|       |       \---Without-Latin
+|       |               Parastoo-Print-Bold-WOL.ttf
+|       |               Parastoo-Print-WOL.ttf
+|       |               
+|       +---Sahel
+|       |       Sahel-Black.ttf
+|       |       Sahel-Black.woff
+|       |       Sahel-Bold.ttf
+|       |       Sahel-Light.ttf
+|       |       Sahel-SemiBold.ttf
+|       |       Sahel-VF.ttf
+|       |       Sahel.ttf
+|       |       
+|       +---Samim
+|       |       Samim-Bold-FD-WOL.ttf
+|       |       Samim-Bold-FD.ttf
+|       |       Samim-Bold-WOL.ttf
+|       |       Samim-Bold.ttf
+|       |       Samim-FD-WOL.ttf
+|       |       Samim-FD.ttf
+|       |       Samim-Medium-FD-WOL.ttf
+|       |       Samim-Medium-FD.ttf
+|       |       Samim-Medium-WOL.ttf
+|       |       Samim-Medium.ttf
+|       |       Samim-WOL.ttf
+|       |       Samim.ttf
+|       |       
+|       +---Shabnam
+|       |       Shabnam-Bold-FD-WOL.ttf
+|       |       Shabnam-Bold-FD.ttf
+|       |       Shabnam-Bold-WOL.ttf
+|       |       Shabnam-Bold.ttf
+|       |       Shabnam-FD-WOL.ttf
+|       |       Shabnam-FD.ttf
+|       |       Shabnam-Light-FD-WOL.ttf
+|       |       Shabnam-Light-FD.ttf
+|       |       Shabnam-Light-WOL.ttf
+|       |       Shabnam-Light.ttf
+|       |       Shabnam-Medium-FD-WOL.ttf
+|       |       Shabnam-Medium-FD.ttf
+|       |       Shabnam-Medium-WOL.ttf
+|       |       Shabnam-Medium.ttf
+|       |       Shabnam-Thin-FD-WOL.ttf
+|       |       Shabnam-Thin-FD.ttf
+|       |       Shabnam-Thin-WOL.ttf
+|       |       Shabnam-Thin.ttf
+|       |       Shabnam-WOL.ttf
+|       |       Shabnam.ttf
+|       |       
+|       \---tanha
+|               Tanha-FD-WOL.ttf
+|               Tanha-FD.ttf
+|               Tanha-WOL.ttf
+|               Tanha.ttf
+|               
++---scripts
+|       build_update_zip.py
+|       
++---ui
+|   |   animations.py
+|   |   assessment_panel.py
+|   |   chat_panel.py
+|   |   onboarding.py
+|   |   plugins_panel.py
+|   |   search_dialog.py
+|   |   settings_panel.py
+|   |   sidebar_panel.py
+|   |   splash_screen.py
+|   |   toast.py
+|   |   update_panel.py
+|   |   web_engine.py
+|   |   widgets.py
+|   |   
+|   \---__pycache__
+|           animations.cpython-313.pyc
+|           assessment_panel.cpython-313.pyc
+|           chat_panel.cpython-313.pyc
+|           onboarding.cpython-313.pyc
+|           plugins_panel.cpython-313.pyc
+|           search_dialog.cpython-313.pyc
+|           settings_panel.cpython-313.pyc
+|           sidebar_panel.cpython-313.pyc
+|           splash_screen.cpython-313.pyc
+|           toast.cpython-313.pyc
+|           update_panel.cpython-313.pyc
+|           web_engine.cpython-313.pyc
+|           widgets.cpython-313.pyc
+|           
+\---utils
+    |   file_processor.py
+    |   font_installer.py
+    |   font_manager.py
+    |   icon_converter.py
+    |   notification_manager.py
+    |   pdf_exporter.py
+    |   search_tool.py
+    |   shortcut.py
+    |   shortcut_manager.py
+    |   template.py
+    |   
+    \---__pycache__
+            file_processor.cpython-313.pyc
+            font_manager.cpython-313.pyc
+            icon_converter.cpython-313.pyc
+            notification_manager.cpython-313.pyc
+            pdf_exporter.cpython-313.pyc
+            search_tool.cpython-313.pyc
+            shortcut.cpython-313.pyc
+            shortcut_manager.cpython-313.pyc
+            template.cpython-313.pyc
+            

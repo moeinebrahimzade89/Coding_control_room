@@ -8,6 +8,7 @@
 پشتیبانی از پین کردن گفتگوها (Pin / Unpin Chats: is_pinned, pinned_at, set_chat_pinned, toggle_chat_pin)،
 موتور جستجوی پیشرفته و فیلتردار گفتگوها (Advanced Search: _normalize_search_text, search_chats, get_search_filter_options)،
 پشتیبانی از ویرایش پیام کاربر و بازتولید پاسخ (Edit & Resend: شناسه پایدار پیام، get_trailing_messages_info، update_user_message_and_truncate)،
+پشتیبانی از پوشه خروجی مشترک PDF و Markdown (با حفظ کامل کلید `pdf_export_path`) و استخراج وضعیت چک‌لیست پیام‌ها از دیتابیس،
 وضعیت و تنظیمات ایزوله افزونه‌های پایتونی (plugins_state, plugin_settings, crash_guard_loading_plugin)،
 آماده‌سازی ایمن دیتابیس برای به‌روزرسانی آفلاین (`prepare_for_update` با WAL checkpoint و آزادسازی قفل فایل)
 و تنظیمات برنامه در دیتابیس SQLite برای سرعت و کارایی بالا.
@@ -48,6 +49,9 @@ USER_MEMORY_UPDATED_AT_KEY = "user_memory_updated_at"
 
 # کلید محافظ حلقه کرش استارتاپ برای سیستم افزونه‌های پایتونی در جدول settings
 CRASH_GUARD_LOADING_PLUGIN_KEY = "crash_guard_loading_plugin"
+
+# کلید مشترک و سازگار با نسخه‌های قبلی برای مسیر پوشه ذخیره خروجی‌ها (PDF و Markdown)
+EXPORT_DIR_SETTING_KEY = "pdf_export_path"
 
 # کش داخلی برای نگهداری نگاشت نام نمایشی فونت‌ها به نام فنی آن‌ها در سیستم‌عامل
 _FONT_MAP = {"سیستم (پیش‌فرض)": "Segoe UI"}
@@ -378,6 +382,28 @@ def set_theme_settings(theme_mode: str, accent_color: str) -> None:
     """تم و رنگ مکمل برنامه را ذخیره می‌کند."""
     set_setting("theme_mode", theme_mode)
     set_setting("accent_color", accent_color)
+
+
+# --- توابع کمکی برای مدیریت پوشه مشترک خروجی‌ها (PDF و Markdown) ---
+
+def get_export_dir() -> str:
+    """
+    خواندن مسیر پوشه مشترک ذخیره فایل‌های خروجی (PDF و Markdown) از جدول settings.
+    از همان کلید `pdf_export_path` استفاده می‌کند تا تنظیمات کاربران فعلی بدون تغییر حفظ شود.
+    """
+    return get_setting(EXPORT_DIR_SETTING_KEY, "").strip()
+
+
+def set_export_dir(dir_path: str) -> None:
+    """
+    ذخیره مسیر پوشه مشترک ذخیره فایل‌های خروجی (PDF و Markdown) تحت کلید `pdf_export_path`.
+    """
+    set_setting(EXPORT_DIR_SETTING_KEY, str(dir_path or "").strip())
+
+
+# نام‌های معادل جهت سازگاری کامل با کدهای موجود
+get_pdf_export_path = get_export_dir
+set_pdf_export_path = set_export_dir
 
 
 # ===================================================================
@@ -2172,6 +2198,77 @@ def get_message_ui_state(chat_id: str, msg_idx: int) -> dict:
         state = messages[msg_idx].get("ui_state", {})
         return state if isinstance(state, dict) else {}
     return {}
+
+
+def get_message_ui_data(chat_id: str, msg_idx: int) -> dict:
+    """
+    خواندن ساختار داده‌های Generative UI یک پیام خاص (از جمله چک‌لیست، کارت‌ها و درخت معماری)
+    از داخل رکورد پیام در دیتابیس SQLite.
+    """
+    chat = get_chat_by_id(chat_id)
+    if not chat:
+        return {}
+    messages = chat.get("messages", [])
+    if 0 <= msg_idx < len(messages):
+        ui_data = messages[msg_idx].get("ui_data", {})
+        return ui_data if isinstance(ui_data, dict) else {}
+    return {}
+
+
+def get_message_checklist_items(chat_id: str, msg_idx: int) -> List[Dict[str, Any]]:
+    """
+    استخراج فهرست استاندارد آیتم‌های چک‌لیست یک پیام به همراه وضعیت دقیق تیک‌خوردگی (`checked`)
+    از ترکیب `ui_data["checklist"]` و `ui_state["checked_tasks"]` ذخیره‌شده در SQLite
+    جهت استفاده مستقیم در خروجی مارک‌داون غنی‌شده (`.md`).
+    """
+    chat = get_chat_by_id(chat_id)
+    if not chat:
+        return []
+    messages = chat.get("messages", [])
+    if msg_idx < 0 or msg_idx >= len(messages):
+        return []
+
+    msg = messages[msg_idx]
+    if not isinstance(msg, dict):
+        return []
+
+    ui_data = msg.get("ui_data", {})
+    if not isinstance(ui_data, dict):
+        return []
+
+    raw_checklist = ui_data.get("checklist", [])
+    if not isinstance(raw_checklist, list) or not raw_checklist:
+        return []
+
+    ui_state = msg.get("ui_state", {})
+    if not isinstance(ui_state, dict):
+        ui_state = {}
+
+    has_saved_state = "checked_tasks" in ui_state and isinstance(ui_state.get("checked_tasks"), list)
+    checked_ids = {str(cid) for cid in ui_state.get("checked_tasks", []) if cid is not None} if has_saved_state else set()
+
+    items: List[Dict[str, Any]] = []
+    for idx, task in enumerate(raw_checklist):
+        if isinstance(task, dict):
+            task_id = str(task.get("id", f"task_{idx}"))
+            title = str(task.get("title") or task.get("text") or "").strip()
+            default_checked = bool(task.get("checked", False))
+        else:
+            task_id = f"task_{idx}"
+            title = str(task or "").strip()
+            default_checked = False
+
+        if not title:
+            continue
+
+        is_checked = (task_id in checked_ids) if has_saved_state else default_checked
+        items.append({
+            "id": task_id,
+            "title": title,
+            "checked": is_checked,
+        })
+
+    return items
 
 
 def update_message_ui_state(chat_id: str, msg_idx: int, ui_state: dict) -> bool:

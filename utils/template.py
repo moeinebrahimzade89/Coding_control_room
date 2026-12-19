@@ -4,6 +4,7 @@
 مسئولیت: نگهداری قالب‌های پایه HTML، CSS و جاوا اسکریپت برای رندر کردن محیط گفتگو،
 پشتیبانی از دکمه ویرایش درون‌خطی پیام‌های کاربر (Edit & Resend با هاور نرم و حفظ متن خام)،
 پشتیبانی از دکمه خروجی مارک‌داون غنی‌شده (دانلود MD با آیکون Markdown.svg کنار دانلود PDF)،
+پشتیبانی از هدر بلوک کد و دکمه «کپی کد» با رفتار Sticky و آیکون Copy.svg،
 داشبورد نموداری کارنامه آزمون تعیین سطح ۵ سطحی با رندر واکنش‌گرا برای ۱ تا ۴ دسته (build_assessment_results_html)
 و خروجی فایل‌های PDF.
 با این کار، فایل‌های منطقی پایتون از کدهای طولانی سمت وب پاکسازی می‌شوند.
@@ -13,7 +14,102 @@
 
 import json
 import html
+import re
+from pathlib import Path
 from typing import Dict, Any, List
+
+
+# ===================================================================
+# ابزار کمکی خواندن ایمن آیکون‌های SVG از resources/icons جهت تزریق به قالب وب
+# ===================================================================
+
+_FALLBACK_COPY_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" '
+    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>'
+    '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>'
+    '</svg>'
+)
+
+_CCR_CHECK_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" '
+    'fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+    '<polyline points="20 6 9 17 4 12"></polyline>'
+    '</svg>'
+)
+
+
+def _serialize_svg_for_js(svg_str: str) -> str:
+    """
+    حذف قطعی هرگونه خط جدید (\r / \n) از رشته SVG و سریال‌سازی ایمن آن با `json.dumps`
+    جهت تزریق مستقیم در کد جاوااسکریپت (بدون قرارگیری درون تک‌کوتیشن و با ایمن‌سازی `</`).
+    """
+    single_line = re.sub(r"[\r\n]+", " ", str(svg_str or "")).strip()
+    return json.dumps(single_line, ensure_ascii=True).replace("</", "<\\/")
+
+
+def _load_safe_svg_icon(icon_filename: str, fallback_svg: str, size: int = 14) -> str:
+    """
+    خواندن ایمن یک فایل SVG از پوشه `resources/icons/` جهت تزریق امن از طریق `json.dumps`:
+    - حذف هدر `<?xml ...?>`، `<!DOCTYPE ...>`، کامنت‌ها و بلوک‌های `<style>...</style>`.
+    - نرمال‌سازی رنگ‌های ثابت به `currentColor` و تنظیم ابعاد یکسان (`14px × 14px`)
+      برای هماهنگی کامل با تم تاریک، روشن، هاور و حالت «کپی شد».
+    """
+    try:
+        icons_dir = Path(__file__).resolve().parent.parent / "resources" / "icons"
+        svg_path = icons_dir / icon_filename
+        if not svg_path.is_file():
+            return fallback_svg
+
+        raw = svg_path.read_text(encoding="utf-8", errors="ignore")
+        cleaned = re.sub(r"<\?xml[^>]*\?>", "", raw, flags=re.IGNORECASE)
+        cleaned = re.sub(r"<!DOCTYPE[^>]*>", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"<!--.*?-->", "", cleaned, flags=re.DOTALL)
+        cleaned = re.sub(r"<style\b[^>]*>.*?</style>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+        svg_match = re.search(r"<svg\b[^>]*>.*?</svg>", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        if not svg_match:
+            return fallback_svg
+
+        svg_str = svg_match.group(0)
+
+        def _normalize_color_attr(match: re.Match) -> str:
+            attr = match.group(1)
+            quote = match.group(2)
+            val = match.group(3).strip()
+            if val.lower() in ("none", "transparent", "currentcolor"):
+                return match.group(0)
+            return f"{attr}={quote}currentColor{quote}"
+
+        svg_str = re.sub(
+            r'\b(stroke|fill)\s*=\s*(["\'])([^"\']+)\2',
+            _normalize_color_attr,
+            svg_str,
+            flags=re.IGNORECASE,
+        )
+
+        if not re.search(r"\b(?:stroke|fill)\s*=", svg_str, flags=re.IGNORECASE):
+            svg_str = re.sub(r"<svg\b", '<svg fill="currentColor"', svg_str, count=1, flags=re.IGNORECASE)
+
+        def _normalize_svg_open_tag(match: re.Match) -> str:
+            tag = match.group(0)
+            tag = re.sub(r'\s+width\s*=\s*(["\'])[^"\']*\1', "", tag, flags=re.IGNORECASE)
+            tag = re.sub(r'\s+height\s*=\s*(["\'])[^"\']*\1', "", tag, flags=re.IGNORECASE)
+            return tag[:-1] + f' width="{size}" height="{size}">'
+
+        svg_str = re.sub(r"<svg\b[^>]*>", _normalize_svg_open_tag, svg_str, count=1, flags=re.IGNORECASE)
+        return svg_str
+    except Exception:
+        return fallback_svg
+
+
+def get_copy_icon_svg(size: int = 14) -> str:
+    """واکشی ایمن رشته SVG آیکون `resources/icons/Copy.svg` آماده تزریق در قالب وب."""
+    return _load_safe_svg_icon("Copy.svg", _FALLBACK_COPY_ICON_SVG, size=size)
+
+
+_CCR_COPY_ICON_SVG = get_copy_icon_svg(14)
 
 
 # ===================================================================
@@ -77,8 +173,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             height: 100vh;
             overflow-y: auto;
             overflow-x: hidden;
-            direction: rtl; 
-            padding: 20px 25px; 
+            direction: rtl;
+            padding: 0;
             box-sizing: border-box;
         }
 
@@ -86,13 +182,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             text-align: center;
             color: var(--muted-color);
             font-size: 13px;
-            padding: 10px 0;
+            padding: 12px 25px 0 25px;
             display: none;
         }
 
         #chat-content {
             color: var(--text-color);
             line-height: 1.7;
+            padding: 20px 25px;
+            box-sizing: border-box;
         }
         
         table {
@@ -140,6 +238,135 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             border-radius: 4px;
         }
         pre code {
+            background-color: transparent;
+            padding: 0;
+        }
+
+        /* ========================================================================= */
+        /* --- استایل هدر بلوک کد و دکمه «کپی کد» با رفتار Sticky (.ccr-code-*) --- */
+        /* ========================================================================= */
+        .ccr-code-block {
+            position: relative;
+            margin: 16px 0;
+            direction: ltr;
+            text-align: left;
+            color: var(--text-color);
+            /* هرگز overflow: hidden یا auto روی والد قرار نگیرد تا position: sticky هدر فعال بماند */
+            overflow: visible;
+        }
+
+        .ccr-code-header {
+            position: sticky;
+            top: 0;
+            z-index: 3;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            min-height: 36px;
+            padding: 5px 12px;
+            box-sizing: border-box;
+            background-color: var(--panel-color);
+            background-image: linear-gradient(
+                rgba(var(--text-rgb), 0.055),
+                rgba(var(--text-rgb), 0.055)
+            );
+            border: 1px solid var(--border-color);
+            border-bottom: 1px solid rgba(var(--text-rgb), 0.10);
+            border-radius: 10px 10px 0 0;
+            user-select: none;
+        }
+
+        .ccr-code-header.is-stuck {
+            border-top-left-radius: 0;
+            border-top-right-radius: 0;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+        }
+
+        .ccr-copy-code-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            min-width: 86px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            color: var(--muted-color);
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 1.3;
+            cursor: pointer;
+            outline: none;
+            transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+        }
+
+        .ccr-copy-code-btn:hover,
+        .ccr-copy-code-btn:focus-visible {
+            color: var(--text-color);
+            background-color: rgba(var(--text-rgb), 0.10);
+            border-color: rgba(var(--text-rgb), 0.14);
+        }
+
+        .ccr-copy-code-btn:active {
+            transform: scale(0.96);
+        }
+
+        .ccr-copy-code-btn.is-copied {
+            color: var(--status-success, #10b981);
+            background-color: rgba(16, 185, 129, 0.14);
+            border-color: rgba(16, 185, 129, 0.36);
+        }
+
+        .ccr-copy-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 14px;
+            height: 14px;
+            flex-shrink: 0;
+        }
+
+        .ccr-copy-icon svg {
+            width: 14px;
+            height: 14px;
+            display: block;
+        }
+
+        .ccr-copy-label {
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            white-space: nowrap;
+        }
+
+        .ccr-code-lang {
+            font-family: Consolas, "Courier New", var(--chat-font), monospace !important;
+            font-size: 11.5px;
+            font-weight: 700;
+            color: var(--muted-color);
+            letter-spacing: 0.3px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 55%;
+            user-select: none;
+        }
+
+        pre.ccr-code-pre {
+            margin: 0 !important;
+            background-color: var(--panel-color);
+            border: 1px solid var(--border-color);
+            border-top: none;
+            border-radius: 0 0 10px 10px;
+            padding: 15px;
+            direction: ltr;
+            text-align: left;
+            overflow-x: auto;
+        }
+
+        pre.ccr-code-pre code {
             background-color: transparent;
             padding: 0;
         }
@@ -597,6 +824,250 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         body.is-generating .actions a[href*="/pdf/"] {
             opacity: 0.42;
             pointer-events: none;
+        }
+
+        /* ========================================================================= */
+        /* --- استایل دکمه ترکیبی و منوی شناور شیشه‌ای بازتولید ۵ حالته (Split Regen) --- */
+        /* ========================================================================= */
+
+        .regen-split-group {
+            position: relative;
+            display: inline-flex;
+            align-items: stretch;
+            border-radius: 8px;
+            border: 1px solid transparent;
+            transition: border-color 0.2s ease, background-color 0.2s ease;
+        }
+        .regen-split-group:hover,
+        .regen-split-group.open {
+            background-color: rgba(var(--text-rgb), 0.05);
+            border-color: var(--glass-border);
+        }
+
+        .actions a.regen-main-btn {
+            border-top-right-radius: 7px;
+            border-bottom-right-radius: 7px;
+            border-top-left-radius: 0;
+            border-bottom-left-radius: 0;
+            padding: 6px 10px 6px 8px;
+            margin: 0;
+        }
+        .actions a.regen-main-btn:hover {
+            background-color: rgba(var(--text-rgb), 0.08);
+        }
+
+        .regen-dropdown-toggle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 7px;
+            background: transparent;
+            border: none;
+            border-right: 1px solid rgba(var(--text-rgb), 0.1);
+            border-top-left-radius: 7px;
+            border-bottom-left-radius: 7px;
+            color: var(--muted-color);
+            cursor: pointer;
+            outline: none;
+            transition: background-color 0.2s ease, color 0.2s ease;
+        }
+        .regen-dropdown-toggle:hover,
+        .regen-split-group.open .regen-dropdown-toggle {
+            color: var(--text-color);
+            background-color: rgba(var(--text-rgb), 0.1);
+        }
+
+        .regen-caret-svg {
+            width: 12px;
+            height: 12px;
+            stroke: currentColor;
+            stroke-width: 2.4;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            transition: transform 0.24s var(--ease-smooth);
+        }
+        .regen-split-group.open .regen-caret-svg {
+            transform: rotate(180deg);
+            color: var(--accent-color);
+        }
+
+        /* منوی بازشوی شیشه‌ای (Glassmorphic Popover) */
+        .regen-popover {
+            position: absolute;
+            right: 0;
+            top: calc(100% + 8px);
+            min-width: 215px;
+            padding: 6px;
+            border-radius: 12px;
+            background: linear-gradient(
+                145deg,
+                rgba(var(--panel-rgb), 0.96) 0%,
+                rgba(var(--panel-rgb), 0.86) 100%
+            );
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 14px 34px -6px rgba(0, 0, 0, 0.48), 0 4px 14px -2px rgba(0, 0, 0, 0.26), inset 0 1px 0 var(--glass-highlight);
+            z-index: 9500;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            transform: translateY(-6px) scale(0.96);
+            transform-origin: top right;
+            transition: opacity 0.2s var(--ease-smooth), transform 0.22s var(--ease-spring), visibility 0.2s;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        /* باز شدن به سمت بالا برای آخرین پیام چت جهت جلوگیری از بریده شدن در لبه پایین صفحه */
+        .regen-popover.drop-up {
+            top: auto;
+            bottom: calc(100% + 8px);
+            transform: translateY(6px) scale(0.96);
+            transform-origin: bottom right;
+        }
+
+        .regen-split-group.open .regen-popover {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            transform: translateY(0) scale(1);
+        }
+
+        .regen-popover-header {
+            font-size: 11px;
+            font-weight: 700;
+            color: var(--muted-color);
+            padding: 5px 10px 4px 10px;
+            border-bottom: 1px solid rgba(var(--text-rgb), 0.07);
+            margin-bottom: 3px;
+            user-select: none;
+        }
+
+        .actions .regen-popover a.regen-menu-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            font-family: var(--chat-font), Tahoma, sans-serif !important;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--text-color);
+            background: transparent;
+            text-decoration: none !important;
+            transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+            white-space: nowrap;
+        }
+        .actions .regen-popover a.regen-menu-item:hover {
+            background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.14) 0%, rgba(var(--accent-rgb), 0.24) 100%);
+            color: var(--text-color);
+            transform: translateX(-2px);
+        }
+
+        .regen-item-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            background: rgba(var(--text-rgb), 0.06);
+            border: 1px solid rgba(var(--text-rgb), 0.08);
+            color: var(--accent-color);
+            flex-shrink: 0;
+            transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+        }
+        .actions .regen-popover a.regen-menu-item:hover .regen-item-icon {
+            background: var(--accent-color);
+            border-color: var(--accent-color);
+            color: #ffffff;
+        }
+        .regen-item-icon svg {
+            width: 14px;
+            height: 14px;
+            stroke: currentColor;
+            stroke-width: 2.1;
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .regen-item-text {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            line-height: 1.3;
+        }
+        .regen-item-sub {
+            font-size: 10.5px;
+            color: var(--muted-color);
+            font-weight: 500;
+        }
+
+        /* ========================================================= */
+        /* --- استایل‌های مربوط به کارت‌های مستندات ساب‌ایجنت --- */
+        /* ========================================================= */
+
+        .docs-container {
+            margin-top: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            border-top: 1px dashed var(--border-color);
+            padding-top: 15px;
+        }
+        .docs-header {
+            font-size: 14px;
+            color: var(--text-color);
+            font-weight: bold;
+            margin-bottom: 5px;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .doc-card {
+            background-color: rgba(128, 128, 128, 0.05);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 12px 15px;
+            text-decoration: none;
+            transition: all 0.2s ease;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .doc-card:hover {
+            background-color: rgba(128, 128, 128, 0.1);
+            border-color: var(--accent-color);
+            transform: translateY(-2px);
+        }
+        .doc-title {
+            color: var(--accent-color);
+            font-weight: bold;
+            font-size: 15px;
+        }
+        .doc-body {
+            color: var(--muted-color);
+            font-size: 13px;
+            line-height: 1.6;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        .doc-link {
+            color: var(--text-color);
+            font-size: 11px;
+            opacity: 0.6;
+            direction: ltr;
+            text-align: left;
+            margin-top: 4px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         /* ========================================================================= */
@@ -1554,13 +2025,331 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         window.__ccrUserMessages = new Map();
         let activeEditMsgId = null;
 
+        // آیکون‌های برداری کپی کد (تزریق ایمن از resources/icons/Copy.svg در پایتون) و آیکون تیک تایید
+        const CCR_COPY_ICON_SVG = __CCR_COPY_ICON_SVG_JSON__;
+        const CCR_CHECK_ICON_SVG = __CCR_CHECK_ICON_SVG_JSON__;
+
+        const CCR_CODE_LANG_MAP = {
+            py: 'Python',
+            python: 'Python',
+            python3: 'Python',
+            js: 'JavaScript',
+            javascript: 'JavaScript',
+            mjs: 'JavaScript',
+            cjs: 'JavaScript',
+            ts: 'TypeScript',
+            typescript: 'TypeScript',
+            jsx: 'JSX',
+            tsx: 'TSX',
+            cpp: 'C++',
+            'c++': 'C++',
+            cc: 'C++',
+            cxx: 'C++',
+            hpp: 'C++',
+            c: 'C',
+            h: 'C',
+            cs: 'C#',
+            csharp: 'C#',
+            'c#': 'C#',
+            java: 'Java',
+            rs: 'Rust',
+            rust: 'Rust',
+            go: 'Go',
+            golang: 'Go',
+            sh: 'Bash',
+            bash: 'Bash',
+            shell: 'Bash',
+            zsh: 'Bash',
+            ps1: 'PowerShell',
+            powershell: 'PowerShell',
+            pwsh: 'PowerShell',
+            bat: 'Batch',
+            cmd: 'Batch',
+            html: 'HTML',
+            htm: 'HTML',
+            xml: 'XML',
+            svg: 'SVG',
+            css: 'CSS',
+            scss: 'SCSS',
+            sass: 'SASS',
+            less: 'LESS',
+            json: 'JSON',
+            jsonc: 'JSON',
+            yaml: 'YAML',
+            yml: 'YAML',
+            toml: 'TOML',
+            ini: 'INI',
+            sql: 'SQL',
+            sqlite: 'SQL',
+            postgresql: 'SQL',
+            postgres: 'SQL',
+            mysql: 'SQL',
+            md: 'Markdown',
+            markdown: 'Markdown',
+            php: 'PHP',
+            rb: 'Ruby',
+            ruby: 'Ruby',
+            kt: 'Kotlin',
+            kotlin: 'Kotlin',
+            swift: 'Swift',
+            dart: 'Dart',
+            dockerfile: 'Dockerfile',
+            docker: 'Dockerfile',
+            diff: 'Diff',
+            plaintext: 'Text',
+            text: 'Text',
+            txt: 'Text'
+        };
+
+        function ccrEscapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function ccrFormatCodeLangLabel(rawLang) {
+            const firstToken = String(rawLang || '').trim().split(/\\s+/)[0] || '';
+            const cleaned = firstToken.replace(/^language-|^lang-/i, '').trim();
+            if (!cleaned) return 'Code';
+            const lower = cleaned.toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(CCR_CODE_LANG_MAP, lower)) {
+                return CCR_CODE_LANG_MAP[lower];
+            }
+            const safeToken = cleaned.replace(/[^a-zA-Z0-9_+#.-]/g, '').slice(0, 24);
+            if (!safeToken) return 'Code';
+            return safeToken.charAt(0).toUpperCase() + safeToken.slice(1);
+        }
+
+        function ccrExtractCodeLangFromElement(codeEl) {
+            if (!codeEl) return '';
+            const cls = String(codeEl.className || '');
+            const match = cls.match(/(?:^|\\s)(?:language-|lang-)([^\\s]+)/i);
+            if (match && match[1]) {
+                return match[1];
+            }
+            const dataLang = codeEl.getAttribute('data-lang') || codeEl.getAttribute('data-language');
+            if (dataLang) return dataLang;
+            if (codeEl.result && codeEl.result.language) {
+                return codeEl.result.language;
+            }
+            return '';
+        }
+
+        function buildCcrCodeBlockHtml(codeHtml, rawLang) {
+            const langToken = String(rawLang || '').trim().split(/\\s+/)[0].replace(/[^a-zA-Z0-9_+#.-]/g, '');
+            const displayLang = ccrEscapeHtml(ccrFormatCodeLangLabel(langToken));
+            const langClass = langToken ? ` language-${ccrEscapeHtml(langToken.toLowerCase())}` : '';
+            return (
+                `<div class="ccr-code-block" dir="ltr">` +
+                    `<div class="ccr-code-header">` +
+                        `<button type="button" class="ccr-copy-code-btn" dir="rtl" title="کپی کد" aria-label="کپی کد">` +
+                            `<span class="ccr-copy-icon">${CCR_COPY_ICON_SVG}</span>` +
+                            `<span class="ccr-copy-label">کپی کد</span>` +
+                        `</button>` +
+                        `<span class="ccr-code-lang">${displayLang}</span>` +
+                    `</div>` +
+                    `<pre class="ccr-code-pre"><code class="hljs${langClass}">${codeHtml}</code></pre>` +
+                `</div>`
+            );
+        }
+
+        // پیکربندی دفاعی renderer.code در صورت وجود marked.js (پشتیبانی هم‌زمان از امضای جدید و کلاسیک)
+        if (typeof marked !== 'undefined') {
+            try {
+                const ccrRenderer = typeof marked.Renderer === 'function' ? new marked.Renderer() : {};
+                ccrRenderer.code = function(codeOrToken, infostring) {
+                    const isTokenObj = (codeOrToken !== null && typeof codeOrToken === 'object');
+                    const rawCode = isTokenObj ? String(codeOrToken.text ?? '') : String(codeOrToken ?? '');
+                    const rawLang = isTokenObj ? String(codeOrToken.lang ?? '') : String(infostring ?? '');
+                    const langToken = rawLang.trim().split(/\\s+/)[0] || '';
+                    let renderedCode = ccrEscapeHtml(rawCode);
+                    if (typeof hljs !== 'undefined') {
+                        try {
+                            if (langToken && typeof hljs.getLanguage === 'function' && hljs.getLanguage(langToken)) {
+                                renderedCode = hljs.highlight(rawCode, { language: langToken, ignoreIllegals: true }).value;
+                            }
+                        } catch (_) {
+                            renderedCode = ccrEscapeHtml(rawCode);
+                        }
+                    }
+                    return buildCcrCodeBlockHtml(renderedCode, langToken);
+                };
+                if (typeof marked.use === 'function') {
+                    marked.use({ renderer: ccrRenderer });
+                } else if (typeof marked.setOptions === 'function') {
+                    marked.setOptions({ renderer: ccrRenderer });
+                }
+            } catch (_) {}
+        }
+
         function highlightAll() {
             if (typeof hljs !== 'undefined') {
                 document.querySelectorAll('pre code').forEach((block) => {
+                    if (block.dataset && block.dataset.highlighted === 'yes') return;
                     hljs.highlightElement(block);
                 });
             }
         }
+
+        // تابع تکرارپذیر (Idempotent) برای پیچیدن بلوک‌های <pre><code> در هدر .ccr-code-block بدون ایجاد هدر تکراری
+        window.enhanceCodeBlocks = function(rootEl) {
+            const scope = rootEl || chatContent;
+            if (!scope || typeof scope.querySelectorAll !== 'function') return;
+
+            scope.querySelectorAll('pre').forEach((preEl) => {
+                if (preEl.closest('.ccr-code-block')) return;
+                if (preEl.closest('.tree-canvas-container') || preEl.closest('.user-inline-edit-card')) return;
+
+                const codeEl = preEl.querySelector('code');
+                if (!codeEl) return;
+
+                const rawLang = ccrExtractCodeLangFromElement(codeEl);
+                const displayLang = ccrFormatCodeLangLabel(rawLang);
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'ccr-code-block';
+                wrapper.setAttribute('dir', 'ltr');
+
+                const header = document.createElement('div');
+                header.className = 'ccr-code-header';
+
+                const copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'ccr-copy-code-btn';
+                copyBtn.setAttribute('dir', 'rtl');
+                copyBtn.setAttribute('title', 'کپی کد');
+                copyBtn.setAttribute('aria-label', 'کپی کد');
+
+                const iconSpan = document.createElement('span');
+                iconSpan.className = 'ccr-copy-icon';
+                iconSpan.innerHTML = CCR_COPY_ICON_SVG;
+
+                const labelSpan = document.createElement('span');
+                labelSpan.className = 'ccr-copy-label';
+                labelSpan.textContent = 'کپی کد';
+
+                copyBtn.appendChild(iconSpan);
+                copyBtn.appendChild(labelSpan);
+
+                const langSpan = document.createElement('span');
+                langSpan.className = 'ccr-code-lang';
+                langSpan.textContent = displayLang;
+
+                header.appendChild(copyBtn);
+                header.appendChild(langSpan);
+
+                preEl.classList.add('ccr-code-pre');
+                if (preEl.parentNode) {
+                    preEl.parentNode.insertBefore(wrapper, preEl);
+                }
+                wrapper.appendChild(header);
+                wrapper.appendChild(preEl);
+            });
+        };
+
+        // راهبرد کپی ترکیبی: اولویت ۱ پل پایتون QWebChannel، پشتیبان ۱ Clipboard API، پشتیبان ۲ textarea موقت
+        async function copyCodeText(text) {
+            const payload = String(text ?? '');
+
+            // ۱. اولویت اول: پل ارتباطی پایتون (QWebChannel) برای کپی ۱۰۰٪ مطمئن در کلیپ‌بورد سیستم
+            const activeBridge = window.ccrBridge || window.bridge;
+            if (activeBridge && typeof activeBridge.copyCode === 'function') {
+                try {
+                    activeBridge.copyCode(payload);
+                    return true;
+                } catch (_) {}
+            }
+
+            // ۲. پشتیبان اول: navigator.clipboard.writeText
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                try {
+                    await navigator.clipboard.writeText(payload);
+                    return true;
+                } catch (_) {}
+            }
+
+            // ۳. پشتیبان دوم: textarea موقت خارج از دید + document.execCommand('copy')
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = payload;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                ta.style.pointerEvents = 'none';
+                ta.style.left = '-9999px';
+                ta.style.top = '0';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (ok) return true;
+            } catch (_) {}
+
+            // ۴. پشتیبان نهایی در صورت محدودیت مرورگر پیش از اتصال QWebChannel
+            try {
+                if (payload.length <= 32000 && typeof triggerPythonAction === 'function') {
+                    triggerPythonAction('copy_text', 0, { text: payload });
+                    return true;
+                }
+            } catch (_) {}
+
+            return false;
+        }
+
+        function _showCodeCopiedFeedback(btnEl) {
+            if (!btnEl) return;
+            if (btnEl._copyResetTimer) {
+                clearTimeout(btnEl._copyResetTimer);
+                btnEl._copyResetTimer = null;
+            }
+
+            const iconSpan = btnEl.querySelector('.ccr-copy-icon');
+            const labelSpan = btnEl.querySelector('.ccr-copy-label');
+
+            btnEl.classList.add('is-copied');
+            if (iconSpan) iconSpan.innerHTML = CCR_CHECK_ICON_SVG;
+            if (labelSpan) labelSpan.textContent = 'کپی شد';
+
+            btnEl._copyResetTimer = setTimeout(() => {
+                btnEl.classList.remove('is-copied');
+                const curIcon = btnEl.querySelector('.ccr-copy-icon');
+                const curLabel = btnEl.querySelector('.ccr-copy-label');
+                if (curIcon) curIcon.innerHTML = CCR_COPY_ICON_SVG;
+                if (curLabel) curLabel.textContent = 'کپی کد';
+                btnEl._copyResetTimer = null;
+            }, 1800);
+        }
+
+        // Event Delegation واحد روی کل سند جهت مدیریت پایدار کلیک دکمه‌های «کپی کد» بدون onclick درون‌خطی
+        document.addEventListener('click', function(e) {
+            const copyBtn = e.target.closest('.ccr-copy-code-btn');
+            if (!copyBtn) return;
+
+            e.preventDefault();
+            e.stopPropagation();
+
+            const block = copyBtn.closest('.ccr-code-block');
+            const codeEl = block ? block.querySelector('.ccr-code-pre code, pre code') : null;
+            if (!codeEl) return;
+
+            let rawCode = codeEl.textContent || '';
+            // حذف ایمن یک خط جدید اضافه انتهای رندر بدون دست زدن به تورفتگی‌ها
+            if (rawCode.endsWith('\\r\\n')) {
+                rawCode = rawCode.slice(0, -2);
+            } else if (rawCode.endsWith('\\n') || rawCode.endsWith('\\r')) {
+                rawCode = rawCode.slice(0, -1);
+            }
+
+            copyCodeText(rawCode).then((copied) => {
+                if (copied) {
+                    _showCodeCopiedFeedback(copyBtn);
+                }
+            });
+        });
 
         // =================================================================
         // ساخت و مدیریت دکمه ترکیبی بازتولید ۵ حالته (Split Dropdown Button)
@@ -2043,10 +2832,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             upgradeMarkdownExportButtons();
             upgradeUserEditButtons();
             highlightAll();
+            window.enhanceCodeBlocks(chatContent);
             window.renderAllAnalyticalCharts();
             
             setTimeout(() => {
                 scrollContainer.scrollTop = scrollContainer.scrollHeight;
+                updateStickyCodeHeaders();
             }, 50);
         }
 
@@ -2068,6 +2859,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 upgradeMarkdownExportButtons();
                 upgradeUserEditButtons();
                 highlightAll();
+                window.enhanceCodeBlocks(chatContent);
                 window.renderAllAnalyticalCharts();
                 
                 let newScrollHeight = scrollContainer.scrollHeight;
@@ -2078,8 +2870,24 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             }, 300);
         }
 
+        function updateStickyCodeHeaders() {
+            if (!scrollContainer) return;
+            const containerTop = scrollContainer.getBoundingClientRect().top;
+            document.querySelectorAll('.ccr-code-block').forEach((block) => {
+                const header = block.querySelector('.ccr-code-header');
+                if (!header) return;
+                const blockRect = block.getBoundingClientRect();
+                const isStuck = (
+                    blockRect.top < containerTop + 1 &&
+                    blockRect.bottom > containerTop + header.offsetHeight
+                );
+                header.classList.toggle('is-stuck', isStuck);
+            });
+        }
+
         scrollContainer.addEventListener('scroll', function() {
             closeAllRegenMenus();
+            updateStickyCodeHeaders();
             if (this.scrollTop === 0) {
                 loadOlderMessages();
             }
@@ -2431,6 +3239,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </script>
 </body>
 </html>"""
+
+# تزریق امن رشته‌های SVG آیکون Copy.svg و آیکون تیک از طریق json.dumps جهت جلوگیری از شکستن HTML/JS
+HTML_TEMPLATE = (
+    HTML_TEMPLATE
+    .replace("__CCR_COPY_ICON_SVG_JSON__", _serialize_svg_for_js(_CCR_COPY_ICON_SVG))
+    .replace("__CCR_CHECK_ICON_SVG_JSON__", _serialize_svg_for_js(_CCR_CHECK_ICON_SVG))
+)
 
 
 # ===================================================================

@@ -5,7 +5,7 @@
 ۲. نمایش فیلدهای تنظیمات مجزا (رنگ، پوسته، رابط کاربری و محیط گفتگو) بدون اسکرول افقی.
 ۳. خواندن و ذخیره مستقیم تنظیمات در دیتابیس از طریق ماژول data.storage.
 ۴. ارسال سیگنال‌های تفکیک‌شده به main.py هنگام اعمال تغییرات.
-۵. پشتیبانی از اضافه کردن رنگ سفارشی و تنظیم مسیر پیش‌فرض ذخیره فایل‌های PDF.
+۵. پشتیبانی از اضافه کردن رنگ سفارشی و تنظیم مسیر مشترک ذخیره خروجی‌ها (PDF و Markdown).
 ۶. مدیریت کلیدهای شخصی API کاربر و اطلاع‌رسانی به هسته شبکه.
 ۷. بخش «مدیریت حافظه میان‌چتی» (Cross-Chat Memory):
    - سوییچ روشن/خاموش کردن حافظه میان‌چتی (memory_enabled)
@@ -646,13 +646,19 @@ class SettingsDrawer(QFrame):
         divider3.setObjectName("divider")
         content_layout.addWidget(divider3)
 
-        # --- بخش تنظیمات خروجی PDF ---
-        pdf_title = self._make_responsive_label("محل ذخیره فایل‌ها:", "sectionTitle")
+        # --- بخش تنظیمات مسیر ذخیره خروجی‌ها (PDF و Markdown) ---
+        pdf_title = self._make_responsive_label("مسیر ذخیره خروجی‌ها (PDF و Markdown):", "sectionTitle")
         content_layout.addWidget(pdf_title)
 
         pdf_path_layout = QVBoxLayout()
         pdf_path_layout.setSpacing(8)
-        pdf_path_label = self._make_responsive_label("پوشه پیش‌فرض PDF:", "fieldLabel")
+        pdf_path_label = self._make_responsive_label("پوشه مشترک ذخیره فایل‌های خروجی:", "fieldLabel")
+
+        self.export_path_hint = self._make_responsive_label(
+            "تمام فایل‌های PDF و Markdown دانلودشده از پیام‌ها به‌طور خودکار در این پوشه ذخیره می‌شوند.",
+            word_wrap=True,
+        )
+        self.export_path_hint.setStyleSheet("font-size: 11px; opacity: 0.72; background: transparent;")
 
         pdf_row = QHBoxLayout()
         pdf_row.setContentsMargins(0, 0, 0, 0)
@@ -662,12 +668,18 @@ class SettingsDrawer(QFrame):
         self.pdf_path_input.setReadOnly(True)
         self.pdf_path_input.setLayoutDirection(Qt.LeftToRight)
         self.pdf_path_input.setPlaceholderText("مسیری انتخاب نشده است...")
+        self.pdf_path_input.setToolTip(
+            "مسیر پوشه مشترک ذخیره خودکار فایل‌های PDF و Markdown دانلودشده از پیام‌ها"
+        )
         self.pdf_path_input.setStyleSheet(self._INPUT_STYLE)
         self._configure_responsive_line_edit(self.pdf_path_input)
 
         self.btn_select_pdf_dir = QPushButton("انتخاب پوشه")
         self.btn_select_pdf_dir.setCursor(Qt.PointingHandCursor)
         self.btn_select_pdf_dir.setObjectName("sortBtn")
+        self.btn_select_pdf_dir.setToolTip(
+            "انتخاب یا تغییر پوشه مشترک برای ذخیره خودکار تمام فایل‌های PDF و Markdown"
+        )
         self.btn_select_pdf_dir.setStyleSheet(self._BTN_STYLE)
         self.btn_select_pdf_dir.setMinimumWidth(0)
         self.btn_select_pdf_dir.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -677,6 +689,7 @@ class SettingsDrawer(QFrame):
         pdf_row.addWidget(self.btn_select_pdf_dir)
 
         pdf_path_layout.addWidget(pdf_path_label)
+        pdf_path_layout.addWidget(self.export_path_hint)
         pdf_path_layout.addLayout(pdf_row)
         content_layout.addLayout(pdf_path_layout)
 
@@ -840,8 +853,9 @@ class SettingsDrawer(QFrame):
         self._is_closing = False
         self._is_expanded = True
 
-        # هنگام باز کردن کشوی تنظیمات، آخرین وضعیت حافظه میان‌چتی را از دیتابیس همگام کن
+        # هنگام باز کردن کشوی تنظیمات، آخرین وضعیت حافظه میان‌چتی و مسیر خروجی مشترک را از دیتابیس همگام کن
         self.refresh_memory_display(force=False)
+        self.refresh_export_path()
         self.collapsed_widget.hide()
         self.expanded_widget.show()
 
@@ -1053,8 +1067,21 @@ class SettingsDrawer(QFrame):
         self.btn_save_keys.setText("✅ ذخیره شد")
         QTimer.singleShot(2000, lambda: self.btn_save_keys.setText(original_text) if "✅" in self.btn_save_keys.text() else None)
 
+    def refresh_export_path(self, export_path: Optional[str] = None) -> None:
+        """همگام‌سازی فیلد نمایش مسیر پوشه مشترک خروجی‌ها (PDF و Markdown) با دیتابیس."""
+        if not hasattr(self, "pdf_path_input"):
+            return
+        resolved = (
+            str(export_path).strip()
+            if export_path is not None
+            else str(storage.get_setting("pdf_export_path", "") or "").strip()
+        )
+        self.pdf_path_input.setText(resolved)
+
     def _on_select_pdf_dir(self):
-        dir_path = QFileDialog.getExistingDirectory(self, "انتخاب پوشه پیش‌فرض برای ذخیره PDF")
+        dir_path = QFileDialog.getExistingDirectory(
+            self, "انتخاب پوشه ذخیره خروجی‌ها (PDF و Markdown)"
+        )
         if dir_path:
             storage.set_setting("pdf_export_path", dir_path)
             self.pdf_path_input.setText(dir_path)

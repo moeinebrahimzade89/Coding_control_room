@@ -43,6 +43,10 @@
     - اتصال سیگنال `edit_message_requested` از `ChatPanel` به متد `_on_edit_message_requested`.
     - اعمال سیاست تایید هوشمند برای پیام‌های میانی گفتگو، به‌روزرسانی اتمیک دیتابیس، رفرش فوری نمای چت،
       عبور از خط لوله کامل تولید پاسخ (حافظه، پروفایل آزمون، افزونه‌ها و پیوست‌ها) و همگام‌سازی سایدبار.
+۱۷. پشتیبانی از خروجی مارک‌داون غنی‌شده (Markdown Export) با پوشه خروجی مشترک:
+    - مقداردهی `MarkdownExporter` در `MainWindow` و اتصال `export_markdown_requested` و `export_finished`.
+    - استفاده از پوشه مشترک ذخیره‌شده در کلید `pdf_export_path` (با انتخاب در اولین اجرا و همگام‌سازی با `SettingsDrawer`).
+    - جمع‌آوری متادیتای کامل گفتگو، وضعیت تیک چک‌لیست‌ها و نمایش اعلان نتیجه از طریق `ToastNotification`.
 """
 
 import ctypes
@@ -50,6 +54,7 @@ import sys
 import os
 import traceback
 import faulthandler
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Optional, Any
 
@@ -85,7 +90,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel,
     QSplitter, QPushButton, QComboBox, QStackedWidget, QSizePolicy,
-    QScrollArea, QSpacerItem, QMessageBox
+    QScrollArea, QSpacerItem, QMessageBox, QFileDialog
 )
 
 # کتابخانه‌های لازم برای ارتباط با هسته ویندوز
@@ -121,6 +126,11 @@ except ImportError:
 # ایمپورت ماژول ساخت شورتکات دسکتاپ و مبدل آیکون رسمی برنامه
 from utils.shortcut import create_desktop_shortcut
 from utils.icon_converter import load_app_icon
+from utils.markdown_exporter import (
+    MarkdownExporter,
+    build_safe_markdown_filename,
+    EXPORT_SOURCE_NAME,
+)
 from core.config import APP_USER_MODEL_ID
 
 # ایمپورت پالت‌های تم و سازنده استایل و آیکون پویا
@@ -467,6 +477,9 @@ class MainWindow(QWidget):
         self._is_updating: bool = False
         self._update_launching_exit: bool = False
         self._last_applied_effective_theme: Optional[str] = None
+
+        # اکسپورتر مارک‌داون غنی‌شده (هم‌الگو با PdfExporter با پوشه خروجی مشترک)
+        self.markdown_exporter = MarkdownExporter(self)
 
         # ساخت موتور مرکزی مدیریت افزونه‌های پایتونی با کال‌بک‌های امن PluginContext
         self.plugin_manager = PluginManager(
@@ -1092,6 +1105,8 @@ class MainWindow(QWidget):
         # به‌روزرسانی محتوای تازه هر پنل پیش از نمایش
         if panel_key == "settings":
             self.settings_drawer.refresh_memory_display(force=False)
+            if hasattr(self.settings_drawer, "refresh_export_path"):
+                self.settings_drawer.refresh_export_path()
         elif panel_key == "plugins":
             self.plugins_panel.refresh_plugins()
         elif panel_key == "update":
@@ -1673,6 +1688,13 @@ class MainWindow(QWidget):
         if hasattr(self.chat_panel, "edit_message_requested"):
             self.chat_panel.edit_message_requested.connect(self._on_edit_message_requested)
 
+        # اتصال سیگنال‌های خروجی مارک‌داون غنی‌شده و همگام‌سازی پوشه مشترک خروجی‌ها (PDF و Markdown)
+        if hasattr(self.chat_panel, "export_markdown_requested"):
+            self.chat_panel.export_markdown_requested.connect(self._on_export_markdown_requested)
+        if hasattr(self.chat_panel, "export_dir_changed"):
+            self.chat_panel.export_dir_changed.connect(self._on_export_dir_changed)
+        self.markdown_exporter.export_finished.connect(self._on_markdown_export_finished)
+
         # اتصال سیگنال تغییر وضعیت ارسال نتایج آزمون به مدل جهت ذخیره و نمایش بازخورد
         if hasattr(self.chat_panel, "skill_profile_toggled"):
             self.chat_panel.skill_profile_toggled.connect(self._on_chat_skill_profile_toggled)
@@ -2138,6 +2160,122 @@ class MainWindow(QWidget):
             self.sidebar_panel.select_chat(chat_id)
         except Exception:
             traceback.print_exc()
+
+    def _on_export_dir_changed(self, dir_path: str) -> None:
+        """همگام‌سازی فوری مسیر پوشه مشترک خروجی‌ها (PDF و Markdown) با پنل تنظیمات و پنل چت."""
+        cleaned = str(dir_path or "").strip()
+        if not cleaned:
+            return
+        if hasattr(self, "chat_panel") and self.chat_panel is not None:
+            self.chat_panel.pdf_export_dir = cleaned
+        if hasattr(self, "settings_drawer") and self.settings_drawer is not None:
+            if hasattr(self.settings_drawer, "refresh_export_path"):
+                self.settings_drawer.refresh_export_path(cleaned)
+            elif hasattr(self.settings_drawer, "pdf_path_input"):
+                self.settings_drawer.pdf_path_input.setText(cleaned)
+
+    def _resolve_shared_export_dir(self) -> str:
+        """
+        دریافت پوشه مشترک ذخیره خروجی‌ها (PDF و Markdown) از کلید `pdf_export_path`:
+        - اگر مسیر قبلاً ذخیره شده و روی دیسک موجود باشد، همان مسیر بدون پرسش مجدد برگردانده می‌شود.
+        - اگر مسیر خالی باشد یا پوشه روی دیسک حذف شده باشد، `QFileDialog` باز شده و پس از انتخاب
+          کاربر در `storage` ثبت و با `SettingsDrawer` همگام می‌گردد.
+        """
+        saved_dir = str(storage.get_setting("pdf_export_path", "") or "").strip()
+        if saved_dir and os.path.isdir(saved_dir):
+            return saved_dir
+
+        selected_dir = QFileDialog.getExistingDirectory(
+            self,
+            "انتخاب پوشه ذخیره خروجی‌ها (PDF و Markdown)",
+        )
+        if not selected_dir:
+            return ""
+
+        storage.set_setting("pdf_export_path", selected_dir)
+        self._on_export_dir_changed(selected_dir)
+        return selected_dir
+
+    def _on_export_markdown_requested(self, msg_idx: int) -> None:
+        """
+        مدیریت درخواست ذخیره پیام به فرمت مارک‌داون غنی‌شده (`.md`):
+        ۱. دریافت پوشه مشترک خروجی (یا درخواست انتخاب آن در اولین اجرا / نبود پوشه روی دیسک).
+        ۲. استخراج متن خام پیام، متادیتای کامل گفتگو و وضعیت تیک چک‌لیست‌ها از `chat_panel`.
+        ۳. ساخت نام فایل ایمن و یکتا با `build_safe_markdown_filename` و اجرا از طریق `MarkdownExporter`.
+        """
+        if self._is_updating:
+            return
+
+        try:
+            payload = (
+                self.chat_panel.get_message_export_payload(msg_idx)
+                if hasattr(self.chat_panel, "get_message_export_payload")
+                else None
+            )
+            if not payload:
+                curr_chat = getattr(self.chat_panel, "current_chat", None)
+                if not isinstance(curr_chat, dict):
+                    return
+                msgs = curr_chat.get("messages", [])
+                if msg_idx < 0 or msg_idx >= len(msgs):
+                    return
+                msg_obj = msgs[msg_idx]
+                payload = {
+                    "raw_content": str(msg_obj.get("content", "") or ""),
+                    "title": str(curr_chat.get("title") or "گفتگوی CCR"),
+                    "language": str(curr_chat.get("language") or ""),
+                    "model": str(curr_chat.get("model") or ""),
+                    "ui_data": msg_obj.get("ui_data", {}),
+                    "ui_state": msg_obj.get("ui_state", {}),
+                    "docs": msg_obj.get("docs", []),
+                    "checklist_items": [],
+                }
+
+            export_dir = self._resolve_shared_export_dir()
+            if not export_dir:
+                return
+
+            chat_title = str(payload.get("title") or "گفتگوی CCR")
+            full_path = build_safe_markdown_filename(chat_title, export_dir)
+
+            metadata = {
+                "title": chat_title,
+                "language": str(payload.get("language") or ""),
+                "model": str(payload.get("model") or ""),
+                "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "source": EXPORT_SOURCE_NAME,
+                "ui_data": payload.get("ui_data", {}),
+                "ui_state": payload.get("ui_state", {}),
+                "docs": payload.get("docs", []),
+            }
+
+            self.markdown_exporter.export_message(
+                message_content=str(payload.get("raw_content") or ""),
+                file_path=str(full_path),
+                metadata=metadata,
+                checklist_items=payload.get("checklist_items") or None,
+            )
+        except Exception as exc:
+            traceback.print_exc()
+            self._on_markdown_export_finished(False, f"خطا در آماده‌سازی فایل مارک‌داون:\n{exc}")
+
+    def _on_markdown_export_finished(self, success: bool, result_path_or_err: str) -> None:
+        """نمایش بازخورد نتیجه ذخیره فایل مارک‌داون از طریق اعلان شناور و دکمه چت بدون کرش."""
+        if hasattr(self, "chat_panel") and hasattr(self.chat_panel, "notify_markdown_export_result"):
+            self.chat_panel.notify_markdown_export_result(bool(success))
+
+        if success:
+            file_name = Path(str(result_path_or_err)).name if result_path_or_err else "file.md"
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message(f"✅ فایل مارک‌داون ذخیره شد: {file_name}")
+        else:
+            if hasattr(self, "toast") and self.toast is not None:
+                self.toast.show_message("❌ خطا در ذخیره فایل مارک‌داون")
+            QMessageBox.critical(
+                self,
+                "خطا در ذخیره فایل مارک‌داون",
+                str(result_path_or_err or "مشکلی در ذخیره‌سازی فایل مارک‌داون رخ داد."),
+            )
 
     def _open_search_dialog(self) -> None:
         """
