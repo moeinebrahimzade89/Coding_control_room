@@ -85,12 +85,12 @@ SERPER_API_KEY = os.environ.get("SERPER_API_KEY", "")
 # لیست مدل‌های قابل انتخاب در رابط کاربری
 # ===================================================================
 AVAILABLE_MODELS = {
-    "Deepseek": "deepseek-v4-flash",
+    "Deepseek": "deepseek-v4.1-flash",
     "GPT": "gpt-6-luna",
-    "Claude": "claude-haiku-4-5-20251001",
-    "Gemini": "gemini-3.1-flash-lite",
+    "Claude": "claude-haiku-5-5",
+    "Gemini": "gemini-3.5-flash-lite",
     "Gemma": "gapgpt-gemma-26b-a4b",
-    "Qwen": "qwen3-235b-a22b",
+    "Qwen": "qwen3.8-flash",
     "Grok": "grok-4.3",
     "GPT OSS 120": "openai/gpt-oss-120b"
 }
